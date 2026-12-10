@@ -21,6 +21,14 @@
   };
   // #/list-range
 
+  // #menu-preview: 메뉴 보기 화면은 앞 3개(대표 메뉴 먼저, 그다음 등록 순)만, 나머지는 더보기 (pure; test/menu-preview.test.js loads this block).
+  const MENU_PREVIEW_COUNT = 3;
+  const menuPreview = (menus, expanded) => ({
+    shown: expanded ? menus : menus.slice(0, MENU_PREVIEW_COUNT),
+    hidden: Math.max(0, menus.length - MENU_PREVIEW_COUNT),
+  });
+  // #/menu-preview
+
   // #admin-sort: 관리자 전체 사용자 표의 열 정렬 (pure; test/admin-sort.test.js loads this block).
   // Empty values always go last whatever the direction; ties fall back to name (가나다순).
   const ADMIN_ROLE_RANK = { GUEST: 0, MEMBER: 1, ADMIN: 2, SUPER_ADMIN: 3 };
@@ -130,6 +138,8 @@
 
       // --- Constants ---
       const APP_VERSION = "v<?!= APP_VERSION ?>"; // injected from package.json by scripts/build.js
+      const MAX_MENUS = <?!= MAX_MENUS_PER_RESTAURANT ?>; // injected from src/services/menu.js by scripts/build.js
+      const MENU_LIMIT_MESSAGE = "<?!= MENU_LIMIT_MESSAGE ?>";
       const appElement = document.getElementById("app");
       const BASE_WEBAPP_URL = appElement ? appElement.dataset.appUrl : "";
 
@@ -1007,6 +1017,8 @@
           return b.is_signature - a.is_signature;
         });
       });
+      const menusExpanded = ref(false);
+      const menuView = computed(() => menuPreview(sortedMenus.value, menusExpanded.value));
 
       const calculatedPriceDisplay = computed(() => {
         return calculateAvgPrice(restaurantForm.value.menus);
@@ -1483,6 +1495,7 @@
       };
 
       const addMenuInput = () => {
+        if (restaurantForm.value.menus.length >= MAX_MENUS) return;
         restaurantForm.value.menus.push({
           name: "",
           price: "",
@@ -1546,6 +1559,7 @@
           (a, b) => (b.is_signature === true) - (a.is_signature === true)
         );
         selectedRestaurant.value.menus = cachedMenus;
+        menusExpanded.value = false;
 
         reviewForm.value = {
           rate: 0,
@@ -1574,6 +1588,7 @@
           (a, b) => (b.is_signature === true) - (a.is_signature === true)
         );
         selectedRestaurant.value.menus = cachedMenus;
+        menusExpanded.value = false;
 
         reviewForm.value = {
           rate: 0,
@@ -1853,7 +1868,7 @@
             } else {
               bumpMyHofStats({ restaurant: -(hofDelta.restaurant || 0), menu: -(hofDelta.menu || 0) });
               isSubmitting.value = false;
-              showAlert("식당 정보 저장에 실패했습니다.", "처리 실패");
+              showAlert(res.message === MENU_LIMIT_MESSAGE ? res.message : "식당 정보 저장에 실패했습니다.", "처리 실패");
             }
           })
           [apiFunc](payload);
@@ -3027,6 +3042,10 @@
         addMenuInput,
         removeMenuInput,
         sortedMenus,
+        MAX_MENUS,
+        MENU_LIMIT_MESSAGE,
+        menusExpanded,
+        menuView,
         handleMenuPriceInput,
         formatNumberWithCommas,
         calculatedPriceDisplay,

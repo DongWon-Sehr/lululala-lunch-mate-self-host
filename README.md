@@ -112,6 +112,7 @@ npx wrangler d1 export lululala-lunchmate --remote --output data/backups/manual-
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. `npm run build` 가 읽어 화면 헤더에 `v<version>` 으로 넣으므로, 값을 올리고 배포하면 화면에 반영된다.
 
+- v3.0.1: 식당 한 곳의 메뉴를 최대 15개로 제한(서버 판정, 수정 화면 `n/15`·15개면 [메뉴 추가] 비활성), 식당 모달 메뉴 정보는 대표 3개만 보이고 `더보기 (+N)`·`접기`.
 - v3.0.0: Cloudflare 전환. Node 서버·Docker·Caddy → Cloudflare Pages + Pages Functions + D1, `main` 머지 시 GitHub Actions 로 테스트·마이그레이션·배포. 서버 코드 전부 비동기 D1(여러 문장 쓰기는 `batch()` 로 원자적), 화면 조립은 빌드 시점, 게스트 만료·세션 정리는 로그인·세션 연장 때, 백업은 D1 Time Travel, 시딩은 로컬에서 D1 으로(`--remote`·`--dry-run`), 로컬 설정은 `.dev.vars`. 앱 rate limit(429) 삭제, `SUPER_ADMIN_EMAILS` 는 로그인 때 적용. 화면 동작·문구는 그대로.
 - v2.1.1: 관리자 설정 전체 사용자 표의 역할 드롭다운을 테두리 없이(배지+화살표, hover 옅은 배경·키보드 focus 링) 가장 긴 역할 폭으로 통일(`AppSelect` 의 `uniformWidth`·`borderless`), 체크박스 문구 "거절 포함" → "승인 거절 포함".
 - v2.1.0 (스키마 변경 → 로컬 DB 재시드):

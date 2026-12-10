@@ -240,16 +240,22 @@
           <div class="mt-4 border-t pt-4">
             <div class="flex justify-between items-center mb-2">
               <label class="block text-sm font-bold text-gray-700"
-                >메뉴 정보</label
+                >메뉴 정보
+                <span class="text-xs font-normal text-gray-400 ml-1">{{ restaurantForm.menus.length }}/{{ MAX_MENUS }}</span></label
               >
               <button
                 @click="addMenuInput"
                 type="button"
-                class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-2 py-1 rounded transition-colors flex items-center gap-1"
+                :disabled="restaurantForm.menus.length >= MAX_MENUS"
+                :title="restaurantForm.menus.length >= MAX_MENUS ? MENU_LIMIT_MESSAGE : ''"
+                class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-2 py-1 rounded transition-colors flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-gray-100"
               >
                 <i class="ph-bold ph-plus"></i> 메뉴 추가
               </button>
             </div>
+            <p v-if="restaurantForm.menus.length >= MAX_MENUS" class="text-xs text-gray-500 mb-2">
+              {{ MENU_LIMIT_MESSAGE }}
+            </p>
             <div
               class="space-y-2 max-h-60 overflow-y-auto pr-1 border rounded p-2"
             >
@@ -375,7 +381,7 @@
                 class="space-y-2"
               >
                 <div
-                  v-for="(menu, idx) in sortedMenus"
+                  v-for="(menu, idx) in menuView.shown"
                   :key="idx"
                   class="flex justify-between items-center text-sm pb-1.5 transition-colors"
                   :class="menu.is_signature ? 'font-bold' : ''"
@@ -393,6 +399,15 @@
 
                   <span class="flex-1 min-w-[1rem]"></span>
                 </div>
+                <button
+                  v-if="menuView.hidden > 0"
+                  type="button"
+                  @click="menusExpanded = !menusExpanded"
+                  :aria-expanded="menusExpanded ? 'true' : 'false'"
+                  class="text-xs text-orange-600 hover:underline"
+                >
+                  {{ menusExpanded ? '접기' : '더보기 (+' + menuView.hidden + ')' }}
+                </button>
               </div>
 
               <div v-else class="text-sm text-gray-400 text-center py-2">

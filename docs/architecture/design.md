@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.15  
-**최근작성일:** 2026.12.10 14:50:24  
+**버전:** Draft 0.16  
+**최근작성일:** 2026.12.10 15:04:26  
 **관련 문서:** [design-v3-cloudflare.md](./design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -318,6 +318,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 14. 식당 리스트: 검색 및 필터는 항상 접힌 채 시작한다(레거시는 데스크톱에서 로딩 후 펼침). 바 전체가 `<h3><button aria-expanded aria-controls="list-filter-panel">` 이고, 접혀 있을 때 적용 중인 조건 수(`activeFilterCount`: 카테고리·태그·최소 별점·최대 가격·검색어·찜·내 리뷰·리뷰 대기)를 "N개 적용 중" 배지로 보인다. 결과 번호는 정렬·필터 결과 기준 전체 순번(`listRowNumber`), 범위는 `listRangeLabel` → `1–30 / 1,124개`(0개면 `0개`), 둘 다 `javascript.html` 맨 앞 `#list-range` 블록의 순수 함수. 데스크톱 표는 맨 앞 "No." 열(`grid-cols-[2.5rem_repeat(12,minmax(0,1fr))]`), 모바일 카드는 상호명 앞에 작게. 범위는 상단 페이지 바(데스크톱 왼쪽, 모바일 페이지 번호 아래). 필터 패널 안 "총 N개의 매장이 검색되었습니다" 는 레거시 그대로 둔다.
 15. 콤보박스 `web/AppCombobox.html`(신규, include 한 줄, `.component('AppCombobox', AppCombobox)`, 템플릿에서는 `<app-combobox>`). props: `v-model`, `options`(문자열 또는 `{value,label,sub}`), `placeholder`, `allowCreate`(기본 true), `maxlength`, `disabled`. `id`·`aria-label` 등은 입력에 붙는다. 열면 전체 목록, 입력하면 대소문자·공백 무시 부분 일치로 거르고, 같은 값이 없으면 맨 아래 주황 `"입력값" 새로 추가`(ph-plus). 고른(확정한) 값만 v-model 에 반영하고, 고르지 않고 벗어나면 원래 값으로 돌아간다. 빈 채로 Enter 또는 x 버튼이 지우기. 한글 조합 중 Enter 무시, Esc 는 목록만 닫고 모달로 전파하지 않는다. 띄우기는 `useAppPopup`·`appPopupPlace`·`appPopupKey`·`appPopupStyle` 공용(모달 위, 잘리지 않음). ARIA: `role=combobox`·`aria-expanded`·`aria-controls`·`aria-autocomplete=list`·`listbox`/`option`·`aria-activedescendant`. 거르기·Enter 판정은 순수 함수(`appComboRows`·`appComboEnter`)로 테스트한다.
 16. 정렬 토글 `web/AppSortHeader.html`(신규, include 한 줄, `.component('AppSortHeader', AppSortHeader)`, 템플릿에서는 `<app-sort-header>`). props: `v-model`(`{key, dir}`, `dir` 은 `desc`·`asc`·`null`), `sortKey`, `label`(슬롯으로 대체 가능). `<button>` 하나만 그리고 칸의 배치·hover 색은 부모가 정한다. 순환은 레거시 식당 리스트와 같다: 다른 열 → 내림, 다시 → 오름, 다시 → 기본. 아이콘 `ph-arrows-down-up`(회색, 비활성)·`ph-caret-down`·`ph-caret-up`. 표(`th`)에서는 부모가 `:aria-sort="appAriaSort(state, key)"` 를 단다. 식당 리스트 머리도 이 컴포넌트로 바꿨고, 기존 `sort {field, order}` 상태는 `listSort` 계산 속성으로 이어 붙여 정렬 드롭다운(`setSort`)·방향 버튼(`getSortIcon`)이 같은 순환 함수(`appNextSort`·`appSortIcon`)를 쓴다.
+17. 식당 모달 메뉴(v3.0.1): 보기 화면 메뉴 정보는 앞 3개만 보이고(대표 메뉴 먼저, 그다음 등록 순 — 기존 `sortedMenus` 순서), 나머지가 있으면 텍스트 버튼 `더보기 (+N)` → 펼친 뒤 `접기`(`<button type="button" aria-expanded>`, `text-xs text-orange-600 hover:underline`). 3개 이하면 버튼 없음, 모달을 열 때마다 접힘. 개수 계산은 `javascript.html` 의 `#menu-preview` 블록 `menuPreview`(순수 함수, `test/menu-preview.test.js`). 수정 화면 메뉴 입력은 접지 않고 `n/15` 를 보이며, 15개면 [메뉴 추가] 비활성 + "메뉴는 최대 15개까지 등록할 수 있습니다.". 상한 숫자·문구는 `src/services/menu.js` 한 곳에 두고 `scripts/build.js` 가 index 조립 때 넣는다(`APP_VERSION` 과 같은 방식). 식당 리스트 툴팁 메뉴 줄은 원래부터 앞 3개만 한 줄로 보여(마우스 오버 전용이라 버튼 없음) 그대로 둔다.
 
 ### 5.1 UI 규칙
 
