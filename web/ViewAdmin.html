@@ -158,6 +158,7 @@
         <li v-for="(dept, i) in orgList" :key="dept.id" class="px-4 py-3">
           <div class="flex items-center gap-2">
             <span class="font-bold text-gray-800 truncate">{{ dept.name }}</span>
+            <span v-if="dept.is_dev" :class="['text-[10px] px-1.5 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span>
             <span class="text-xs text-gray-400 whitespace-nowrap">{{ dept.member_count }}명</span>
             <div class="ml-auto flex items-center">
               <button type="button" @click="moveDepartment(dept, 'up')" :disabled="i === 0" :aria-label="dept.name + ' 위로'" title="위로"
@@ -169,8 +170,8 @@
           </div>
           <div v-if="dept.teams.length" class="flex flex-wrap gap-2 mt-2">
             <span v-for="team in dept.teams" :key="team.id" class="px-2 py-1 rounded-lg text-xs flex items-center gap-1 border shadow-sm whitespace-nowrap bg-orange-50 text-orange-700 border-orange-100">
-              {{ team.name }}<span class="text-[10px] text-gray-400">{{ team.member_count }}명</span>
-              <button type="button" @click="openOrgForm('team', team, dept)" :aria-label="team.name + ' 팀 이름 수정'" class="ml-1 hover:text-gray-900"><i class="ph-bold ph-pencil-simple"></i></button>
+              {{ team.name }}<span v-if="dept.is_dev || team.is_dev" :class="['text-[9px] px-1 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span><span class="text-[10px] text-gray-400">{{ team.member_count }}명</span>
+              <button type="button" @click="openOrgForm('team', team, dept)" :aria-label="team.name + ' 팀 수정'" class="ml-1 hover:text-gray-900"><i class="ph-bold ph-pencil-simple"></i></button>
               <button type="button" @click="deleteTeam(team)" :aria-label="team.name + ' 팀 삭제'" class="hover:text-red-700"><i class="ph-bold ph-x"></i></button>
             </span>
           </div>
@@ -275,11 +276,19 @@
     >
       <div class="bg-white rounded-lg shadow-xl w-full max-w-sm overflow-hidden transform transition-all animate-scale-in">
         <div class="p-6 space-y-3">
-          <h3 class="text-lg font-bold text-gray-900 mb-2 text-center">{{ orgForm.kind === 'dept' ? (orgForm.id ? '부서 이름 수정' : '부서 추가') : (orgForm.id ? '팀 이름 수정' : '팀 추가') }}</h3>
+          <h3 class="text-lg font-bold text-gray-900 mb-2 text-center">{{ orgForm.kind === 'dept' ? (orgForm.id ? '부서 수정' : '부서 추가') : (orgForm.id ? '팀 수정' : '팀 추가') }}</h3>
           <p v-if="orgForm.kind === 'team'" class="text-sm text-gray-500 text-center">{{ orgForm.department_name }}</p>
           <label class="block text-xs font-bold text-gray-700">이름
             <input type="text" v-model="orgForm.name" maxlength="50" @keydown.enter="!$event.isComposing && submitOrgForm()" class="mt-1 w-full p-2 border rounded text-sm font-normal focus:outline-none focus:border-orange-500" />
           </label>
+          <!-- 개발 조직: 누구랑 먹지? 개발/비개발 골고루 섞기의 기준. 부서가 개발이면 팀은 따라간다(팀 저장값은 그대로). -->
+          <label class="flex items-center gap-2 text-sm text-gray-700" :class="orgForm.kind === 'team' && orgForm.dept_is_dev ? 'opacity-60' : 'cursor-pointer'">
+            <input v-if="orgForm.kind === 'team' && orgForm.dept_is_dev" type="checkbox" checked disabled aria-describedby="org-dev-inherit" class="w-4 h-4 accent-orange-500" />
+            <input v-else type="checkbox" v-model="orgForm.is_dev" class="w-4 h-4 accent-orange-500" />
+            개발 조직
+          </label>
+          <p v-if="orgForm.kind === 'team' && orgForm.dept_is_dev" id="org-dev-inherit" class="text-xs text-gray-500">부서 설정을 따릅니다.</p>
+          <p v-else class="text-xs text-gray-500">{{ orgForm.kind === 'dept' ? '체크하면 이 부서의 모든 팀과 팀 미지정 인원이 개발로 분류됩니다.' : '체크하면 이 팀 인원이 개발로 분류됩니다.' }} 누구랑 먹지? 의 "개발/비개발 골고루" 기준입니다.</p>
         </div>
         <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse gap-2">
           <button @click="submitOrgForm" :disabled="orgForm.saving" type="button"

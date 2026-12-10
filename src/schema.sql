@@ -6,13 +6,15 @@ PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS departments (
   id         INTEGER PRIMARY KEY,
   name       TEXT NOT NULL UNIQUE,
-  sort_order INTEGER NOT NULL
+  sort_order INTEGER NOT NULL,
+  is_dev     INTEGER NOT NULL DEFAULT 0 CHECK (is_dev IN (0,1))  -- 개발 조직: 소속 팀·인원 모두 개발(누구랑 먹지? 개발/비개발 골고루 섞기)
 );
 
 CREATE TABLE IF NOT EXISTS teams (
   id            INTEGER PRIMARY KEY,
   department_id INTEGER NOT NULL REFERENCES departments(id),
   name          TEXT NOT NULL,
+  is_dev        INTEGER NOT NULL DEFAULT 0 CHECK (is_dev IN (0,1)),  -- 이 팀만 개발(부서가 개발이면 이 값과 무관하게 개발)
   UNIQUE (department_id, name)
 );
 

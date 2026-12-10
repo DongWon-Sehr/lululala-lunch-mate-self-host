@@ -385,6 +385,10 @@
         MEMBER: { label: '멤버', class: 'bg-gray-100 text-gray-600 rounded-full font-bold' },
         GUEST: { label: 'guest', class: 'bg-gray-100 text-gray-400 border border-gray-200 rounded leading-none font-bold uppercase' },
       };
+      // 개발 조직 배지(부서·팀 관리 목록, 누구랑 먹지? 그룹 제목). Same shape as GUEST, blue to tell them apart.
+      const ORG_BADGES = {
+        DEV: { label: 'dev', class: 'bg-blue-50 text-blue-600 border border-blue-200 rounded leading-none font-bold uppercase' },
+      };
       const USER_FORM_TITLES = { edit: '사용자 수정', approve: '가입 승인', preapprove: '사전 계정 등록' };
       const ROLE_ORDER = ['GUEST', 'MEMBER', 'ADMIN', 'SUPER_ADMIN'];
       // Roles at or below my own (the server enforces the same rule)
@@ -444,7 +448,8 @@
       // the org list and the admin user table here, and allUsers through runAdmin (names show up everywhere at once).
       const orgForm = ref({ visible: false });
       const openOrgForm = (kind, target = {}, department = null) => {
-        orgForm.value = { visible: true, kind, id: target.id ?? null, department_id: department ? department.id : null, department_name: department ? department.name : '', name: target.name || '', saving: false };
+        // dept_is_dev: a team of a dev department is dev anyway; the form shows that without changing the team's own value.
+        orgForm.value = { visible: true, kind, id: target.id ?? null, department_id: department ? department.id : null, department_name: department ? department.name : '', dept_is_dev: !!(department && department.is_dev), name: target.name || '', is_dev: !!target.is_dev, saving: false };
       };
       const afterOrgChange = (res, label) => {
         if (!res || !res.success) { showAlert(`${label} 실패: ` + failMessage(res), "오류"); return false; }
@@ -455,8 +460,8 @@
         const f = orgForm.value;
         f.saving = true;
         const res = f.kind === 'dept'
-          ? await runAdmin('apiAdminSaveDepartment', { id: f.id, name: f.name })
-          : await runAdmin('apiAdminSaveTeam', { id: f.id, department_id: f.department_id, name: f.name });
+          ? await runAdmin('apiAdminSaveDepartment', { id: f.id, name: f.name, is_dev: f.is_dev })
+          : await runAdmin('apiAdminSaveTeam', { id: f.id, department_id: f.department_id, name: f.name, is_dev: f.is_dev });
         f.saving = false;
         if (afterOrgChange(res, '저장')) f.visible = false;
       };
@@ -470,7 +475,7 @@
         afterOrgChange(await runAdmin('apiAdminDeleteTeam', team.id), '삭제');
       };
       const deptMenu = (dept) => [
-        { label: '이름 수정', icon: 'ph-pencil-simple', onSelect: () => openOrgForm('dept', dept) },
+        { label: '수정', icon: 'ph-pencil-simple', onSelect: () => openOrgForm('dept', dept) },
         { label: '팀 추가', icon: 'ph-plus', onSelect: () => openOrgForm('team', {}, dept) },
         { label: '삭제', icon: 'ph-trash', danger: true, onSelect: () => deleteDepartment(dept) },
       ];
@@ -2491,15 +2496,13 @@
 
         // --- Mixing strategy ---
         if (config.mixMode === 'dev') {
-          // Dev-mix mode: split devs and non-devs so developers are spread across teams
-          const devKeywords = ['Solution Development', 'Dev', '개발'];
+          // Dev-mix mode: split devs and non-devs so developers are spread across teams.
+          // isDev comes from the department/team "개발 조직" flag (apiGetAllUsers); custom participants are non-dev.
           const devs = [];
           const others = [];
 
           pool.forEach(u => {
-            const dept = u.department || '';
-            const isDev = devKeywords.some(k => dept.includes(k));
-            if (isDev) devs.push(u);
+            if (u.isDev) devs.push(u);
             else others.push(u);
           });
           
@@ -3010,6 +3013,7 @@
         pendingAdminUsers,
         USER_STATUS_BADGES,
         USER_ROLE_BADGES,
+        ORG_BADGES,
         setAdminUserStatus,
         isAdminLoading,
         USER_FORM_TITLES,

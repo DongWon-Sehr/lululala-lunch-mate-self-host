@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.8  
-**최근작성일:** 2026.12.10 11:25:52
+**버전:** Draft 0.9  
+**최근작성일:** 2026.12.10 11:33:24
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -25,7 +25,7 @@
 - [x] `.env.example` (design 9.1 키 전부, 문서 단계에서 작성)
 - [x] `src/env.js`: env 로드·검증, 프로덕션 기동 거부 규칙(design 4.4)
 - [x] `src/schema.sql` + `src/db.js` (PRAGMA, `tx(fn)` 헬퍼)
-- [x] `scripts/seed.js`: CSV 파서(따옴표·개행), 날짜·가격·불리언 변환, 부서·팀 변환(`departments`·`teams` 생성, 초기 순서 `DEPARTMENT_ORDER`)
+- [x] `scripts/seed.js`: CSV 파서(따옴표·개행), 날짜·가격·불리언 변환, 부서·팀 변환(`departments`·`teams` 생성, 초기 순서 `DEPARTMENT_ORDER`, 개발 조직 초기값 `DEV_ORGS`: 기본은 새로 만든 부서·팀만, `-f` 는 다시 맞춤, 없는 이름 경고)
 - [x] 시드 재실행: 기본은 없는 것만 추가(기존 사용자 건너뜀), `-f` 는 CSV 로 덮어씀(ADMIN·비활성 상태 유지), 레거시 데이터는 빈 DB에서만, 고아 행 건너뜀, 알 수 없는 인자 실패, 신규/건너뜀/덮어씀 요약 (`test/seed.test.js`)
 - [x] 시드 결과 건수 확인: users 42(ADMIN 5, 게스트 3명 종료일 지정), departments 5, teams 8(부서·팀 분리 때 합친 부서 문자열과 당시 41명 모두 일치), restaurant 100, menu 181, review 116, likes 30, tutorial 11, excluded 7
 - [x] 시드 guest `expires_on`(선택, 실제 날짜만, 잘못된 값은 줄 번호와 함께 시드 실패, 빈 값은 NULL, 재실행 시 기본은 유지·`-f` 는 덮어씀) (`test/seed.test.js`)
@@ -45,7 +45,7 @@
 ## 3. RPC (`src/services/*`)
 
 - [x] 디스패처: `POST /api/rpc/:name`, `{args}`, 100KB 제한, ADMIN 표시 함수 role 검사, 예외 → `{success:false}`, 호출 로그
-- [x] user: `apiGetCurrentUser`(+`role`·`name`·`department`(합친 문자열)·`dept`·`team`, `profileUrl` 은 사진 또는 기본 아바타), `apiGetAllUsers`(`isGuest` = role GUEST, `thumbnailPhotoUrl`, `deptOrder`), `apiGetUserPhotoDataUri`(기본 아바타 data URI), `apiGetImageDataUri`(스텁), `apiUpdateMyProfile`(본인 이름)
+- [x] user: `apiGetCurrentUser`(+`role`·`name`·`department`(합친 문자열)·`dept`·`team`, `profileUrl` 은 사진 또는 기본 아바타), `apiGetAllUsers`(`isGuest` = role GUEST, `thumbnailPhotoUrl`, `deptOrder`, `isDev` = 부서 또는 팀 `is_dev`), `apiGetUserPhotoDataUri`(기본 아바타 data URI), `apiGetImageDataUri`(스텁), `apiUpdateMyProfile`(본인 이름)
 - [x] admin: `apiGetExcludedEmails`, `apiSaveExcludedEmails` (레거시 `apiGetAdminEmails`·`apiSaveAdminEmails`·`apiGetGuests`·`apiAddGuest`·`apiDeleteGuest` 는 사용자 관리 통합으로 삭제)
 - [x] admin(신규): `apiAdminListUsers`(`manageable`·`editable`), `apiAdminSetUserStatus`(승인 시 역할·종료일), `apiAdminSetUserRole`, `apiAdminUpdateUser`, `apiAdminDeleteUser`(소프트 삭제), `apiAdminPreapproveUser`(사전 계정 등록) — 등급·본인·env 보호 규칙(policy 2.1)
 - [x] restaurant: `apiGetRestaurants`(집계 계산), `apiAddRestaurant`, `apiUpdateRestaurant`, `apiDeleteRestaurant`
@@ -53,7 +53,7 @@
 - [x] review: `apiGetAllReviews`(타인 리뷰 `user_email` 은 빈 문자열), `apiAddReview`, `apiUpdateReview`, `apiDeleteReview`
 - [x] like: `apiGetUserLikes`, `apiToggleLike`
 - [x] tutorial: `apiGetMyTutorials`, `apiDismissTutorial`
-- [x] org(신규): `apiAdminListOrg`, `apiAdminSaveDepartment`, `apiAdminSaveTeam`, `apiAdminMoveDepartment`, `apiAdminDeleteDepartment`, `apiAdminDeleteTeam`(ADMIN 이상, 소속 인원 있으면 삭제 거부), 사용자 수정·사전 등록의 부서·팀 id/이름(없으면 같은 트랜잭션에서 생성), `test/org.test.js`
+- [x] org(신규): `apiAdminListOrg`(`is_dev` 포함), `apiAdminSaveDepartment`·`apiAdminSaveTeam`(`is_dev` 불리언만, 생략 시 유지), `apiAdminMoveDepartment`, `apiAdminDeleteDepartment`, `apiAdminDeleteTeam`(ADMIN 이상, 소속 인원 있으면 삭제 거부), 사용자 수정·사전 등록의 부서·팀 id/이름(없으면 같은 트랜잭션에서 생성), `test/org.test.js`
 - [x] hallOfFame: `apiGetHallOfFame`(서버가 이름·부서·사진·`isGuest`·`inactive` 를 상태 무관하게 붙임)
 - [x] `GET /avatar/<id>.svg` 기본 아바타(세션 필요, 키 정규식, 고정 SVG + 해시 색)
 
@@ -81,6 +81,7 @@
 - [ ] 승인 대기 "승인 거절도 포함" 체크박스: 해제 시 PENDING 만, 켜면 REJECTED 도(거절 배지·[승인]만), 탭 배지는 PENDING 수, 탭 이동 후 유지 — 순서는 `test/admin-sort.test.js`, 서버 REJECTED→APPROVED 규칙은 `test/admin-users.test.js`. 스크래치 서버 1440 에서 거절 → 목록에서 사라짐 → 체크 → [승인] → 전체 사용자 표 승인·누구랑 먹지? 명단 반영 확인, 390 은 체크박스 줄만 봄. 대기·거절 0명 빈 문구는 못 봄
 - [ ] 전체 사용자 표 정렬(`AppSortHeader`, 관리 열 제외 7열): 스크래치 서버 1440 에서 열마다 내림·오름·기본 순환, `aria-sort`, 빈 값 맨 뒤, 탭 이동 후 유지, 머리 줄바꿈 없음 확인(390 은 유지·줄바꿈만). 비교 규칙은 `test/admin-sort.test.js`. 식당 리스트 머리도 같은 컴포넌트로 바꿔 기본 정렬(찜 내림)·상호명 내림/오름 확인, 정렬 드롭다운·모바일 정렬은 못 누름
 - [ ] 부서·팀 관리(`/admin/org`): 부서 행 ↑↓·케밥(이름 수정·팀 추가·삭제), 팀 칩 수정·삭제, 인원 수, 삭제 거부 알림, 변경 후 사용자 표·누구랑 먹지? 즉시 반영 — 코드 완료(`test/org.test.js`). 스크래치 서버에서 이름 수정·순서 이동·삭제 거부 문구·390 레이아웃·누구랑 먹지? 반영 확인, 부서 추가·팀 추가·팀 이름 수정·팀 삭제 버튼은 못 누름
+- [x] 개발 조직 플래그(`is_dev`)와 `DEV` 배지: 스크래치 서버(시드 `DEV_ORGS=솔루션개발본부`, 개발 16 / 비개발 26) 1440 에서 부서 체크 → 소속 팀 4개 배지 승계, 그 팀 폼 체크박스 체크·비활성·"부서 설정을 따릅니다.", 팀만 체크(콘텐츠운영본부/FAST) → 그 팀만 배지, 새로고침 없이 누구랑 먹지? 그룹 제목에 `DEV` 6곳, Dev 섞기 5조 결과 개발 인원 6·6·5·5·5. 390 에서 같은 배지·결과, 가로 넘침은 기존 헤더 7px 뿐. 키워드 배열 제거는 `test/e2e.test.js`
 - [ ] 부서·팀 콤보박스 `AppCombobox`(사용자 [수정]·사전 등록 폼): 모달 위로 뜨고 잘리지 않음, 열면 전체 목록·입력하면 거르기, "새로 추가", 팀 목록이 고른 부서를 따름, 고르지 않고 벗어나면 되돌림, 390 폭에서 화면 안 — 코드 완료(거르기·Enter 판정은 `test/app-select.test.js`). 스크래치 서버에서 위 항목 확인, 키보드(↑↓·Esc·x 버튼)·한글 조합 Enter 는 못 봄
 - [ ] 메뉴별 주소(`/`, `/wheel`, `/lunch-mate`, `/hall-of-fame`, `/mypage`, `/admin`, `/admin/org`, `/admin/excluded`): 직접 진입·새로고침·뒤로/앞으로 가기, 비관리자 `/admin`·`/admin/*` 진입 시 `/` — 코드 완료(서버 라우트 테스트 통과, `/admin/없는것` 404). 관리자 탭 경로의 직접 진입·뒤로 가기·←→ 는 스크래치 서버에서 확인, 나머지 메뉴 경로·비관리자 진입은 미실행
 - [ ] 파비콘(`web/assets/`, 헤더 로고 그릇 아이콘): 로그인·대기·처리방침·앱 화면 탭에 표시, 16px 에서 알아볼 수 있음, iOS 홈 화면 아이콘(`test/e2e.test.js` 에서 경로·인증 없음·경로 탐색 확인) — 코드 완료, 브라우저 확인 대기

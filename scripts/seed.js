@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDateString } from '../src/auth/session.js';
 import { openDb, tx } from '../src/db.js';
-import { ensureDepartment, ensureTeam } from '../src/services/org.js';
+import { ensureDepartment, ensureTeam, ORG_JOIN } from '../src/services/org.js';
 
 /** RFC4180-ish: quoted fields may hold commas, quotes ("") and newlines. Returns array of row objects. */
 export function parseCsv(text) {
@@ -70,11 +70,13 @@ const findFile = (files, suffix) => files.find((f) => f.endsWith(suffix));
 
 /**
  * departmentOrder: initial departments.sort_order for new departments (env DEPARTMENT_ORDER); the rest follow by name.
+ * devOrgs: initial "개발 조직" flags (env DEV_ORGS), entries `부서` or `부서/팀`. Default run flags only departments/teams
+ * created in this run; force resets every flag to 0 and re-applies the list. Unknown names are warned about.
  * Default run only adds what is missing (existing users are skipped untouched). force (-f) re-applies the CSV to existing
  * users, departments' order, admin.csv and excluded — but never lowers ADMIN+, revives DISABLED/REJECTED/DELETED, or touches
  * photo/login/sessions. Legacy data (restaurant…tutorial) is loaded only into an empty DB in both modes.
  */
-export function seed(db, seedDir, departmentOrder = [], { force = false } = {}) {
+export function seed(db, seedDir, departmentOrder = [], { force = false, devOrgs = [] } = {}) {
   const files = readdirSync(seedDir);
   const read = (suffix, required = true) => {
     const f = typeof suffix === 'string' ? findFile(files, suffix) : files.find((x) => suffix.test(x));
@@ -88,6 +90,9 @@ export function seed(db, seedDir, departmentOrder = [], { force = false } = {}) 
   const users = { inserted: 0, skipped: 0, overwritten: 0 };
 
   tx(db, () => {
+    const idsOf = (table) => new Set(db.prepare(`SELECT id FROM ${table}`).all().map((r) => r.id));
+    const oldDepartments = idsOf('departments');
+    const oldTeams = idsOf('teams');
     // --- departments / teams: new names get sort_order after existing ones (configured order first, then 가나다순) ---
     const members = read(/^slack-.*-members\.csv$/).filter((m) => normEmail(m.email)).map((m) => ({ m, org: toDepartment(m['부서'], m['팀']) }));
     const guests = read(' - guest.csv').map((g, i) => {
@@ -141,6 +146,22 @@ export function seed(db, seedDir, departmentOrder = [], { force = false } = {}) 
     }
     for (const { g, org, expires_on } of guests) {
       upsert({ id: g.id, email: normEmail(g.email), name: g.name.trim(), ...orgIds(org), role: 'GUEST', expires_on, created_at: parseKstDate(g.created_at) });
+    }
+    // DEV_ORGS (after the user loop, which creates the teams): default flags only rows new in this run; force re-applies all.
+    if (force) {
+      db.prepare('UPDATE departments SET is_dev = 0').run();
+      db.prepare('UPDATE teams SET is_dev = 0').run();
+    }
+    for (const entry of devOrgs) {
+      const [deptName, teamName] = entry.split('/');
+      const d = db.prepare('SELECT id FROM departments WHERE name = ?').get(deptName);
+      const t = d && teamName ? db.prepare('SELECT id FROM teams WHERE department_id = ? AND name = ?').get(d.id, teamName) : null;
+      if (!d || (teamName && !t)) {
+        console.warn(`[seed] DEV_ORGS 항목이 부서·팀 목록에 없음: ${entry}`);
+        continue;
+      }
+      if (t) { if (force || !oldTeams.has(t.id)) db.prepare('UPDATE teams SET is_dev = 1 WHERE id = ?').run(t.id); }
+      else if (force || !oldDepartments.has(d.id)) db.prepare('UPDATE departments SET is_dev = 1 WHERE id = ?').run(d.id);
     }
     // admin.csv: default promotes only users created in this run; force promotes any MEMBER/GUEST listed (never demotes).
     for (const a of read(' - admin.csv')) {
@@ -211,6 +232,7 @@ export function seed(db, seedDir, departmentOrder = [], { force = false } = {}) 
   for (const t of ['users', 'departments', 'teams', 'restaurant', 'menu', 'review', 'likes', 'tutorial', 'excluded']) {
     counts[t] = db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
   }
+  counts.devUsers = db.prepare(`SELECT COUNT(*) AS n FROM users u ${ORG_JOIN} WHERE d.is_dev = 1 OR t.is_dev = 1`).get().n;
   counts.admins = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role IN ('ADMIN','SUPER_ADMIN')`).get().n;
   counts.restaurantEnabled = db.prepare('SELECT COUNT(*) AS n FROM restaurant WHERE enabled = 1').get().n;
   counts.reviewEnabled = db.prepare('SELECT COUNT(*) AS n FROM review WHERE enabled = 1').get().n;
@@ -243,8 +265,8 @@ if (import.meta.main) {
     process.exit(2);
   }
   const db = openDb(process.env.DB_PATH || './data/app.db');
-  const order = (process.env.DEPARTMENT_ORDER || '').split(',').map((s) => s.replace(/\s/g, '')).filter(Boolean);
-  const { userRows, ...counts } = seed(db, args.seedDir, order, { force: args.force });
+  const list = (v) => (v || '').split(',').map((s) => s.replace(/\s/g, '')).filter(Boolean);
+  const { userRows, ...counts } = seed(db, args.seedDir, list(process.env.DEPARTMENT_ORDER), { force: args.force, devOrgs: list(process.env.DEV_ORGS) });
   console.log(counts);
   console.log(`[seed] ${args.force ? '덮어쓰기(-f)' : '기본(없는 것만 추가)'}: 사용자 신규 ${userRows.inserted} / 건너뜀 ${userRows.skipped} / 덮어씀 ${userRows.overwritten}`);
 }

@@ -38,6 +38,7 @@ export function apiGetAllUsers({ db }) {
       thumbnailPhotoUrl: photoUrlOf(u),
       department: joinDept(u),
       deptOrder: u.dept_order ?? null, // 누구랑 먹지? 부서 그룹 순서(departments.sort_order)
+      isDev: u.is_dev === 1, // 부서 또는 팀이 개발 조직(누구랑 먹지? 개발/비개발 골고루 섞기)
       isGuest: u.role === 'GUEST',
       reviewCount: reviews[u.email] || 0,
       likeCount: likes[u.email] || 0,

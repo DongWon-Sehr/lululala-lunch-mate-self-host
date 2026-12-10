@@ -93,6 +93,7 @@
             <div class="bg-gray-100 px-4 py-2 border-b border-gray-200 flex justify-between items-center">
               <h3 class="font-bold text-sm text-gray-700 flex items-center gap-2">
                 {{ deptName }}
+                <span v-if="group.users.some(u => u.isDev)" :class="['text-[10px] px-1.5 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span>
                 <span class="bg-gray-200 text-gray-500 text-[10px] px-1.5 py-0.5 rounded-full">{{ group.users.length + group.custom.length }}</span>
                 <button v-if="group.users.length > 0" @click="toggleAllInDept(deptName, group.users)"
                   class="flex items-center text-lg leading-none transition-colors"

@@ -5,7 +5,8 @@ import { fail, ok } from './util.js';
 const MAX_LEN = 50;
 
 /** Columns that turn users.department_id / team_id into names; use as `SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN}`. */
-export const ORG_COLUMNS = 'd.name AS dept_name, t.name AS team_name, d.sort_order AS dept_order';
+// is_dev: the user counts as a developer when their department or their team is flagged (policy 2.3).
+export const ORG_COLUMNS = 'd.name AS dept_name, t.name AS team_name, d.sort_order AS dept_order, (COALESCE(d.is_dev, 0) OR COALESCE(t.is_dev, 0)) AS is_dev';
 export const ORG_JOIN = 'LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN teams t ON t.id = u.team_id';
 
 /** Legacy views group and show one `부서/팀` string. Unassigned: 'Guest' for guests, else 'Not Assigned' (as before). */
@@ -19,6 +20,13 @@ export function readOrgName(value) {
   if (name.length > MAX_LEN) return { error: `이름은 ${MAX_LEN}자 이하로 입력해주세요.` };
   if (name.includes('/')) return { error: '부서·팀 이름에는 / 를 쓸 수 없습니다.' };
   return { name };
+}
+
+/** Optional is_dev from a form: undefined = keep; otherwise only true/false. Returns { value } (0/1/undefined) or { error }. */
+function readIsDev(v) {
+  if (v === undefined) return { value: undefined };
+  if (v !== true && v !== false) return { error: '개발 조직 값이 올바르지 않습니다.' };
+  return { value: v ? 1 : 0 };
 }
 
 const nextSortOrder = (db) => db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM departments').get().n;
@@ -75,13 +83,14 @@ export function apiAdminListOrg({ db }) {
     Object.fromEntries(db.prepare(`SELECT ${column} AS id, COUNT(*) AS n FROM users WHERE status <> 'DELETED' AND ${column} IS NOT NULL GROUP BY ${column}`).all().map((r) => [r.id, r.n]));
   const deptCounts = counts('department_id');
   const teamCounts = counts('team_id');
-  const teams = db.prepare('SELECT id, department_id, name FROM teams ORDER BY name').all();
-  const list = db.prepare('SELECT id, name, sort_order FROM departments ORDER BY sort_order, id').all().map((d) => ({
+  const teams = db.prepare('SELECT id, department_id, name, is_dev FROM teams ORDER BY name').all();
+  const list = db.prepare('SELECT id, name, sort_order, is_dev FROM departments ORDER BY sort_order, id').all().map((d) => ({
     id: d.id,
     name: d.name,
     sort_order: d.sort_order,
+    is_dev: d.is_dev === 1,
     member_count: deptCounts[d.id] || 0,
-    teams: teams.filter((t) => t.department_id === d.id).map((t) => ({ id: t.id, name: t.name, member_count: teamCounts[t.id] || 0 })),
+    teams: teams.filter((t) => t.department_id === d.id).map((t) => ({ id: t.id, name: t.name, is_dev: t.is_dev === 1, member_count: teamCounts[t.id] || 0 })),
   }));
   return ok(list, '조회 완료');
 }
@@ -89,31 +98,39 @@ export function apiAdminListOrg({ db }) {
 export function apiAdminSaveDepartment({ db }, input = {}) {
   const { name, error } = readOrgName(input?.name);
   if (error) return fail(error);
+  const dev = readIsDev(input.is_dev);
+  if (dev.error) return fail(dev.error);
   const dup = db.prepare('SELECT id FROM departments WHERE name = ?').get(name);
   if (dup && dup.id !== Number(input.id)) return fail('이미 있는 부서 이름입니다.');
   if (input.id != null) {
-    const r = db.prepare('UPDATE departments SET name = ? WHERE id = ?').run(name, Number(input.id));
+    const r = db.prepare('UPDATE departments SET name = ?, is_dev = COALESCE(?, is_dev) WHERE id = ?').run(name, dev.value ?? null, Number(input.id));
     if (r.changes === 0) return fail('없는 부서입니다.');
-    return ok({ id: Number(input.id), name }, '부서 이름을 바꿨습니다.');
+    return ok({ id: Number(input.id), name }, '부서를 저장했습니다.');
   }
-  return ok({ id: ensureDepartment(db, name), name }, '부서를 추가했습니다.');
+  const id = ensureDepartment(db, name);
+  if (dev.value) db.prepare('UPDATE departments SET is_dev = 1 WHERE id = ?').run(id);
+  return ok({ id, name }, '부서를 추가했습니다.');
 }
 
 export function apiAdminSaveTeam({ db }, input = {}) {
   const { name, error } = readOrgName(input?.name);
   if (error) return fail(error);
+  const dev = readIsDev(input.is_dev);
+  if (dev.error) return fail(dev.error);
   if (input.id != null) {
     const team = db.prepare('SELECT id, department_id FROM teams WHERE id = ?').get(Number(input.id));
     if (!team) return fail('없는 팀입니다.');
     const dup = db.prepare('SELECT id FROM teams WHERE department_id = ? AND name = ?').get(team.department_id, name);
     if (dup && dup.id !== team.id) return fail('이 부서에 이미 있는 팀 이름입니다.');
-    db.prepare('UPDATE teams SET name = ? WHERE id = ?').run(name, team.id);
-    return ok({ id: team.id, department_id: team.department_id, name }, '팀 이름을 바꿨습니다.');
+    db.prepare('UPDATE teams SET name = ?, is_dev = COALESCE(?, is_dev) WHERE id = ?').run(name, dev.value ?? null, team.id);
+    return ok({ id: team.id, department_id: team.department_id, name }, '팀을 저장했습니다.');
   }
   const dept = db.prepare('SELECT id FROM departments WHERE id = ?').get(Number(input.department_id));
   if (!dept) return fail('없는 부서입니다.');
   if (db.prepare('SELECT 1 FROM teams WHERE department_id = ? AND name = ?').get(dept.id, name)) return fail('이 부서에 이미 있는 팀 이름입니다.');
-  return ok({ id: ensureTeam(db, dept.id, name), department_id: dept.id, name }, '팀을 추가했습니다.');
+  const id = ensureTeam(db, dept.id, name);
+  if (dev.value) db.prepare('UPDATE teams SET is_dev = 1 WHERE id = ?').run(id);
+  return ok({ id, department_id: dept.id, name }, '팀을 추가했습니다.');
 }
 
 /** Swaps sort_order with the neighbour above ('up') or below ('down'). */

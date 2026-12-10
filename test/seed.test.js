@@ -133,6 +133,29 @@ test('seed re-run: default skips existing users; -f overwrites from the CSV with
   assert.deepEqual(db.prepare('SELECT name FROM departments ORDER BY sort_order').all().map((r) => r.name), ['개발본부', '새본부', '앱부서']);
 });
 
+test('seed DEV_ORGS: 부서 / 부서/팀 entries, unknown names warned; default keeps existing flags, -f re-applies', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const db = makeDb();
+  const dir = seedDir();
+  const flags = () => ({
+    dept: db.prepare(`SELECT is_dev FROM departments WHERE name = '개발본부'`).get().is_dev,
+    team: db.prepare(`SELECT is_dev FROM teams WHERE name = '웹'`).get().is_dev,
+  });
+  const r = seed(db, dir, [], { devOrgs: ['개발본부/웹', '없는본부', '개발본부/없는팀'] });
+  assert.deepEqual(flags(), { dept: 0, team: 1 });
+  assert.equal(r.devUsers, 2); // 가나 + guest on 웹; 다라 (no team) is not
+  assert.deepEqual(warn.mock.calls.map((c) => c.arguments[0]).filter((m) => m.includes('DEV_ORGS')),
+    ['[seed] DEV_ORGS 항목이 부서·팀 목록에 없음: 없는본부', '[seed] DEV_ORGS 항목이 부서·팀 목록에 없음: 개발본부/없는팀']);
+
+  seed(db, dir, [], { devOrgs: ['개발본부'] }); // default run: existing department untouched
+  assert.deepEqual(flags(), { dept: 0, team: 1 });
+  const forced = seed(db, dir, [], { force: true, devOrgs: ['개발본부'] }); // -f: reset all, then re-apply
+  assert.deepEqual(flags(), { dept: 1, team: 0 });
+  assert.equal(forced.devUsers, 3);
+  seed(db, dir, [], { force: true }); // -f without DEV_ORGS → all 0
+  assert.deepEqual(flags(), { dept: 0, team: 0 });
+});
+
 test('seed CLI arguments', () => {
   assert.deepEqual({ ...parseArgs([]) }, { force: false, seedDir: './seed' });
   assert.deepEqual({ ...parseArgs(['-f', 'x']) }, { force: true, seedDir: 'x' });

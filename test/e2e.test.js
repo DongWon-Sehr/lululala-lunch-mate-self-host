@@ -67,6 +67,12 @@ test('no legacy Google Sheet / Apps Script links left in web/ and src/', () => {
   }
 });
 
+test('누구랑 먹지? dev mix uses the isDev flag, no department-name keywords left', () => {
+  const js = readFileSync(new URL('../web/javascript.html', import.meta.url), 'utf8');
+  assert.match(js, /if \(u\.isDev\) devs\.push\(u\)/);
+  assert.doesNotMatch(js, /devKeywords|'Solution Development'|includes\(k\)/);
+});
+
 test('missing web/index.html → GET / is 503 but server still serves RPC', async (t) => {
   const { mkdtempSync, copyFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');

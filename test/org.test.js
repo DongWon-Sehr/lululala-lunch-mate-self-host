@@ -70,3 +70,48 @@ test('delete refused while members belong; empty teams go with their department;
   assert.deepEqual((await call('admin', 'apiAdminListOrg')).data, []);
   assert.deepEqual({ ...app.db.prepare(`SELECT department_id, team_id FROM users WHERE email = 'member@example.com'`).get() }, { department_id: null, team_id: null });
 });
+
+test('개발 조직: user isDev = department.is_dev OR team.is_dev; save RPCs take booleans only', async (t) => {
+  const { app, call } = await setup(t);
+  const devDept = (await call('admin', 'apiAdminSaveDepartment', { name: '개발', is_dev: true })).data;
+  const plain = (await call('admin', 'apiAdminSaveDepartment', { name: '사업' })).data;
+  const devTeam = (await call('admin', 'apiAdminSaveTeam', { department_id: plain.id, name: '플랫폼', is_dev: true })).data;
+  const plainTeam = (await call('admin', 'apiAdminSaveTeam', { department_id: plain.id, name: '영업' })).data;
+  const bothTeam = (await call('admin', 'apiAdminSaveTeam', { department_id: devDept.id, name: '웹', is_dev: true })).data;
+  const inDev = (await call('admin', 'apiAdminSaveTeam', { department_id: devDept.id, name: '앱' })).data;
+  const place = (email, department_id, team_id) => {
+    addUser(app.db, { email });
+    app.db.prepare('UPDATE users SET department_id = ?, team_id = ? WHERE email = ?').run(department_id, team_id, email);
+  };
+  place('dept-only@example.com', devDept.id, inDev.id); // department flagged, team not → dev (inherited)
+  place('dept-noteam@example.com', devDept.id, null); // dev department, no team → dev
+  place('team-only@example.com', plain.id, devTeam.id); // team flagged only → dev
+  place('both@example.com', devDept.id, bothTeam.id);
+  place('neither@example.com', plain.id, plainTeam.id);
+  place('plain-noteam@example.com', plain.id, null);
+  addUser(app.db, { email: 'guest@example.com', role: 'GUEST' }); // unassigned → non-dev
+  const isDev = Object.fromEntries((await call('admin', 'apiGetAllUsers')).data.map((u) => [u.email.split('@')[0], u.isDev]));
+  assert.deepEqual(isDev, {
+    'dept-only': true, 'dept-noteam': true, 'team-only': true, both: true,
+    neither: false, 'plain-noteam': false, guest: false, member: false, admin: false,
+  });
+
+  const list = (await call('admin', 'apiAdminListOrg')).data;
+  assert.deepEqual(list.map((d) => [d.name, d.is_dev, d.teams.map((x) => [x.name, x.is_dev])]), [
+    ['개발', true, [['앱', false], ['웹', true]]],
+    ['사업', false, [['영업', false], ['플랫폼', true]]],
+  ]);
+  for (const bad of ['1', 1, 'true', null]) {
+    assert.equal((await call('admin', 'apiAdminSaveDepartment', { id: plain.id, name: '사업', is_dev: bad })).message, '개발 조직 값이 올바르지 않습니다.');
+    assert.equal((await call('admin', 'apiAdminSaveTeam', { id: plainTeam.id, name: '영업', is_dev: bad })).message, '개발 조직 값이 올바르지 않습니다.');
+  }
+  assert.equal((await call('member', 'apiAdminSaveDepartment', { id: plain.id, name: '사업', is_dev: true })).success, false);
+  assert.equal((await call('member', 'apiAdminSaveTeam', { id: plainTeam.id, name: '영업', is_dev: true })).success, false);
+  // Rename without is_dev keeps the flag; explicit false clears it.
+  await call('admin', 'apiAdminSaveDepartment', { id: devDept.id, name: '개발2' });
+  await call('admin', 'apiAdminSaveTeam', { id: devTeam.id, name: '플랫폼2', is_dev: false });
+  const after = (await call('admin', 'apiAdminListOrg')).data;
+  assert.equal(after.find((d) => d.id === devDept.id).is_dev, true);
+  assert.equal(after.find((d) => d.id === plain.id).teams.find((x) => x.id === devTeam.id).is_dev, false);
+  assert.equal(app.db.prepare('SELECT is_dev FROM departments WHERE id = ?').get(plain.id).is_dev, 0);
+});

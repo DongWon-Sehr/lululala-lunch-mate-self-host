@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.9  
-**최근작성일:** 2026.12.10 11:25:52  
+**버전:** Draft 0.10  
+**최근작성일:** 2026.12.10 11:33:24  
 **관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -44,7 +44,7 @@
 | 레거시 함수 | 신규 | 권한 | 응답 `data` / 비고 |
 |---|---|---|---|
 | `apiGetCurrentUser` | 이식+보강 | 로그인 | `{email, profileUrl, isAdmin, role, name, department, dept, team}`. `department` 는 레거시 화면용 합친 문자열(`부서/팀`, 팀 없으면 `부서`, 부서 없으면 `Not Assigned`, 게스트는 `Guest`), `dept`·`team` 은 따로(없으면 `null`). 마이페이지·헤더는 `name` 을 표시("아이디" 표시 제거). `isAdmin` = role이 ADMIN 이상(ADMIN·SUPER_ADMIN). `profileUrl` = Google 사진 또는 `/avatar/<id>.svg`(2.3). `role` 은 관리자 화면의 역할 선택지용 |
-| `apiGetAllUsers` | 이식 | 로그인 | `[{name,email,thumbnailPhotoUrl,department,deptOrder,isGuest,reviewCount,likeCount}]`. APPROVED 사용자만. `department` 는 합친 문자열, `deptOrder` 는 그 부서의 `sort_order`(없으면 `null`, 누구랑 먹지? 부서 순서). `isGuest` = `role='GUEST'`, `thumbnailPhotoUrl` 은 2.3 |
+| `apiGetAllUsers` | 이식 | 로그인 | `[{name,email,thumbnailPhotoUrl,department,deptOrder,isDev,isGuest,reviewCount,likeCount}]`. `isDev` = 부서 `is_dev` 또는 팀 `is_dev` 가 1(JOIN 으로 계산, 부서·팀 미지정은 `false`, policy 3.9). APPROVED 사용자만. `department` 는 합친 문자열, `deptOrder` 는 그 부서의 `sort_order`(없으면 `null`, 누구랑 먹지? 부서 순서). `isGuest` = `role='GUEST'`, `thumbnailPhotoUrl` 은 2.3 |
 | `apiGetUserPhotoDataUri(email)` | 변경 | 로그인 | 그 사용자의 기본 아바타 SVG 를 data URI 로 반환(결과 이미지 캡처용). Google 사진은 서버가 가져오지 않는다 |
 | `apiGetImageDataUri` | 스텁 | 로그인 | 항상 `{success:false,message:'No photo'}`. 외부 URL fetch(SSRF 위험) 제거 |
 | `apiGetAdminEmails`·`apiSaveAdminEmails`·`apiGetGuests`·`apiAddGuest`·`apiDeleteGuest` | 삭제 | — | 관리자 이메일 설정·게스트 관리 화면을 사용자 관리로 통합하며 제거(사전 계정 등록·역할 `GUEST` 가 대신함) |
@@ -72,9 +72,9 @@
 | (신규) `apiAdminUpdateUser(userId, {name, department_id?, department_name?, team_id?, team_name?})` | 추가 | ADMIN | 이름은 trim, 빈 값 거부, 50자 이하. 부서·팀은 id 가 우선, 없으면 이름으로 찾고 없으면 같은 트랜잭션에서 만든다(policy 2.3 이름 규칙). 팀은 그 부서의 팀이어야 하고, 둘 다 비우면 미지정. 본인·환경 설정 최고 관리자도 허용, 대상 역할이 행위자 이하일 때만 |
 | (신규) `apiAdminDeleteUser(userId)` | 추가 | ADMIN | 관리 규칙. 소프트 삭제: `status='DELETED'`, 로그인 정보(`provider_user_id`·`slack_id`·`photo_url`·`approved_*`·`last_login_at`·`expires_on`) 비움, 세션 폐기, `excluded` 의 같은 이메일 삭제. id·이메일·이름·부서·팀과 작성 데이터는 남는다 |
 | (신규) `apiAdminPreapproveUser({email, name?, department_id?, department_name?, team_id?, team_name?, role?, expires_on?})` | 추가 | ADMIN | 사전 계정 등록. `status='APPROVED'` 행을 미리 만든다(시드 사용자와 같은 방식). 이미 있으면 "이미 등록된 사용자입니다.", DELETED 행이면 되살린다. 이름을 비우면 이메일 앞부분을 넣고 첫 로그인 때 Google 이름으로 바꾼다. 부서·팀은 `apiAdminUpdateUser` 와 같은 규칙(비우면 미지정), 역할 기본 MEMBER(행위자 이하, GUEST 면 종료일 필수) |
-| (신규) `apiAdminListOrg()` | 추가 | ADMIN | `[{id,name,sort_order,member_count,teams:[{id,name,member_count}]}]`, `sort_order` 순, 팀은 이름 순. `member_count` 는 DELETED 가 아닌 사용자 수 |
-| (신규) `apiAdminSaveDepartment({id?, name})` | 추가 | ADMIN | id 가 없으면 추가(맨 뒤 `sort_order`), 있으면 이름 변경. 이름 규칙·중복 거부("이미 있는 부서 이름입니다.") |
-| (신규) `apiAdminSaveTeam({id?, department_id, name})` | 추가 | ADMIN | id 가 없으면 그 부서에 추가, 있으면 이름만 변경(부서 이동 없음). 같은 부서 안 중복 거부 |
+| (신규) `apiAdminListOrg()` | 추가 | ADMIN | `[{id,name,sort_order,is_dev,member_count,teams:[{id,name,is_dev,member_count}]}]`(`is_dev` 는 불리언, 팀 값은 팀 자체 저장값), `sort_order` 순, 팀은 이름 순. `member_count` 는 DELETED 가 아닌 사용자 수 |
+| (신규) `apiAdminSaveDepartment({id?, name, is_dev?})` | 추가 | ADMIN | id 가 없으면 추가(맨 뒤 `sort_order`), 있으면 이름(과 `is_dev`) 변경. `is_dev` 는 `true`/`false` 만(그 외 "개발 조직 값이 올바르지 않습니다."), 생략하면 기존 값 유지. 이름 규칙·중복 거부("이미 있는 부서 이름입니다.") |
+| (신규) `apiAdminSaveTeam({id?, department_id, name, is_dev?})` | 추가 | ADMIN | id 가 없으면 그 부서에 추가, 있으면 이름(과 `is_dev`) 변경(부서 이동 없음). `is_dev` 규칙은 부서와 같다. 같은 부서 안 중복 거부 |
 | (신규) `apiAdminMoveDepartment(id, direction)` | 추가 | ADMIN | `up`/`down` 으로 이웃과 순서 교환(전체를 1부터 다시 매김). 끝이면 "더 옮길 수 없습니다." |
 | (신규) `apiAdminDeleteDepartment(id)` | 추가 | ADMIN | 소속 인원(DELETED 제외)이 있으면 "소속 인원 N명을 먼저 다른 부서로 옮기세요.". 없으면 DELETED 사용자의 연결을 비우고 그 부서의 팀(전부 빈 팀)과 함께 삭제 |
 | (신규) `apiAdminDeleteTeam(id)` | 추가 | ADMIN | 같은 규칙("…다른 팀으로 옮기세요.") |
@@ -295,7 +295,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 7. CDN(Tailwind, Vue, Phosphor, snapdom)은 그대로 쓴다.
 8. 관리자 설정 화면 `web/ViewAdmin.html`(신규, `index.html` 에 include 한 줄). 본문 위 가로 탭 사용자 관리(`/admin`, 승인 대기 수 배지)·부서·팀 관리(`/admin/org`)·기본 제외 인원(`/admin/excluded`). `role=tablist/tab/tabpanel`, `aria-selected`, ←→ 로 이동, 활성 탭은 주황 글자 + 주황 밑줄, 비활성은 회색, 좁은 화면에서는 탭 줄만 가로 스크롤(`overflow-y-hidden`, 회색 구분선은 안쪽 그림자로 그려 음수 여백 없이 1px 넘침을 없앰, 포커스 표시는 안쪽 링). 탭은 `v-show` 로 바꾸며 데이터는 공유하므로 한 탭의 변경이 다른 탭에 그대로 보인다. 진입은 헤더 프로필(아바타) 바로 왼쪽의 톱니바퀴 아이콘 버튼(`ph ph-gear`, ADMIN 이상만, `aria-label`·`title` "관리자 설정", 40px, 관리자 화면일 때 탭과 같은 주황 배경). 메뉴 탭은 4개 그대로이고, 기존 `currentTab` 값 `admin`(`/admin`)으로 전환. 마이페이지에는 내 정보·나의 리뷰·찜 리스트만 남는다. 섹션:
    - 사용자 관리: [사전 계정 등록] 버튼, 승인 대기 목록([승인] → 승인 폼에서 역할·종료일 선택, [거절]. 제목 줄 오른쪽 "승인 거절도 포함" 체크박스(기본 해제, 탭을 옮겨도 유지, 새로고침하면 해제)를 켜면 REJECTED 사용자도 거절 배지와 [승인]만 달고 나온다. 순서는 PENDING 먼저 그다음 가입 최근 순(`approvalQueue`, 이미 받은 `adminUsers` 를 거름). 탭 배지는 PENDING 수만 센다), 전체 사용자 표(이름·이메일·부서·팀·역할·상태·종료일·관리). 표는 내부 세로 스크롤 없이 페이지 스크롤로 보고(가로로 넓으면 표 상자만 가로 스크롤, `overflow-y-hidden`), 머리는 고정하지 않는다(가로 스크롤 상자 안에서는 페이지 기준 sticky 가 걸리지 않음). 관리 열을 뺀 모든 열에 `AppSortHeader` 정렬: 문자열 가나다순, 부서는 조직 순서, 팀은 부서 순서 다음 이름, 역할은 GUEST<MEMBER<ADMIN<SUPER_ADMIN, 상태는 승인 대기<승인<비활성<거절, 종료일은 날짜순, 빈 값은 방향과 무관하게 맨 뒤, 같으면 이름순(`#admin-sort` 블록의 `sortAdminUsers`, `test/admin-sort.test.js`). 정렬 상태는 탭을 옮겨도 유지되고 주소에는 넣지 않는다. 승인 대기 표는 정렬 없이 같은 머리 모양. `manageable` 행만 역할 드롭다운(`AppSelect`, 자기 역할 이하). 관리 열은 케밥(⋮) 버튼 하나(`AppMenu`)이고 메뉴에는 그 행에서 가능한 것만 나온다: [수정](`editable`, 이름·부서·팀, 관리 가능하면 역할·종료일), [비활성화]/[다시 승인]/[승인](`manageable`, 상태에 따라), 구분선 아래 빨간 [삭제](`manageable`, 확인창 "작성한 리뷰는 남습니다"). 할 수 있는 것이 없는 행에는 케밥을 그리지 않는다(`adminUserActions`). 승인 대기 표의 [승인]/[거절] 은 버튼 그대로. 승인·수정·사전 등록은 `ModalAlert` 와 같은 틀의 작은 폼 하나를 모드만 바꿔 쓴다. 부서·팀은 `AppCombobox`(옵션은 `apiAdminListOrg`, 팀 옵션은 고른 부서의 팀, 부서를 바꿔 팀이 그 부서에 없으면 팀을 비움, 목록에 없는 이름은 "새로 추가" 로 보내 서버가 만든다), GUEST 를 고르면 `<input type="date">` 종료일이 필수로 나온다. GUEST 종료일이 없으면 "종료일 미지정"(빨강), 7일 이내면 주황으로 표시.
-   - 부서·팀 관리: 부서 행(이름·인원 수·↑↓·케밥[이름 수정, 팀 추가, 삭제]) 아래에 팀 칩(이름·인원 수·수정·삭제). 추가·이름 수정은 `ModalAlert` 틀의 작은 폼, 삭제는 확인창. 소속 인원이 있으면 서버 메시지("소속 인원 N명을 먼저 …")를 알림으로 보인다. 변경이 성공하면 조직 목록·관리자 사용자 표·`allUsers`(`refreshAllUsers`)를 다시 받는다.
+   - 부서·팀 관리: 부서 행(이름·`DEV` 배지·인원 수·↑↓·케밥[수정, 팀 추가, 삭제]) 아래에 팀 칩(이름·`DEV` 배지·인원 수·수정·삭제). 팀 칩의 `DEV` 는 개발로 판정되는 팀(자체 체크 또는 부서 승계)에 붙는다. 추가·수정은 `ModalAlert` 틀의 작은 폼(이름 + "개발 조직" 체크박스. 부서가 개발 조직이면 팀 폼의 체크박스는 체크된 채 비활성이고 "부서 설정을 따릅니다." 를 보이며 팀 저장값은 그대로 둔다), 삭제는 확인창. 소속 인원이 있으면 서버 메시지("소속 인원 N명을 먼저 …")를 알림으로 보인다. 변경이 성공하면 조직 목록·관리자 사용자 표·`allUsers`(`refreshAllUsers`)를 다시 받는다.
    - 기본 제외 인원 관리: 저장은 그대로 이메일 기준(`apiSaveExcludedEmails`, 추가·해제 즉시 저장 + 실패 시 롤백)이고 화면만 바꿨다. 이름 칩(`allUsers` 에서 이메일로 찾음, `title` 에 이메일, 동명이인은 이메일 앞부분 덧붙임, 목록에 없는 이메일은 흐린 칩) + x 버튼(`aria-label="<이름> 제외 해제"`), `AppCombobox`(`allowCreate=false`, 옵션 `{value: 이메일, label: 이름, sub: '부서 · 이메일'}`, 이름·부서·이메일 부분 일치, 고르면 바로 추가하고 입력을 비움). 레거시의 이메일 직접 입력과 해제 확인창은 없앴다.
    - 레거시 "관리자 이메일 설정"·"게스트 관리" 섹션과 그 상태·함수는 삭제했다. 데이터는 화면 진입 시(`currentTab === 'admin'`) `apiAdminListUsers`·`apiAdminListOrg` 로 불러온다.
 9. 명예의 전당: `hofUsers` 가 서버가 붙인 `name`·`department`·`thumbnailPhotoUrl` 을 우선 쓰고 `allUsers` 매칭은 폴백으로만 쓴다. 게스트 제외 필터를 없앴고, 이름을 알 수 없는 작성자만 빠진다. `inactive` 면 이름 옆에 작게 "(탈퇴)" (`ViewHallOfFame.html` 3곳).
@@ -309,7 +309,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 
 ### 5.1 UI 규칙
 
-새 UI 는 아래 레거시 값을 쓴다(`ViewList`·`ModalRestaurant`·`ViewLunchMate`·`ViewHallOfFame`·`ViewMyPage`·`ModalAlert`·`stylesheet.html` 에서 뽑음). 역할·상태 배지는 `javascript.html` 의 `USER_ROLE_BADGES`·`USER_STATUS_BADGES` 에서만 정의하고(라벨 + 색·테두리·모양·굵기), 쓰는 곳은 글자 크기·패딩만 붙인다.
+새 UI 는 아래 레거시 값을 쓴다(`ViewList`·`ModalRestaurant`·`ViewLunchMate`·`ViewHallOfFame`·`ViewMyPage`·`ModalAlert`·`stylesheet.html` 에서 뽑음). 역할·상태·조직 배지는 `javascript.html` 의 `USER_ROLE_BADGES`·`USER_STATUS_BADGES`·`ORG_BADGES` 에서만 정의하고(라벨 + 색·테두리·모양·굵기), 쓰는 곳은 글자 크기·패딩만 붙인다.
 
 | 항목 | 값 |
 |---|---|
@@ -327,7 +327,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 | 표 머리 정렬 | `AppSortHeader`: 라벨 + 아이콘(`gap-1`, nowrap), 비활성 아이콘 `text-gray-400` |
 | 칩 | `px-2 py-1 rounded-lg text-xs border shadow-sm` + 색(누구랑 먹지? 임시 참가자 칩과 같은 틀) |
 | 모달 틀 | `fixed inset-0 bg-black bg-opacity-50 z-[10000] backdrop-blur-sm`, 상자 `bg-white rounded-lg shadow-xl max-w-sm` |
-| 배지 | GUEST `bg-gray-100 text-gray-400 border border-gray-200 rounded leading-none font-bold uppercase`(라벨 `guest`), ADMIN `bg-red-500 text-white rounded-full font-bold`, SUPER_ADMIN `bg-red-700 …`, MEMBER `bg-gray-100 text-gray-600 …`. 관리자 표·헤더 팝업·`AppSelect` 는 `text-[10px] px-2 py-0.5` |
+| 배지 | GUEST `bg-gray-100 text-gray-400 border border-gray-200 rounded leading-none font-bold uppercase`(라벨 `guest`), ADMIN `bg-red-500 text-white rounded-full font-bold`, SUPER_ADMIN `bg-red-700 …`, MEMBER `bg-gray-100 text-gray-600 …`. 관리자 표·헤더 팝업·`AppSelect` 는 `text-[10px] px-2 py-0.5`. 개발 조직 DEV `bg-blue-50 text-blue-600 border border-blue-200 rounded leading-none font-bold uppercase`(라벨 `dev`, GUEST 와 같은 틀·파랑): 부서 행·누구랑 먹지? 그룹 제목 `text-[10px] px-1.5 py-0.5`, 팀 칩 `text-[9px] px-1 py-0.5` |
 
 ---
 
@@ -344,13 +344,15 @@ PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS departments (
   id         INTEGER PRIMARY KEY,
   name       TEXT NOT NULL UNIQUE,
-  sort_order INTEGER NOT NULL
+  sort_order INTEGER NOT NULL,
+  is_dev     INTEGER NOT NULL DEFAULT 0 CHECK (is_dev IN (0,1))  -- 개발 조직: 소속 팀·인원 모두 개발
 );
 
 CREATE TABLE IF NOT EXISTS teams (
   id            INTEGER PRIMARY KEY,
   department_id INTEGER NOT NULL REFERENCES departments(id),
   name          TEXT NOT NULL,
+  is_dev        INTEGER NOT NULL DEFAULT 0 CHECK (is_dev IN (0,1)),  -- 이 팀만 개발(부서가 개발이면 무관)
   UNIQUE (department_id, name)
 );
 
@@ -483,11 +485,12 @@ FROM restaurant r WHERE r.enabled = 1;
 | 사용자(members, guest) | email 이 없으면 `APPROVED` 로 넣고, 있으면 건너뛴다(아무 필드도 안 바꿈) | 있으면 CSV 값으로 덮어쓴다: name·부서·팀·slack_id(members), 게스트 `expires_on`(CSV 가 비면 NULL), MEMBER/GUEST 구분. 단 ADMIN 이상은 역할·종료일 유지, 상태는 `PENDING` → `APPROVED` 만(`DISABLED`·`REJECTED`·`DELETED` 유지), `photo_url`·로그인 기록·세션은 안 건드림. MEMBER 가 되면 종료일 NULL |
 | `admin.csv` | 이번 실행에 새로 넣은 사용자만 `ADMIN` | 목록의 MEMBER·GUEST 를 `ADMIN`(종료일 NULL). 어느 쪽도 강등하지 않는다 |
 | `departments`·`teams` | 없는 이름만 만든다(새 부서는 `DEPARTMENT_ORDER` 순 → 가나다순으로 맨 뒤) | 위 + 부서 순서를 다시 매김: CSV 부서(설정 순 → 가나다순) 다음에 앱에서만 만든 부서(현재 순서). 지우는 것은 없다 |
+| `is_dev`(env `DEV_ORGS`) | 이번 실행에 새로 만든 부서·팀에만 적용(기존 값은 안 건드림) | 모든 부서·팀을 0 으로 되돌린 뒤 `DEV_ORGS` 로 다시 맞춘다(앱에서 체크한 것도 사라짐) |
 | `excluded` | CSV 에 있고 DB 에 없는 이메일만 추가(앱에서 해제한 사람이 다시 들어온다) | 목록 전체를 CSV 로 교체(앱에서 추가·해제한 것은 사라진다) |
 | restaurant·menu·review·likes·tutorial | `restaurant` 가 비어 있을 때만 넣는다(운영 데이터 덮어쓰기 방지) | 기본과 같다. `-f` 대상이 아니다(운영 중 쌓인 식당·리뷰를 지우거나 되돌리지 않음) |
 
 - guest `expires_on`: 비었거나 컬럼이 없으면 NULL(종료일 미지정). 값은 실제 날짜 `YYYY-MM-DD` 여야 하고(관리자 RPC 와 같은 `isDateString`, `2027-06-31` 거부), 아니면 그 행을 건너뛰지 않고 시드 전체를 실패시키며 줄 번호(`guest.csv N행`)만 알린다.
-- 경고: `-f` 는 앱에서 바꾼 이름(본인이 바꾼 이름 포함)·부서·팀·게스트 종료일·기본 제외 목록·부서 순서를 CSV 값으로 되돌린다. 운영 중에는 기본 실행을 쓴다.
+- 경고: `-f` 는 앱에서 바꾼 이름(본인이 바꾼 이름 포함)·부서·팀·게스트 종료일·기본 제외 목록·부서 순서·개발 조직 플래그를 CSV 값으로 되돌린다. 운영 중에는 기본 실행을 쓴다.
 - 끝에 테이블별 건수와 `사용자 신규 N / 건너뜀 N / 덮어씀 N` 요약을 출력한다.
 - 값 변환
 
@@ -577,6 +580,7 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 | `BACKUP_DIR` | `/data/backups` | |
 | `BACKUP_KEEP` | `14` | |
 | `DEPARTMENT_ORDER` | `임원,경영지원본부,사업개발본부` | 시드 전용 초기값: 처음 만들어지는 부서의 `sort_order` 를 이 순서로(공백 무시), 나머지는 가나다순. 실행 중 순서는 DB `sort_order` 만 쓰며 관리자 설정 부서·팀 관리에서 바꾼다 |
+| `DEV_ORGS` | `솔루션개발본부` | 시드 전용 초기값: "개발 조직" 플래그. 쉼표 구분(공백 무시), 항목은 `부서`(부서 `is_dev=1`) 또는 `부서/팀`(그 팀만). 시드에 없는 이름은 경고만 한다. 비면 모두 0. 실행 중에는 부서·팀 관리의 체크박스로 바꾼다 |
 
 로컬 개발: `NODE_ENV=development`, `APP_ORIGIN=http://localhost:3000`, `SUPER_ADMIN_EMAILS=<본인 회사 이메일>`, 그 뒤 `node scripts/seed.js && OAUTH_FAKE_ENABLED=true node server.js`. Fake 는 `.env` 에 넣지 않고 명령줄에서만 켠다(`.env.example` 기본값 `false`). 서버는 `.env` 를 직접 읽지 않으므로 로컬에서는 `node --env-file=.env server.js` 또는 명령줄 env 로 넘긴다. 테스트는 `npm test`(`node --test test/*.test.js`).
 
