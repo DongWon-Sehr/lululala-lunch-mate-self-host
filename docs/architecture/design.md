@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.7  
-**최근작성일:** 2026.12.10 11:23:24  
+**버전:** Draft 0.8  
+**최근작성일:** 2026.12.10 11:23:57  
 **관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -235,13 +235,13 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 
 ### 4.5 로그인 화면 (`web/login.html`)
 
-| 버튼 | 옆 안내 문구 |
+| 블록 | 모양 |
 |---|---|
-| Google로 로그인 | 멤버 로그인 (회사 Google 계정 사용) |
-| 개발용 로그인(Fake) | 로컬 개발 전용 (이메일 입력) |
+| Google | 작은 회색 제목 "간편 로그인"(양옆 가는 선) 아래 전체 폭 버튼: 인라인 SVG 4색 "G" 로고(20px, `aria-hidden`) + 글자 `Google`, 흰 배경·회색 테두리·어두운 글자, hover 회색 배경, focus 주황 외곽선. 접근 가능한 이름은 `aria-label="Google 계정으로 로그인"`. 외부 이미지·아이콘 폰트를 쓰지 않는다 |
+| 개발용 로그인(Fake) | 이메일 입력 + 버튼, 아래 안내 "로컬 개발 전용 (이메일 입력)" |
 
 - 활성화된 제공자의 버튼과 문구만 렌더한다. 하나만 켜져 있으면 그 버튼 하나와 그 문구만 보인다. `login.html`·`pending.html` 은 각 블록을 `<!--google-->…<!--/google-->` 처럼 주석으로 감싸고, 서버가 남길 블록만 남긴다.
-- 문구는 안내일 뿐이다. 제공자별로 로그인을 막는 검증은 없다. 게스트가 개인 gmail로 Google 로그인해도 되고, 판단은 4.3 승인제 규칙(이메일 일치 → 승인, 불일치 → PENDING) 하나로만 한다.
+- 제공자별로 로그인을 막는 검증은 없다(예전 "멤버 로그인 (회사 Google 계정 사용)" 안내는 지웠다). 게스트가 개인 gmail로 Google 로그인해도 되고, 판단은 4.3 승인제 규칙(이메일 일치 → 승인, 불일치 → PENDING) 하나로만 한다.
 - `/pending?reason=...` 화면 문구: `pending` "관리자 승인 대기 중입니다", `rejected` "가입이 거절되었습니다", `disabled` "비활성화된 계정입니다", `no_email` "이메일 인증이 완료된 계정으로 다시 로그인해 주세요", `expired` "이용 기간이 종료되었습니다. 관리자에게 문의해 주세요."(종료일 지난 게스트). 모두 [다른 계정으로 로그인] 링크(`/login`)를 둔다.
 
 기동 거부 조건(`src/env.js`, `NODE_ENV=production` 일 때): `OAUTH_FAKE_ENABLED=true`, 활성 실제 제공자 0개, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 `https://` 가 아님, `SUPER_ADMIN_EMAILS` 비어 있음. 위반 항목을 한 줄로 모두 출력하고 exit 1 한다. `NODE_ENV` 와 무관하게 `OAUTH_FAKE_ENABLED=true` 인데 `APP_ORIGIN` 이 `http://localhost` 또는 `http://127.0.0.1`(포트 선택)이 아니어도 기동을 거부한다(`.env` 에 개발 값이 남은 채 공개 도메인으로 띄우는 사고 방지). 개발 환경에서 `APP_SECRET` 이 비어 있으면 프로세스마다 랜덤 값을 쓴다(재시작하면 진행 중인 OAuth state 만 무효).

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.6  
-**최근작성일:** 2026.12.10 11:23:24
+**버전:** Draft 0.7  
+**최근작성일:** 2026.12.10 11:23:57
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -61,7 +61,7 @@
 
 - [x] 레거시 `src/*.html` 13개 복사, 서버 시작 시 include·`BASE_WEBAPP_URL`·`APP_VERSION`(package.json) 조립 (`server.js` `assembleIndex`, `test/e2e.test.js`)
 - [x] `gas-shim.html` 추가, `index.html` 에 include 한 줄 (`test/shim.test.js`)
-- [x] `login.html`: 활성 제공자만 노출. Google 옆 "멤버 로그인 (회사 Google 계정 사용)", Fake 옆 "로컬 개발 전용". 제공자별 차단 없음
+- [x] `login.html`: 활성 제공자만 노출. Google 은 "간편 로그인" 제목 + G 로고·`Google` 버튼(`aria-label` "Google 계정으로 로그인", 예전 "멤버 로그인" 안내 삭제), Fake 옆 "로컬 개발 전용". 제공자별 차단 없음 (`test/auth.test.js`, 1440·390 스크린샷)
 - [x] `pending.html`: `pending`·`rejected`·`disabled`·`no_email`·`expired` 문구 + 다른 계정으로 로그인
 - [x] `privacy.html`: 개인정보 처리방침(`GET /privacy`, 인증 없음, 보안 헤더·rate limit 적용), `login.html` 하단 링크 (`test/e2e.test.js`)
 - [x] LayoutHeader: 탭·버전·프로필·티어 표시, 로고 링크 `/`, 로그아웃 버튼 추가 (Playwright 1440·1280·390, 390 폭 탭 줄이 7px 넘침은 레거시 동일)
