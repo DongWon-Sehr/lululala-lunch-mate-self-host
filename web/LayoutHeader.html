@@ -24,31 +24,38 @@
         </a>
       </div>
 
-      <!-- Tab menu: right of the logo (left-aligned) on desktop, next line on mobile -->
+      <!-- Tab menu: right of the logo (left-aligned) on desktop, next line on mobile: one line, swipe sideways, no scrollbar.
+           safe center: centered when it fits, starts at the left when it overflows (plain center hides the first tab).
+           Overflow now scrolls, so the mobile gap stays space-x-1 (0 made the tabs look stuck together) -->
       <div
-        class="order-3 md:order-2 w-full md:w-auto flex space-x-2 items-center justify-center md:justify-start pb-2 md:pb-0"
+        id="gnbTabs"
+        class="order-3 md:order-2 w-full md:w-auto flex space-x-1 md:space-x-2 items-center [justify-content:safe_center] md:[justify-content:flex-start] pb-2 md:pb-0 overflow-x-auto md:overflow-visible no-scrollbar"
       >
         <button
           @click="currentTab = 'list'"
-          :class="['px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'list' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
+          :aria-current="currentTab === 'list' ? 'page' : undefined"
+          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'list' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
         >
           식당 리스트
         </button>
         <button
           @click="currentTab = 'wheel'"
-          :class="['px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'wheel' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
+          :aria-current="currentTab === 'wheel' ? 'page' : undefined"
+          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'wheel' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
         >
           오늘 뭐먹지?
         </button>
         <button
           @click="currentTab = 'lunchmate'"
-          :class="['px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'lunchmate' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
+          :aria-current="currentTab === 'lunchmate' ? 'page' : undefined"
+          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'lunchmate' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
         >
           누구랑 먹지?
         </button>
         <button
           @click="currentTab = 'halloffame'"
-          :class="['px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'halloffame' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
+          :aria-current="currentTab === 'halloffame' ? 'page' : undefined"
+          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'halloffame' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
         >
           명예의 전당
         </button>

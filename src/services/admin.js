@@ -60,6 +60,7 @@ const toAdminUser = (ctx, u) => ({
   team_id: u.team_id,
   dept: u.dept_name ?? null,
   team: u.team_name ?? null,
+  isDev: u.is_dev === 1, // 모바일 카드의 DEV 배지
   status: u.status,
   role: u.role,
   provider: u.provider,

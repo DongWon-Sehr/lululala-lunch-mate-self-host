@@ -192,9 +192,10 @@ test('hall of fame: score order and restaurant stats', async (t) => {
     await call(who, 'apiAddReview', { restaurant_id: b, rate: who === 'admin' ? 1 : 3, user_name: who, comment: 'c' });
   }
   await call('other', 'apiToggleLike', a);
+  await call('other', 'apiUpdateRestaurant', { id: b, name: 'B', category: '한식', menus: [{ name: 'm', price: 1000 }] });
   const hof = (await call('member', 'apiGetHallOfFame')).data;
-  // member: 1 restaurant*10 + 2 reviews*5 = 20; other: 10 + 0.5; admin: 10 (email tiebreak not needed)
-  assert.deepEqual(hof.users.map((u) => [u.email, u.score]), [['member@example.com', 20], ['other@example.com', 10.5], ['admin@example.com', 10]]);
+  // member: 1 restaurant*10 + 2 reviews*5 = 20; other: 10 + 1 menu*1 + 0.5; admin: 10 (email tiebreak not needed)
+  assert.deepEqual(hof.users.map((u) => [u.email, u.score]), [['member@example.com', 20], ['other@example.com', 11.5], ['admin@example.com', 10]]);
   assert.equal(hof.users.some((u) => u.email === 'system'), false);
   assert.equal(hof.topRated[0].id, a);
   assert.equal(hof.controversial[0].id, b);

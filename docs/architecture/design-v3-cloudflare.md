@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 전환 설계 (Node 서버 + Docker·Caddy → Cloudflare Pages + Pages Functions + D1)  
-**버전:** Draft 0.6  
-**최근작성일:** 2026.12.10 15:34:11  
+**버전:** Draft 0.7  
+**최근작성일:** 2026.12.10 16:16:10  
 **관련 문서:** [design.md](./design.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **상태:** 사용자 승인(열린 질문 10개 모두 권장안, 14장). M1~M5 로컬 구현 완료(2.1 로컬 확인, 15장 설계와 달라진 점). 첫 배포(M4 사용자 단계) 전.
 
@@ -378,7 +378,7 @@ D1 이름은 `wrangler.toml` 에 고정하므로 GitHub 변수를 새로 만들 
 ### 7.3 로그인 수단(v3.1.0: 개발용 Fake 로그인 제거)
 - 로그인은 운영·로컬 모두 Google 하나다. Fake 제공자(`/auth/fake`·`/auth/callback/fake`, `FakeOAuthAdapter`, `OAUTH_FAKE_ENABLED`)는 코드에서 지웠다.
 - 운영: `wrangler.toml` `[vars] NODE_ENV=production`.
-- 로컬: `.env` 에 `NODE_ENV=development`, `APP_ORIGIN=http://localhost:3300`, Google 키(필수, 리디렉션 URI `http://localhost:3300/auth/callback/google`). `npm run dev` 가 `(.env 자동 로드)` 로 읽는다.
+- 로컬: `.env` 에 `NODE_ENV=development`, `APP_ORIGIN=http://localhost:3300`, Google 키(필수, 리디렉션 URI `http://localhost:3300/auth/callback/google`). `npm run dev`(`wrangler pages dev --port 3300`)가 실행 폴더의 `.env` 를 자동으로 읽는다(`--env-file` 은 pages dev 에서 무시됨, `.dev.vars` 가 있으면 `.env` 대신 그쪽을 읽음).
 - 테스트는 `test/helpers.js` 의 테스트 전용 어댑터를 `createHandler({ adapters })` 로 주입하고, 스모크는 임시 D1 에 사용자·세션 행을 넣고 쿠키로 확인한다.
 - `env.js` 거부 규칙 위반은 요청마다 500 + 로그로 드러난다(5장).
 

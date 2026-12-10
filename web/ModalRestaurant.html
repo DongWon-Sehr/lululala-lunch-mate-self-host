@@ -280,7 +280,7 @@
                   v-model="menu.name"
                   type="text"
                   placeholder="메뉴명"
-                  class="flex-grow border border-gray-300 rounded-lg p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  class="flex-grow min-w-0 border border-gray-300 rounded-lg p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
                 />
 
                 <input
@@ -404,9 +404,13 @@
                   type="button"
                   @click="menusExpanded = !menusExpanded"
                   :aria-expanded="menusExpanded ? 'true' : 'false'"
-                  class="text-xs text-orange-600 hover:underline"
+                  class="mx-auto flex items-center gap-1 text-xs text-orange-600 hover:underline"
                 >
                   {{ menusExpanded ? '접기' : '더보기 (+' + menuView.hidden + ')' }}
+                  <i
+                    aria-hidden="true"
+                    :class="['ph ph-caret-down text-[10px] transition-transform', menusExpanded ? 'rotate-180' : '']"
+                  ></i>
                 </button>
               </div>
 

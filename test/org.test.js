@@ -108,6 +108,8 @@ test('개발 조직: user isDev = department.is_dev OR team.is_dev; save RPCs ta
     'dept-only': true, 'dept-noteam': true, 'team-only': true, both: true,
     neither: false, 'plain-noteam': false, guest: false, member: false, admin: false,
   });
+  const adminIsDev = Object.fromEntries((await call('admin', 'apiAdminListUsers')).data.map((u) => [u.email.split('@')[0], u.isDev]));
+  assert.deepEqual(adminIsDev, isDev);
 
   const list = (await call('admin', 'apiAdminListOrg')).data;
   assert.deepEqual(list.map((d) => [d.name, d.is_dev, d.teams.map((x) => [x.name, x.is_dev])]), [

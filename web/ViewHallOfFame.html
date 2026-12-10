@@ -18,19 +18,20 @@
   <template v-else-if="hallOfFame">
     <!-- Top 3 podium -->
     <div v-if="hofPodium.length > 0" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-      <div class="flex flex-col md:flex-row items-stretch justify-center gap-4">
+      <!-- md+: podium 2-1-3, bottoms aligned, extra top padding gives 1st > 2nd > 3rd height -->
+      <div class="flex flex-col md:flex-row items-stretch md:items-end justify-center gap-4">
         <div v-for="(user, idx) in hofPodium" :key="user.email"
           :class="['flex-1 max-w-xs mx-auto md:mx-0 rounded-2xl border p-5 flex flex-col items-center text-center relative transition-all',
-                  idx === 0 ? 'md:order-2 border-amber-200 bg-gradient-to-b from-amber-50 to-white shadow-md md:-translate-y-2' : '',
-                  idx === 1 ? 'md:order-1 border-gray-200 bg-gradient-to-b from-gray-50 to-white' : '',
+                  idx === 0 ? 'md:order-2 md:pt-16 border-amber-200 bg-gradient-to-b from-amber-50 to-white shadow-md' : '',
+                  idx === 1 ? 'md:order-1 md:pt-12 border-slate-300 bg-gradient-to-b from-slate-100 to-white shadow-sm' : '',
                   idx === 2 ? 'md:order-3 border-orange-100 bg-gradient-to-b from-orange-50 to-white' : '']">
-          <div :class="['absolute -top-3 left-1/2 -translate-x-1/2 w-7 h-7 rounded-full flex items-center justify-center text-sm font-bold text-white shadow',
-                       idx === 0 ? 'bg-amber-400' : idx === 1 ? 'bg-gray-400' : 'bg-amber-700']">
+          <div :class="['absolute -top-3 left-1/2 -translate-x-1/2 w-7 h-7 rounded-full flex items-center justify-center text-sm font-bold shadow',
+                       idx === 0 ? 'bg-amber-400 text-white' : idx === 1 ? 'bg-slate-500 text-white' : 'bg-orange-200 text-amber-800']">
             {{ idx + 1 }}
           </div>
           <i v-if="idx === 0" class="ph-fill ph-crown text-2xl text-amber-400 mb-1"></i>
           <div :class="['rounded-full bg-gray-100 overflow-hidden border-2 shadow-sm mb-3 shrink-0',
-                       idx === 0 ? 'w-20 h-20 border-amber-300' : 'w-16 h-16 border-gray-200']">
+                       idx === 0 ? 'w-20 h-20 border-amber-300' : idx === 1 ? 'w-16 h-16 border-slate-300' : 'w-16 h-16 border-orange-100']">
             <img v-if="user.thumbnailPhotoUrl" :src="user.thumbnailPhotoUrl" class="w-full h-full object-cover" />
             <div v-else class="w-full h-full flex items-center justify-center text-xl font-bold text-gray-400">{{ user.name.charAt(0) }}</div>
           </div>
