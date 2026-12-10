@@ -84,6 +84,17 @@ test('seed: conversions, orphans skipped, idempotent', () => {
   assert.equal(seed(db, dir, [], { force: true }).review, 1);
 });
 
+test('seed: someone who logged in before the first seed keeps their account and tutorial rows', () => {
+  const db = makeDb();
+  db.prepare(`INSERT INTO users (id, email, name, role, status, created_at, updated_at) VALUES ('u0', 'a@example.com', '먼저', 'SUPER_ADMIN', 'APPROVED', 'x', 'x')`).run();
+  db.prepare(`INSERT INTO tutorial (id, email, feature, dismissed, created_at, updated_at) VALUES ('app-t', 'a@example.com', 'halloffame_v140', 0, 'x', 'x')`).run();
+  const counts = seed(db, seedDir());
+  assert.deepEqual({ ...counts.userRows }, { inserted: 2, skipped: 1, overwritten: 0 });
+  assert.deepEqual({ ...db.prepare(`SELECT id, name, role, status FROM users WHERE email = 'a@example.com'`).get() }, { id: 'u0', name: '먼저', role: 'SUPER_ADMIN', status: 'APPROVED' });
+  assert.deepEqual(db.prepare(`SELECT id, dismissed FROM tutorial`).all().map((r) => ({ ...r })), [{ id: 'app-t', dismissed: 0 }]); // CSV row t1 conflicts → existing kept
+  assert.deepEqual([counts.restaurant, counts.review, counts.likes, counts.tutorial], [1, 1, 1, 1]);
+});
+
 test('seed: guest expires_on column (optional, real dates only)', () => {
   const db = makeDb();
   const dir = seedDir();
