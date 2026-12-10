@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { nowIso, tx } from '../db.js';
-import { hasRole, revokeAllUserSessions, todayKst } from '../auth/session.js';
+import { hasRole, isDateString, revokeAllUserSessions, todayKst } from '../auth/session.js';
 import { ORG_COLUMNS, ORG_JOIN, joinDept, resolveOrg } from './org.js';
 import { EMAIL_RE, fail, normEmail, ok } from './util.js';
 
@@ -35,8 +35,6 @@ function readName(value) {
   return { name };
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 /**
  * Checks a role the actor wants to assign plus its end date; returns { expiresOn } (NULL unless GUEST) or { error }.
  * GUEST always needs a valid date that is today (KST) or later (policy 1.3).
@@ -46,7 +44,7 @@ function readRole({ user }, role, expiresOn) {
   if (!hasRole(user, role)) return { error: '본인보다 높은 역할은 부여할 수 없습니다.' };
   if (role !== 'GUEST') return expiresOn ? { error: '종료일은 게스트에게만 지정할 수 있습니다.' } : { expiresOn: null };
   const d = String(expiresOn ?? '');
-  if (!DATE_RE.test(d) || new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) !== d) return { error: '게스트는 종료일을 지정해야 합니다.' };
+  if (!isDateString(d)) return { error: '게스트는 종료일을 지정해야 합니다.' };
   if (d < todayKst()) return { error: '종료일은 오늘 이후여야 합니다.' };
   return { expiresOn: d };
 }

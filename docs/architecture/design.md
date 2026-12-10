@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.4  
-**최근작성일:** 2026.12.10 11:12:11  
+**버전:** Draft 0.5  
+**최근작성일:** 2026.12.10 11:16:18  
 **관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -97,7 +97,7 @@
 | `like` | `likes` | `like` 는 SQL 예약어. `(restaurant_id, user_email)` 유일 |
 | `tutorial` | `tutorial` | `(email, feature)` 유일 |
 | `admin` | `users.role='ADMIN'` | 별도 테이블 없음 |
-| `guest` | `users` (`role='GUEST'`, `expires_on` NULL) | 레거시 id 유지. 종료일은 관리자가 나중에 지정(policy 1.3) |
+| `guest` | `users` (`role='GUEST'`, `expires_on` = CSV `expires_on`) | 레거시 id 유지. `expires_on` 컬럼(선택, `YYYY-MM-DD`)이 없거나 비면 NULL 이고 관리자가 나중에 지정(policy 1.3) |
 | `excluded` | `excluded` | 그대로 |
 | (GWS 디렉토리) `slack-*-members.csv` | `users` | 7장 시드 참고 |
 | members `부서`·`팀`, guest `department` | `departments`·`teams` | 신규. 이름으로 찾고 없으면 만든다(7장) |
@@ -475,8 +475,9 @@ FROM restaurant r WHERE r.enabled = 1;
 - CSV 파서는 따옴표 안 쉼표와 줄바꿈을 처리하는 30줄짜리 자체 구현을 쓴다(리뷰 6건에 실제 줄바꿈이 있음). 단위 테스트를 둔다.
 - 멱등 규칙
   - 레거시 데이터(restaurant, menu, review, likes, tutorial, excluded)는 `restaurant` 테이블이 비어 있을 때만 한 트랜잭션으로 넣는다. 이미 있으면 건너뛰고 로그만 남긴다(운영 데이터 덮어쓰기 방지).
-  - 사용자(members, guest, admin)는 매번 동기화한다. email 기준 upsert로 name·department_id·team_id·slack_id 를 갱신하고(부서·팀은 이름으로 찾고 없으면 만든다. 새 부서의 `sort_order` 는 env `DEPARTMENT_ORDER` 순 → 나머지 가나다순으로 기존 맨 뒤에 붙인다. 이미 있는 부서의 순서는 건드리지 않는다), members 는 role `MEMBER`, guest 는 role `GUEST`(종료일 NULL)로 맞춘다(이미 ADMIN 이상이면 역할을 바꾸지 않는다). 없으면 `APPROVED` 로 넣는다. 기존 `PENDING` 은 `APPROVED` 로 올리고, `REJECTED`·`DISABLED` 는 그대로 둔다. `admin.csv` 이메일은 `MEMBER`·`GUEST` 인 경우에만 role을 `ADMIN` 으로 올린다(강등하지 않고, 이미 SUPER_ADMIN 이면 그대로).
+  - 사용자(members, guest, admin)는 매번 동기화한다. email 기준 upsert로 name·department_id·team_id·slack_id 를 갱신하고(부서·팀은 이름으로 찾고 없으면 만든다. 새 부서의 `sort_order` 는 env `DEPARTMENT_ORDER` 순 → 나머지 가나다순으로 기존 맨 뒤에 붙인다. 이미 있는 부서의 순서는 건드리지 않는다), members 는 role `MEMBER`, guest 는 role `GUEST` 로 맞춘다(이미 ADMIN 이상이면 역할을 바꾸지 않는다). 없으면 `APPROVED` 로 넣는다. 기존 `PENDING` 은 `APPROVED` 로 올리고, `REJECTED`·`DISABLED` 는 그대로 둔다. `admin.csv` 이메일은 `MEMBER`·`GUEST` 인 경우에만 role을 `ADMIN` 으로 올린다(강등하지 않고, 이미 SUPER_ADMIN 이면 그대로).
   - 경고: 재실행하면 앱에서 바꾼 사용자 정보(name — 본인이 바꾼 이름 포함 —·부서·팀·MEMBER/GUEST 구분)와 관리자 강등이 CSV 값으로 되돌아간다(`admin.csv` 사람은 다시 ADMIN). 운영 중 재실행 전 CSV 를 앱 상태에 맞춰 고친다.
+  - guest `expires_on`: 비었거나 컬럼이 없으면 NULL(종료일 미지정). 값은 실제 날짜 `YYYY-MM-DD` 여야 하고(관리자 RPC 와 같은 `isDateString`, `2027-06-31` 거부), 아니면 그 행을 건너뛰지 않고 시드 전체를 실패시키며 줄 번호(`guest.csv N행`)만 알린다. 새 사용자는 그 값으로 넣고, 기존 사용자는 CSV 에 값이 있을 때만 덮어쓴다(`COALESCE(?, expires_on)`, 앱에서 바꾼 종료일을 빈 CSV 값이 지우지 않음). 역할이 ADMIN 이상인 기존 사용자에게는 넣지 않고, `admin.csv` 로 ADMIN 이 되면 종료일을 지운다.
   - 끝에 테이블별 건수를 출력한다.
 - 값 변환
 
@@ -495,7 +496,7 @@ FROM restaurant r WHERE r.enabled = 1;
 | members `username` | `name` (`fullname` 과 전부 같음) |
 | members `status`(MEMBER/ADMIN/SUPER_ADMIN) | 쓰지 않음. Slack 워크스페이스 역할이라 앱 권한과 무관 |
 
-현재 seed 기대 건수: users 39 + 게스트 2 = 41(ADMIN 5), departments 5, teams 8, restaurant 100(활성 88), menu 181, review 116(활성 113), likes 30(고아 1건 제외), tutorial 11, excluded 4. 2026.12.10 로컬 시드 실행 결과가 이 값과 모두 일치했다.
+현재 seed 기대 건수: users 39 + 게스트 3 = 42(ADMIN 5, 게스트 종료일 3명 모두 지정), departments 5, teams 8, restaurant 100(활성 88), menu 181, review 116(활성 113), likes 30(고아 1건 제외), tutorial 11, excluded 7. 2026.12.10 로컬 시드 실행 결과가 이 값과 모두 일치했다.
 
 ---
 

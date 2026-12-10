@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDateString } from '../src/auth/session.js';
 import { openDb, tx } from '../src/db.js';
 import { ensureDepartment, ensureTeam } from '../src/services/org.js';
 
@@ -83,7 +84,12 @@ export function seed(db, seedDir, departmentOrder = []) {
   tx(db, () => {
     // --- departments / teams: new names get sort_order after existing ones (configured order first, then 가나다순) ---
     const members = read(/^slack-.*-members\.csv$/).filter((m) => normEmail(m.email)).map((m) => ({ m, org: toDepartment(m['부서'], m['팀']) }));
-    const guests = read(' - guest.csv').map((g) => ({ g, org: splitDepartment(g.department, null) }));
+    const guests = read(' - guest.csv').map((g, i) => {
+      // Optional expires_on: blank/missing = no end date; anything else must be a real YYYY-MM-DD (fail the whole seed, not skip).
+      const expires = String(g.expires_on ?? '').trim();
+      if (expires && !isDateString(expires)) throw new Error(`guest.csv ${i + 2}행: expires_on 은 실제 날짜 YYYY-MM-DD 여야 합니다 (${expires})`);
+      return { g, org: splitDepartment(g.department, null), expires_on: expires || null };
+    });
     const names = [...new Set([...members, ...guests].map((x) => x.org.department).filter(Boolean))];
     const rank = (n) => (departmentOrder.indexOf(n) < 0 ? Infinity : departmentOrder.indexOf(n));
     names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'ko')).forEach((n) => ensureDepartment(db, n));
@@ -99,26 +105,27 @@ export function seed(db, seedDir, departmentOrder = []) {
       if (existing) {
         db.prepare(
           `UPDATE users SET name = ?, department_id = ?, team_id = ?, slack_id = COALESCE(?, slack_id),
+             expires_on = CASE WHEN role IN ('MEMBER','GUEST') AND ? = 'GUEST' THEN COALESCE(?, expires_on) ELSE expires_on END,
              role = CASE WHEN role IN ('MEMBER','GUEST') THEN ? ELSE role END,
              status = CASE status WHEN 'PENDING' THEN 'APPROVED' ELSE status END,
              approved_at = CASE status WHEN 'PENDING' THEN ? ELSE approved_at END, updated_at = ?
            WHERE id = ?`,
-        ).run(u.name, u.department_id, u.team_id, u.slack_id ?? null, u.role, now, now, existing.id);
+        ).run(u.name, u.department_id, u.team_id, u.slack_id ?? null, u.role, u.expires_on ?? null, u.role, now, now, existing.id);
       } else {
         db.prepare(
-          `INSERT INTO users (id, email, name, department_id, team_id, role, status, slack_id, approved_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?)`,
-        ).run(u.id ?? randomUUID(), u.email, u.name, u.department_id, u.team_id, u.role, u.slack_id ?? null, now, u.created_at ?? now, now);
+          `INSERT INTO users (id, email, name, department_id, team_id, role, status, slack_id, expires_on, approved_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?)`,
+        ).run(u.id ?? randomUUID(), u.email, u.name, u.department_id, u.team_id, u.role, u.slack_id ?? null, u.expires_on ?? null, now, u.created_at ?? now, now);
       }
     };
     for (const { m, org } of members) {
       upsert({ email: normEmail(m.email), name: m.username.trim(), ...orgIds(org), slack_id: m.slack_id || null, role: 'MEMBER' });
     }
-    for (const { g, org } of guests) {
-      upsert({ id: g.id, email: normEmail(g.email), name: g.name.trim(), ...orgIds(org), role: 'GUEST', created_at: parseKstDate(g.created_at) });
+    for (const { g, org, expires_on } of guests) {
+      upsert({ id: g.id, email: normEmail(g.email), name: g.name.trim(), ...orgIds(org), role: 'GUEST', expires_on, created_at: parseKstDate(g.created_at) });
     }
     for (const a of read(' - admin.csv')) {
-      const r = db.prepare(`UPDATE users SET role = 'ADMIN', updated_at = ? WHERE email = ? AND role IN ('MEMBER','GUEST')`).run(now, normEmail(a.email));
+      const r = db.prepare(`UPDATE users SET role = 'ADMIN', expires_on = NULL, updated_at = ? WHERE email = ? AND role IN ('MEMBER','GUEST')`).run(now, normEmail(a.email));
       if (r.changes === 0 && !db.prepare('SELECT 1 FROM users WHERE email = ?').get(normEmail(a.email))) {
         console.warn(`[seed] admin.csv 이메일이 사용자 목록에 없음: ${a.email}`);
       }

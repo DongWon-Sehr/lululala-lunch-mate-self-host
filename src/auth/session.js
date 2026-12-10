@@ -9,6 +9,9 @@ const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 /** Today's date in KST as YYYY-MM-DD, computed without relying on the process TZ. */
 export const todayKst = (now = new Date()) => new Date(now.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10);
 
+/** A real calendar date written as YYYY-MM-DD ('2027-06-31' is false). */
+export const isDateString = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+
 /** A GUEST may use the service through the end of expires_on (KST); NULL means no end date. */
 export const isExpiredGuest = (user, now = new Date()) =>
   user.role === 'GUEST' && user.expires_on != null && user.expires_on < todayKst(now);

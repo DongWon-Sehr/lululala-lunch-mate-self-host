@@ -82,3 +82,31 @@ test('seed: conversions, orphans skipped, idempotent', () => {
   assert.equal(db.prepare(`SELECT status FROM users WHERE email = 'a@example.com'`).get().status, 'DISABLED');
   assert.equal(db.prepare(`SELECT status FROM users WHERE email = 'b@example.com'`).get().status, 'APPROVED');
 });
+
+test('seed: guest expires_on column (optional, real dates only, blank never clears)', () => {
+  const db = makeDb();
+  const dir = seedDir();
+  const guestCsv = (rows) => writeFileSync(join(dir, 'X - guest.csv'), `id,name,email,department,created_at,expires_on\n${rows}`);
+  const d = '2026. 7. 29 오후 5:12:40';
+  const exp = (id) => db.prepare(`SELECT expires_on FROM users WHERE id = ?`).get(id).expires_on;
+  guestCsv(`g1,게스트,g@example.com,개발본부/웹,${d},2027-06-30\ng2,게스트2,g2@example.com,,${d},\n`);
+  seed(db, dir);
+  assert.equal(exp('g1'), '2027-06-30');
+  assert.equal(exp('g2'), null); // blank value
+  // Re-run with blank values: an end date set in the app is kept; a new value overwrites.
+  db.prepare(`UPDATE users SET expires_on = '2027-12-31' WHERE id = 'g2'`).run();
+  guestCsv(`g1,게스트,g@example.com,개발본부/웹,${d},\ng2,게스트2,g2@example.com,,${d},\n`);
+  seed(db, dir);
+  assert.deepEqual([exp('g1'), exp('g2')], ['2027-06-30', '2027-12-31']);
+  guestCsv(`g1,게스트,g@example.com,개발본부/웹,${d},2028-01-15\ng2,게스트2,g2@example.com,,${d},\n`);
+  seed(db, dir);
+  assert.equal(exp('g1'), '2028-01-15');
+  // A non-existent date fails the whole seed and names the row, not the person.
+  guestCsv(`g1,게스트,g@example.com,개발본부/웹,${d},2028-01-15\ng2,게스트2,g2@example.com,,${d},2027-06-31\n`);
+  assert.throws(() => seed(db, dir), (e) => /guest\.csv 3행/.test(e.message) && !e.message.includes('example.com'));
+  assert.equal(exp('g1'), '2028-01-15');
+  // Missing column (seedDir default fixture) → NULL on a fresh DB.
+  const fresh = makeDb();
+  seed(fresh, seedDir());
+  assert.equal(fresh.prepare(`SELECT expires_on FROM users WHERE id = 'g1'`).get().expires_on, null);
+});
