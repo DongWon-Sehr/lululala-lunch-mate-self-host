@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { nowIso, tx } from '../db.js';
+import { nowIso } from '../db.js';
 import { calculateAveragePrice, updateMenus } from './menu.js';
 import { parseMapEmbed } from '../mapEmbed.js';
 import { fail, ok, thrown } from './util.js';
@@ -33,60 +33,68 @@ const toRestaurant = (r) => ({
 
 const tagString = (form) => (Array.isArray(form.tags) ? form.tags.join(',') : '');
 const signatureOf = (menus) => menus.find((m) => m.is_signature === true)?.name || '';
+const getRestaurant = async (db, id) => toRestaurant(await db.prepare(`${SELECT} WHERE r.id = ?`).bind(id).first());
 
-export function apiGetRestaurants({ db }) {
-  return ok(db.prepare(`${SELECT} WHERE r.enabled = 1 ORDER BY r.rowid`).all().map(toRestaurant), null);
+export async function apiGetRestaurants({ db }) {
+  return ok((await db.prepare(`${SELECT} WHERE r.enabled = 1 ORDER BY r.rowid`).all()).results.map(toRestaurant), null);
 }
 
-export function apiAddRestaurant({ db, user }, form) {
+export async function apiAddRestaurant({ db, user }, form) {
   if (!form?.name) return thrown('상호명은 필수입니다.');
   const id = randomUUID();
   const now = nowIso();
   const menus = Array.isArray(form.menus) ? form.menus : [];
   const price = calculateAveragePrice(menus);
   const signature = signatureOf(menus);
-  tx(db, () => {
-    db.prepare(
-      `INSERT INTO restaurant (id, name, category, tag, signature_menu, price, location, enabled, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, '', 1, ?, ?, ?)`,
-    ).run(id, String(form.name), form.category || '기타', tagString(form), String(signature), price, user.email || 'SYSTEM', now, now);
-    if (menus.length > 0) updateMenus(db, id, menus, user.email, now);
-  });
-  return ok(toRestaurant(db.prepare(`${SELECT} WHERE r.id = ?`).get(id)), '식당 추가 완료');
+  // A new restaurant has no menu rows yet, so updateMenus only builds inserts.
+  const { statements } = await updateMenus(db, id, menus, user.email, now);
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO restaurant (id, name, category, tag, signature_menu, price, location, enabled, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', 1, ?, ?, ?)`,
+      )
+      .bind(id, String(form.name), form.category || '기타', tagString(form), String(signature), price, user.email || 'SYSTEM', now, now),
+    ...statements,
+  ]);
+  return ok(await getRestaurant(db, id), '식당 추가 완료');
 }
 
-export function apiUpdateRestaurant({ db, user }, form) {
+export async function apiUpdateRestaurant({ db, user }, form) {
   if (!form?.id) return thrown('ID가 없습니다.');
-  const existing = db.prepare('SELECT price, signature_menu FROM restaurant WHERE id = ?').get(String(form.id));
+  const existing = await db.prepare('SELECT price, signature_menu FROM restaurant WHERE id = ?').bind(String(form.id)).first();
   if (!existing) return thrown('식당을 찾을 수 없습니다.');
   if (!form.name) return thrown('상호명은 필수입니다.');
   const now = nowIso();
-  tx(db, () => {
-    let price = existing.price;
-    let signature = existing.signature_menu;
-    if (form.menus) {
-      price = updateMenus(db, String(form.id), form.menus, user.email, now);
-      signature = signatureOf(form.menus);
-    }
-    db.prepare('UPDATE restaurant SET name = ?, category = ?, tag = ?, signature_menu = ?, price = ?, updated_at = ? WHERE id = ?').run(
-      String(form.name), form.category || '기타', tagString(form), String(signature), price, now, String(form.id),
-    );
-  });
-  return ok(toRestaurant(db.prepare(`${SELECT} WHERE r.id = ?`).get(String(form.id))), '식당 정보 수정 완료');
+  let price = existing.price;
+  let signature = existing.signature_menu;
+  let statements = [];
+  if (form.menus) {
+    // Menu ids are read before the batch; two people saving the same menu at once can interleave (last save wins, design-v3 6.4 #11).
+    ({ statements, price } = await updateMenus(db, String(form.id), form.menus, user.email, now));
+    signature = signatureOf(form.menus);
+  }
+  await db.batch([
+    ...statements,
+    db
+      .prepare('UPDATE restaurant SET name = ?, category = ?, tag = ?, signature_menu = ?, price = ?, updated_at = ? WHERE id = ?')
+      .bind(String(form.name), form.category || '기타', tagString(form), String(signature), price, now, String(form.id)),
+  ]);
+  return ok(await getRestaurant(db, String(form.id)), '식당 정보 수정 완료');
 }
 
 /** 위치 정보(지도 퍼가기 주소) 저장·삭제. Same permission as apiUpdateRestaurant (any signed-in user, policy 3.1). */
-export function apiUpdateRestaurantMap({ db }, id, input) {
-  const existing = db.prepare('SELECT id FROM restaurant WHERE id = ? AND enabled = 1').get(String(id ?? ''));
+export async function apiUpdateRestaurantMap({ db }, id, input) {
+  const existing = await db.prepare('SELECT id FROM restaurant WHERE id = ? AND enabled = 1').bind(String(id ?? '')).first();
   if (!existing) return fail('식당을 찾을 수 없습니다.');
   const { url, error } = parseMapEmbed(input);
   if (error) return fail(error);
-  db.prepare('UPDATE restaurant SET map_embed_url = ?, updated_at = ? WHERE id = ?').run(url || null, nowIso(), existing.id);
-  return ok(toRestaurant(db.prepare(`${SELECT} WHERE r.id = ?`).get(existing.id)), url ? '위치 정보를 저장했습니다.' : '위치 정보를 삭제했습니다.');
+  await db.prepare('UPDATE restaurant SET map_embed_url = ?, updated_at = ? WHERE id = ?').bind(url || null, nowIso(), existing.id).run();
+  return ok(await getRestaurant(db, existing.id), url ? '위치 정보를 저장했습니다.' : '위치 정보를 삭제했습니다.');
 }
 
-export function apiDeleteRestaurant({ db }, id) {
-  const r = db.prepare('UPDATE restaurant SET enabled = 0 WHERE id = ?').run(String(id ?? ''));
-  if (r.changes === 0) return thrown('식당을 찾을 수 없습니다.');
+export async function apiDeleteRestaurant({ db }, id) {
+  const r = await db.prepare('UPDATE restaurant SET enabled = 0 WHERE id = ?').bind(String(id ?? '')).run();
+  if (r.meta.changes === 0) return thrown('식당을 찾을 수 없습니다.');
   return ok(null, '식당 삭제 완료');
 }

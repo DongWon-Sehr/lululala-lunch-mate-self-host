@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { issueOAuthState, verifyOAuthState } from '../src/auth/oauth-state.js';
 import { FakeOAuthAdapter } from '../src/auth/oauth.js';
 import { createSession, loadUserBySessionToken, purgeExpiredSessions, revokeSession } from '../src/auth/session.js';
+import { d1 } from './d1.js';
 import { addUser, makeDb, startApp } from './helpers.js';
 
 const SECRET = 's'.repeat(40);
@@ -117,7 +118,7 @@ test('logout: form post revokes session and redirects to /login', async (t) => {
   t.after(app.close);
   addUser(app.db, { email: 'member@example.com' });
   const { session } = await app.login('member@example.com');
-  const res = await fetch(`${app.base}/auth/logout`, {
+  const res = await app.fetch(`/auth/logout`, {
     method: 'POST',
     redirect: 'manual',
     headers: { cookie: session, origin: app.env.appOrigin, 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -147,19 +148,22 @@ test('login page with Google: "간편 로그인" label, icon + "Google" button w
   assert.doesNotMatch(html, /멤버 로그인|회사 Google 계정 사용/);
 });
 
-test('purgeExpiredSessions deletes expired and revoked sessions, keeps valid ones', () => {
-  const db = makeDb();
-  const user = addUser(db, { email: 'p@example.com' });
+test('purgeExpiredSessions (also run on login) deletes expired and revoked sessions, keeps valid ones', async () => {
+  const raw = makeDb();
+  const db = d1(raw);
+  const user = addUser(raw, { email: 'p@example.com' });
   const t0 = new Date('2026-01-01T00:00:00Z');
   const day = 24 * 60 * 60 * 1000;
-  const stale = createSession(db, { userId: user.id, now: t0 }); // sliding 7d expired by t0+10d
-  const revoked = createSession(db, { userId: user.id, now: new Date(t0.getTime() + 9 * day) });
-  const valid = createSession(db, { userId: user.id, now: new Date(t0.getTime() + 9 * day) });
+  const stale = await createSession(db, { userId: user.id, now: t0 }); // sliding 7d expired by t0+10d
+  const revoked = await createSession(db, { userId: user.id, now: new Date(t0.getTime() + 9 * day) });
+  const valid = await createSession(db, { userId: user.id, now: new Date(t0.getTime() + 9 * day) });
   const now = new Date(t0.getTime() + 10 * day);
-  revokeSession(db, loadUserBySessionToken(db, revoked.rawToken, now).session_id, now);
+  await revokeSession(db, (await loadUserBySessionToken(db, revoked.rawToken, now)).session_id, now);
 
-  assert.equal(purgeExpiredSessions(db, now), 2);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 1);
-  assert.ok(loadUserBySessionToken(db, valid.rawToken, now));
-  assert.equal(loadUserBySessionToken(db, stale.rawToken, now), null);
+  // createSession runs the cleanup batch (design-v3 4.4), so logging in at t0+9d already removed the stale session.
+  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 2);
+  assert.equal(await purgeExpiredSessions(db, now), 1);
+  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 1);
+  assert.ok(await loadUserBySessionToken(db, valid.rawToken, now));
+  assert.equal(await loadUserBySessionToken(db, stale.rawToken, now), null);
 });

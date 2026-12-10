@@ -18,86 +18,111 @@ export const isExpiredGuest = (user, now = new Date()) =>
 
 export const hashSessionToken = (rawToken) => createHash('sha256').update(rawToken).digest('hex');
 
-export function createSession(db, { userId, ip = null, userAgent = null, now = new Date() }) {
+const EXPIRED_GUEST = `role = 'GUEST' AND status = 'APPROVED' AND expires_on IS NOT NULL AND expires_on < ?2`;
+
+/**
+ * Housekeeping that used to run on a daily timer (design-v3 4.4): disable APPROVED guests past their end date (revoking their
+ * sessions), then delete expired or revoked sessions (they hold IP/User-Agent). Appended to the login and sliding-renewal batches.
+ */
+export const cleanupStatements = (db, now = new Date()) => [
+  db.prepare(`UPDATE sessions SET revoked_at = ?1 WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE ${EXPIRED_GUEST})`).bind(now.toISOString(), todayKst(now)),
+  db.prepare(`UPDATE users SET status = 'DISABLED', updated_at = ?1 WHERE ${EXPIRED_GUEST}`).bind(now.toISOString(), todayKst(now)),
+  db.prepare('DELETE FROM sessions WHERE revoked_at IS NOT NULL OR expires_at <= ?1 OR absolute_expires_at <= ?1').bind(now.toISOString()),
+];
+
+/** Housekeeping must never fail the request it rides on. */
+async function runWithCleanup(db, statements, now) {
+  const [first] = await db.batch(statements);
+  try {
+    await db.batch(cleanupStatements(db, now));
+  } catch (err) {
+    console.error(`[cleanup] 실패: ${err.stack || err}`);
+  }
+  return first;
+}
+
+export async function createSession(db, { userId, ip = null, userAgent = null, now = new Date() }) {
   const rawToken = randomBytes(32).toString('base64url');
-  db.prepare(
-    `INSERT INTO sessions (id, user_id, token_hash, expires_at, absolute_expires_at, ip, user_agent, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    randomUUID(),
-    userId,
-    hashSessionToken(rawToken),
-    new Date(now.getTime() + SESSION_SLIDING_DAYS * DAY_MS).toISOString(),
-    new Date(now.getTime() + SESSION_ABSOLUTE_DAYS * DAY_MS).toISOString(),
-    ip,
-    userAgent,
-    now.toISOString(),
+  await runWithCleanup(
+    db,
+    [
+      db
+        .prepare(
+          `INSERT INTO sessions (id, user_id, token_hash, expires_at, absolute_expires_at, ip, user_agent, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          randomUUID(),
+          userId,
+          hashSessionToken(rawToken),
+          new Date(now.getTime() + SESSION_SLIDING_DAYS * DAY_MS).toISOString(),
+          new Date(now.getTime() + SESSION_ABSOLUTE_DAYS * DAY_MS).toISOString(),
+          ip,
+          userAgent,
+          now.toISOString(),
+        ),
+    ],
+    now,
   );
   // Cookie lives until the absolute expiry; the server-side sliding expires_at is the real control.
   return { rawToken, maxAgeSec: SESSION_ABSOLUTE_DAYS * 24 * 60 * 60 };
 }
 
 /** Returns the APPROVED user row plus session_id, or null. */
-export function loadUserBySessionToken(db, rawToken, now = new Date()) {
+export async function loadUserBySessionToken(db, rawToken, now = new Date()) {
   if (!rawToken) return null;
   const iso = now.toISOString();
-  const row = db
+  const row = await db
     .prepare(
       `SELECT s.id AS session_id, s.expires_at, s.absolute_expires_at, u.*
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND s.absolute_expires_at > ?`,
     )
-    .get(hashSessionToken(rawToken), iso, iso);
+    .bind(hashSessionToken(rawToken), iso, iso)
+    .first();
   if (!row || row.status !== 'APPROVED' || isExpiredGuest(row, now)) return null;
 
   const target = Math.min(now.getTime() + SESSION_SLIDING_DAYS * DAY_MS, Date.parse(row.absolute_expires_at));
   if (target - Date.parse(row.expires_at) > DAY_MS) {
-    db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').run(new Date(target).toISOString(), row.session_id);
+    try {
+      await runWithCleanup(db, [db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').bind(new Date(target).toISOString(), row.session_id)], now);
+    } catch (err) {
+      console.error(`[session] 연장 실패: ${err.stack || err}`);
+    }
   }
   return row;
 }
 
-export function revokeSession(db, sessionId, now = new Date()) {
-  db.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now.toISOString(), sessionId);
+export async function revokeSession(db, sessionId, now = new Date()) {
+  await db.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').bind(now.toISOString(), sessionId).run();
 }
 
-export function revokeAllUserSessions(db, userId, now = new Date()) {
-  db.prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(now.toISOString(), userId);
-}
+export const revokeAllUserSessions = (db, userId, now = new Date()) =>
+  db.prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now.toISOString(), userId);
 
-/** Deletes expired or revoked sessions (they hold IP/User-Agent); returns the number removed. */
-export function purgeExpiredSessions(db, now = new Date()) {
-  const iso = now.toISOString();
-  return Number(
-    db.prepare('DELETE FROM sessions WHERE revoked_at IS NOT NULL OR expires_at <= ? OR absolute_expires_at <= ?').run(iso, iso).changes,
-  );
+/** Deletes expired or revoked sessions; returns the number removed. */
+export async function purgeExpiredSessions(db, now = new Date()) {
+  return (await cleanupStatements(db, now)[2].run()).meta.changes;
 }
 
 /** Disables APPROVED guests past their end date and revokes their sessions; returns the number disabled. */
-export function disableExpiredGuests(db, now = new Date()) {
-  const ids = db
-    .prepare(`SELECT id FROM users WHERE role = 'GUEST' AND status = 'APPROVED' AND expires_on IS NOT NULL AND expires_on < ?`)
-    .all(todayKst(now))
-    .map((r) => r.id);
-  for (const id of ids) {
-    db.prepare(`UPDATE users SET status = 'DISABLED', updated_at = ? WHERE id = ?`).run(now.toISOString(), id);
-    revokeAllUserSessions(db, id, now);
-  }
-  return ids.length;
+export async function disableExpiredGuests(db, now = new Date()) {
+  return (await db.batch(cleanupStatements(db, now).slice(0, 2)))[1].meta.changes;
 }
 
-export const hasRole =(user, minRole) => ROLE_RANK[user.role] >= ROLE_RANK[minRole];
+export const hasRole = (user, minRole) => ROLE_RANK[user.role] >= ROLE_RANK[minRole];
 export const isSuperAdmin = (user) => user.role === 'SUPER_ADMIN';
 
 /**
  * SUPER_ADMIN_EMAILS → SUPER_ADMIN (PENDING/APPROVED become APPROVED; REJECTED/DISABLED untouched).
- * Grant only: SUPER_ADMINs not listed (e.g. granted in the app) are left alone.
+ * Grant only: SUPER_ADMINs not listed (e.g. granted in the app) are left alone. Returns a bound statement (run it or batch it).
  */
 export function applySuperAdmins(db, emails, now = new Date()) {
   const iso = now.toISOString();
-  const list = JSON.stringify(emails);
-  db.prepare(
-    `UPDATE users SET role = 'SUPER_ADMIN', status = 'APPROVED', approved_at = COALESCE(approved_at, ?), updated_at = ?
-     WHERE email IN (SELECT value FROM json_each(?)) AND status IN ('PENDING','APPROVED') AND role <> 'SUPER_ADMIN'`,
-  ).run(iso, iso, list);
+  return db
+    .prepare(
+      `UPDATE users SET role = 'SUPER_ADMIN', status = 'APPROVED', approved_at = COALESCE(approved_at, ?), updated_at = ?
+       WHERE email IN (SELECT value FROM json_each(?)) AND status IN ('PENDING','APPROVED') AND role <> 'SUPER_ADMIN'`,
+    )
+    .bind(iso, iso, JSON.stringify(emails));
 }

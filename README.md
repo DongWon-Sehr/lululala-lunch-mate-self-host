@@ -1,37 +1,52 @@
 # 룰루랄라 뉴슐랭 가이드 Self-Host
 
-레거시 GAS 웹앱(`lululala-lunch-mate`)을 Node 24 단일 프로세스 + SQLite 로 옮긴 사내 점심 앱이다. 런타임 npm 의존성은 없다.
+레거시 GAS 웹앱(`lululala-lunch-mate`)을 옮긴 사내 점심 앱이다. v3 부터 Cloudflare Pages(정적 파일) + Pages Functions(서버) + D1(SQLite) 에서 돈다. 런타임 npm 의존성은 없고 개발 도구로 `wrangler` 만 쓴다.
 
-- 설계: [docs/architecture/design.md](docs/architecture/design.md)
+- 설계: [docs/architecture/design.md](docs/architecture/design.md) · Cloudflare 전환: [design-v3-cloudflare.md](docs/architecture/design-v3-cloudflare.md)
 - 정책: [docs/policies/policy.md](docs/policies/policy.md)
 - 진행 상황: [docs/checklists/checklist.md](docs/checklists/checklist.md)
 
-## 로컬 실행
+## 로컬 개발
 
 ```bash
-nvm use            # .nvmrc = 24
-npm test
+nvm use                         # .nvmrc = 24 (테스트·시드가 node:sqlite 를 씀)
+npm ci
+npm test                        # node:test, D1 모양 shim 위에서 handle() 을 직접 부름
 
-# 시드(선택): seed/ 에 Sheet 내보내기 CSV 와 slack-*-members.csv 를 둔다. 커밋 금지.
-# 스키마가 바뀌면 기존 로컬 DB 는 지우고 다시 시드한다(마이그레이션 없음).
-# guest.csv 의 expires_on(선택): 없는 날짜면 시드가 줄 번호와 함께 실패한다.
-# 재실행 기본은 없는 사용자·부서·제외 인원만 추가하고 기존 사용자는 건드리지 않는다.
-# -f(--force)는 기존 사용자를 CSV 로 덮어쓴다: 앱에서 바꾼 이름(본인이 바꾼 이름 포함)·부서·팀·게스트 종료일(CSV 가 비면 지움)·
-#   기본 제외 목록·부서 순서가 CSV 값으로, 부서·팀의 개발 조직 표시가 env DEV_ORGS 값으로 돌아간다. ADMIN 이상 역할과 비활성·거절·삭제 상태는 유지. 식당·리뷰 등은 어느 쪽이든 빈 DB 에만 넣는다.
-DB_PATH=./data/app.db node scripts/seed.js ./seed          # 또는 npm run seed -- -f
+cp .dev.vars.example .dev.vars  # 값 채우기: APP_SECRET 필수, 로컬은 OAUTH_FAKE_ENABLED=true. 커밋 금지
+npm run dev                     # build → 로컬 D1 마이그레이션 → wrangler pages dev (http://localhost:8788)
+# http://localhost:8788/login → 개발용 로그인(Fake) 에 이메일 입력. SUPER_ADMIN_EMAILS 의 이메일이면 바로 관리자
 
-# Fake 로그인으로 기동 (Fake 는 .env 에 넣지 말고 명령줄에서만 켠다)
-OAUTH_FAKE_ENABLED=true SUPER_ADMIN_EMAILS=you@example.com node server.js
-# http://localhost:3000 → 개발용 로그인(Fake) 에 이메일 입력
+npm run smoke                   # 실제 런타임(workerd + 로컬 D1) 스모크. 임시 폴더를 써서 내 로컬 D1 은 건드리지 않음
 ```
 
-서버는 `.env` 를 직접 읽지 않는다. 파일로 넘기려면 `node --env-file=.env server.js`. 키 목록은 [.env.example](.env.example).
+- 로컬 값은 `.dev.vars`(키 목록 [.dev.vars.example](.dev.vars.example)). 운영 값은 GitHub environment `prod` 에만 있고 배포 때 Cloudflare 시크릿으로 넘어간다.
+- 로컬 D1 은 `.wrangler/state` 에 있다(gitignore). 지우면 빈 DB 에서 다시 시작한다.
+- 화면(`web/*.html`)을 고치면 `npm run build`(또는 `npm run dev` 재시작)로 다시 조립한다. HTML 은 빌드 때 `src/generated/pages.js` 로 묶인다.
+- 설정 거부: `NODE_ENV=production` 에서 `OAUTH_FAKE_ENABLED=true`, Google 키 없음, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 https 아님, `SUPER_ADMIN_EMAILS` 비어 있음이면, 그리고 `NODE_ENV` 와 무관하게 `OAUTH_FAKE_ENABLED=true` 인데 `APP_ORIGIN` 이 `http://localhost`·`http://127.0.0.1` 이 아니거나 `APP_SECRET` 이 없으면 모든 요청이 500 이다(로그에 이유).
+- 테이블 변경: `npx wrangler d1 migrations create lululala-lunchmate <이름>` → `migrations/NNNN_이름.sql`. 배포가 코드보다 먼저 적용하므로 옛 코드와 호환되게(추가만) 쓰고, 삭제·이름 변경은 다음 배포에서 한다.
 
-`NODE_ENV=production` 에서는 다음이면 기동을 거부한다: `OAUTH_FAKE_ENABLED=true`, Google 키 없음, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 https 아님, `SUPER_ADMIN_EMAILS` 비어 있음. `NODE_ENV` 와 무관하게 `OAUTH_FAKE_ENABLED=true` 인데 `APP_ORIGIN` 이 `http://localhost`·`http://127.0.0.1` 이 아니어도 거부한다. `docker compose` 는 `NODE_ENV=production` 을 고정한다.
+## 시딩 (`seed/` → D1)
+
+`seed/` 에 Sheet 내보내기 CSV 와 `slack-*-members.csv` 를 둔다(커밋 금지). 시드는 D1 을 읽어 메모리 SQLite 에서 계산한 뒤 SQL 파일 하나로 보낸다.
+
+```bash
+npm run seed -- --dry-run                 # 로컬 D1: 요약만(보내지 않음)
+npm run seed                              # 로컬 D1 에 적용
+DEPARTMENT_ORDER=임원,경영지원본부 DEV_ORGS=솔루션개발본부 npm run seed -- --remote --dry-run   # 운영: 먼저 요약
+DEPARTMENT_ORDER=임원,경영지원본부 DEV_ORGS=솔루션개발본부 npm run seed -- --remote             # 운영 적용(y 확인)
+```
+
+- 기본 대상은 로컬 D1 이다. `--remote` 일 때만 운영이고, 실행 전에 `npx wrangler whoami` 결과(로그인 이메일·계정)를 보여 준다. 계정을 두 개 쓰면 여기서 확인한다. Cloudflare 권한은 `npx wrangler login` 으로 받고 토큰을 파일에 두지 않는다.
+- 재실행 기본은 없는 사용자·부서·제외 인원만 추가하고 기존 사용자는 건드리지 않는다. `-f`(`--force`)는 기존 사용자를 CSV 로 덮어쓴다: 앱에서 바꾼 이름(본인이 바꾼 이름 포함)·부서·팀·게스트 종료일(CSV 가 비면 지움)·기본 제외 목록·부서 순서가 CSV 값으로, 개발 조직 표시가 `DEV_ORGS` 값으로 돌아간다. ADMIN 이상 역할과 비활성·거절·삭제 상태는 유지. 식당·리뷰 등은 어느 쪽이든 식당 표가 비었을 때만 넣는다. 운영 중에는 `-f` 를 쓰지 않는다.
+- `--remote -f` 는 DB 이름을 직접 입력해야 진행하고, 적용 직전 `data/backups/d1-before-seed-<시각>.sql` 로 export 한다(개인정보 포함, gitignore).
+- `guest.csv` 의 `expires_on`(선택): 없는 날짜면 시드가 줄 번호와 함께 실패한다(아무것도 보내지 않음).
+- `DEPARTMENT_ORDER`·`DEV_ORGS` 는 시드 실행 때 셸 환경변수로만 넘긴다(앱은 읽지 않음).
+- 중간에 실패하면 같은 명령을 다시 실행한다(새 스냅샷에서 다시 계산). 식당 데이터가 일부만 들어간 채 실패했으면 Time Travel 로 적용 직전으로 되돌린 뒤 다시 실행한다(아래 백업·복구).
 
 ## 화면 주소
 
-`/`(식당 리스트), `/wheel`(오늘 뭐먹지?), `/lunch-mate`(누구랑 먹지?), `/hall-of-fame`(명예의 전당), `/mypage`(마이페이지), `/admin`(관리자 설정 · 사용자 관리, ADMIN 이상), `/admin/org`(부서·팀 관리), `/admin/excluded`(기본 제외 인원). 로그인하지 않았으면 `/login` 으로 가고, 로그인 후에는 `/` 로 돌아온다(원래 주소로 돌려보내지 않음). 없는 주소·요청 과다·서버 오류·점검 중(404·429·500·503)은 화면 요청이면 공통 오류 화면([이전으로]·[홈으로])을, API·정적 파일 요청이면 지금처럼 짧은 텍스트·JSON 을 돌려준다.
+`/`(식당 리스트), `/wheel`(오늘 뭐먹지?), `/lunch-mate`(누구랑 먹지?), `/hall-of-fame`(명예의 전당), `/mypage`(마이페이지), `/admin`(관리자 설정 · 사용자 관리, ADMIN 이상), `/admin/org`(부서·팀 관리), `/admin/excluded`(기본 제외 인원). 로그인하지 않았으면 `/login` 으로 가고, 로그인 후에는 `/` 로 돌아온다(원래 주소로 돌려보내지 않음). 없는 주소·서버 오류·점검 중(404·500·503)은 화면 요청이면 공통 오류 화면([이전으로]·[홈으로])을, API·정적 파일 요청이면 지금처럼 짧은 텍스트·JSON 을 돌려준다.
 
 ## 사용자·부서 관리
 
@@ -49,61 +64,45 @@ ADMIN 이상이 헤더 프로필 왼쪽의 톱니바퀴 아이콘(관리자 설�
 
 식당 상세의 [위치 정보 수정하기](로그인한 누구나, 식당 수정과 같은 권한)에서 Google 지도 **공유** → **지도 퍼가기** → **HTML 복사** 로 받은 내용을 붙여넣으면 그 지도를 보인다. 서버는 iframe 의 주소(`https://www.google.com/maps/embed…`)만 검사해 저장하고 HTML 은 저장하지 않는다. 값이 없으면 시드의 `location`(없으면 식당 이름)으로 검색한 지도를 보인다.
 
-## 배포 (AWS EC2 + Docker + Caddy)
+## 배포 (Cloudflare Pages + D1, GitHub Actions)
 
-> 배포 방식은 v3.0.0 에서 변경 예정이다.
+구성: 개인 Cloudflare 계정의 Pages 프로젝트 `lululala-lunchmate`(주소 `https://lululala-lunchmate.pages.dev`), D1 `lululala-lunchmate`(바인딩 `DB`). `/assets/*` 는 정적 파일, 나머지 경로는 `functions/[[path]].js` → `src/app.js`.
 
-구성: DNSZi 의 `<HOST>` A 레코드 → EC2 공인 IP → `caddy` 컨테이너(80·443, Let's Encrypt 자동 발급) → `app:3000`. 예시 `<HOST>` = `lunch.example.com`.
+- PR: `.github/workflows/ci.yml` — `npm test` → `npm run build` → `npm run smoke`.
+- `main` 머지(push): `.github/workflows/deploy.yml` — CI → Pages 프로젝트 확인(없으면 생성) → D1 확인(없으면 생성, `wrangler.toml` 의 ID 와 대조) → `d1 migrations apply --remote` → Pages 시크릿 일괄 설정 → `pages deploy dist --branch=main` → `/healthz` 확인. 머지가 곧 운영 배포다.
+- GitHub environment `prod`: 시크릿 `CLOUDFLARE_API_TOKEN`(Account › Cloudflare Pages › Edit, Account › D1 › Edit)·`CLOUDFLARE_ACCOUNT_ID`·`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`APP_SECRET`·`SUPER_ADMIN_EMAILS`, 변수 `CF_PAGES_PROJECT`·`APP_ORIGIN`. 배포마다 GitHub 쪽 값으로 Cloudflare 시크릿을 덮어쓴다. `NODE_ENV=production` 은 `wrangler.toml` `[vars]`.
+- 무료 범위: Functions 요청 10만/일, D1 읽기 500만 행·쓰기 10만 행/일(한국 시간 09:00 초기화), 요청당 CPU 10 ms. 사용량은 대시보드에서 주 1회 본다(design-v3 12.1).
 
-1. EC2 준비
-   - x86·ARM(Graviton) 모두 된다. 이미지는 서버에서 빌드하고 `node:24-slim`·`caddy:2` 는 amd64·arm64 멀티 아키텍처다.
-   - Elastic IP 를 붙여 공인 IP 를 고정한다(재시작 때 IP 가 바뀌면 A 레코드가 깨진다).
-   - Security Group 인바운드: TCP `80`·`443` 전체(`0.0.0.0/0`), 선택 UDP `443`(HTTP/3). SSH(22)는 회사 IP 로 제한하거나 열지 않고 SSM Session Manager 로 접속한다. `3000` 은 열지 않는다.
-   - Docker Engine 과 Compose 플러그인 설치.
-2. DNSZi 에 `<HOST>` A 레코드 → Elastic IP 등록. 전파 확인: `dig +short <HOST>` 가 Elastic IP 를 돌려줘야 한다. 인증서는 전파된 뒤에만 발급된다.
-3. 서버 배포 디렉토리(EBS 볼륨 위)에서:
+### 첫 배포
 
-```bash
-cp .env.example .env    # NODE_ENV=production, APP_ORIGIN=https://<HOST>, APP_SECRET=$(openssl rand -base64 48), SUPER_ADMIN_EMAILS, OAuth 키
-mkdir -p data && sudo chown 1000:1000 data   # 컨테이너는 node(uid 1000) 사용자로 실행
+1. `wrangler.toml` 의 `database_id` 는 자리표시자(`00000000-…`)로 커밋돼 있다. 첫 배포 워크플로가 D1 을 만들고 이번 실행에서만 실제 ID 로 바꾼 뒤 경고로 ID 를 알려 준다 → 그 ID 를 `wrangler.toml` 에 넣는 PR 을 머지한다. 이후 ID 가 계정의 D1 과 다르면 배포가 멈춘다(엉뚱한 계정·DB 방지).
+2. Cloudflare 대시보드 › Workers & Pages › `lululala-lunchmate` › Deployments 에서 배포가 Production 으로 표시되는지 본다(`--branch=main`).
+3. Google Cloud 콘솔 OAuth 클라이언트: 승인된 리디렉션 URI `https://lululala-lunchmate.pages.dev/auth/callback/google`(로컬 Google 로그인을 쓰면 `http://localhost:8788/auth/callback/google`), 승인된 JavaScript 원본 `https://lululala-lunchmate.pages.dev`, 동의 화면 홈페이지·개인정보처리방침(`/privacy`)·승인된 도메인.
+4. 첫 시딩: 위 "시딩" 의 `--remote --dry-run` → `--remote`.
 
-docker compose up -d --build
-curl -s http://127.0.0.1:3000/healthz        # ok (서버 안에서 앱 직접 확인)
-docker compose logs caddy | grep -i "certificate obtained successfully"   # 인증서 발급 확인
-curl -sI https://<HOST>/login | head -1       # HTTP/2 200
+- 배포마다 생기는 해시 주소(`<hash>.lululala-lunchmate.pages.dev`)에서는 로그인·RPC 가 되지 않는다(Origin 검사, 의도한 동작).
+- 코드 롤백: 대시보드 Deployments 에서 이전 배포로 되돌린다. 마이그레이션은 되돌리지 않으므로 항상 옛 코드와 호환되게 쓴다.
+- rate limit: `pages.dev` 에는 쓸 수 있는 수단이 없어 앱 limiter 를 두지 않는다(Cloudflare 기본 DDoS 방어만).
 
-# 시드 (seed/ 는 scp 로 올리고 끝나면 지운다). 운영 중 재시드는 기본 실행이 안전하다(새 사람만 추가).
-# -f 는 관리자가 화면에서 바꾼 이름·부서·팀·종료일·기본 제외 목록·개발 조직 표시를 CSV·env 값으로 되돌리므로 운영 중에는 쓰지 않는다.
-docker compose run --rm -v ./seed:/app/seed app node scripts/seed.js
-rm -rf seed
-```
+### 나중에 도메인을 연결할 때
 
-- 발급이 안 되면 `docker compose logs caddy` 에서 ACME 오류를 본다. 대개 A 레코드 미전파 또는 80·443 미개방이다. Caddy 가 재시도하므로 원인을 고친 뒤 기다리거나 `docker compose restart caddy`.
-- 인증서는 named volume `caddy_data` 에 보존된다. `docker compose down -v` 는 이 볼륨까지 지우므로 쓰지 않는다.
-- Caddy 컨테이너에는 `.env` 중 `APP_ORIGIN` 만 넘어간다. 앱 포트는 `127.0.0.1:3000` 에만 열린다.
-- 컨테이너 안 DB 는 항상 `/data/app.db`(호스트 `./data/app.db`), 백업은 `/data/backups` 다.
-- OAuth redirect URI: `https://<HOST>/auth/callback/google`.
-- 마이그레이션 도구가 없다. 운영 DB 가 생긴 뒤 스키마가 바뀌는 버전으로 올릴 때는 이관 절차를 따로 준비한다(로컬처럼 지우고 다시 시드하면 앱에서 쌓인 리뷰·찜 등이 사라진다).
-
-### 서버에 이미 80·443 을 쓰는 프록시(nginx, ALB 등)가 있을 때
-
-- `docker compose up -d --build app` 으로 앱만 띄운다(`caddy` 는 시작되지 않는다).
-- 기존 프록시가 HTTPS 를 끝내고 `http://127.0.0.1:3000` 으로 전달한다. 클라이언트 IP 를 위해 `X-Forwarded-For` 를 넘긴다(nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). `Host` 는 그대로 둬도 된다(앱은 `APP_ORIGIN` 기준으로 동작).
-- ALB 는 인스턴스 밖에서 오므로 `127.0.0.1:3000` 에 닿지 않는다. 이 경우 포트 바인딩을 바꿔야 하며 Security Group 으로 ALB 에서만 3000 을 허용한다.
+1. Pages 프로젝트 › Custom domains 에 서브도메인 추가(그 도메인의 DNS 에 CNAME `lululala-lunchmate.pages.dev`, Cloudflare 존이면 자동).
+2. GitHub 변수 `APP_ORIGIN` 을 새 주소로 바꾸고 다시 배포(기존 세션 쿠키는 새 주소에서 안 보이므로 전원 다시 로그인).
+3. Google 콘솔에 새 리디렉션 URI·JavaScript 원본·승인된 도메인 추가.
+4. 그 존의 Security › WAF › Rate limiting rules 에 무료 규칙 1개: URI Path 가 `/auth/` 로 시작, IP 기준, 10초 창(예: 10초에 20회 초과 시 차단). `*.pages.dev` 에는 적용되지 않는다.
 
 ## 백업·복구
 
-- 서버가 기동 시와 24시간마다 `data/backups/app-YYYYMMDD.db` 를 만들고 최근 `BACKUP_KEEP`(기본 14)개만 남긴다. 서버 밖 사본은 직접 복사한다(주 1회 이상. 예: cron 으로 `aws s3 cp` 를 돌려 S3 버킷에 주기 복사).
-- 복구:
+- D1 Time Travel 이 최근 7일(무료) 안의 어느 시점으로든 되돌린다. 따로 켤 것은 없다.
 
 ```bash
-docker compose down
-cp data/backups/app-YYYYMMDD.db data/app.db
-rm -f data/app.db-wal data/app.db-shm
-docker compose up -d
+npx wrangler d1 time-travel info lululala-lunchmate                                # 현재 bookmark
+npx wrangler d1 time-travel restore lululala-lunchmate --timestamp=2026-12-10T09:00:00+09:00   # 덮어쓰기, 되돌릴 bookmark 를 돌려줌
+npx wrangler d1 export lululala-lunchmate --remote --output data/backups/manual-$(date +%Y%m%d).sql  # 큰 작업 전 수동 사본(gitignore)
 ```
 
-- 삭제는 모두 soft delete(`enabled=0`)라, 실수로 지운 식당·리뷰는 DB 에서 `enabled=1` 로 되돌린다.
+- 7일이 지난 손상은 복구할 수 없으므로 시드 `-f` 같은 큰 작업 전에는 export 사본을 남긴다(시드 `--remote -f` 는 자동). export 는 실행 중 DB 요청을 잠시 막는다.
+- 삭제는 모두 soft delete(`enabled=0`)라, 실수로 지운 식당·리뷰는 `npx wrangler d1 execute lululala-lunchmate --remote --command "UPDATE …"` 로 `enabled=1` 로 되돌린다.
 
 ## 아이콘 출처
 
@@ -111,8 +110,9 @@ docker compose up -d
 
 ## 버전 관리
 
-앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 시작할 때 읽어 화면 헤더에 `v<version>` 으로 넣으므로, 값을 올리고 재배포하면 화면에 반영된다.
+앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. `npm run build` 가 읽어 화면 헤더에 `v<version>` 으로 넣으므로, 값을 올리고 배포하면 화면에 반영된다.
 
+- v3.0.0: Cloudflare 전환. Node 서버·Docker·Caddy → Cloudflare Pages + Pages Functions + D1, `main` 머지 시 GitHub Actions 로 테스트·마이그레이션·배포. 서버 코드 전부 비동기 D1(여러 문장 쓰기는 `batch()` 로 원자적), 화면 조립은 빌드 시점, 게스트 만료·세션 정리는 로그인·세션 연장 때, 백업은 D1 Time Travel, 시딩은 로컬에서 D1 으로(`--remote`·`--dry-run`), 로컬 설정은 `.dev.vars`. 앱 rate limit(429) 삭제, `SUPER_ADMIN_EMAILS` 는 로그인 때 적용. 화면 동작·문구는 그대로.
 - v2.1.1: 관리자 설정 전체 사용자 표의 역할 드롭다운을 테두리 없이(배지+화살표, hover 옅은 배경·키보드 focus 링) 가장 긴 역할 폭으로 통일(`AppSelect` 의 `uniformWidth`·`borderless`), 체크박스 문구 "거절 포함" → "승인 거절 포함".
 - v2.1.0 (스키마 변경 → 로컬 DB 재시드):
   - 부서·팀 분리(`departments`·`teams` 표)와 부서·팀 관리 탭(추가·이름 수정·순서·삭제, 소속 인원이 있으면 삭제 불가), 관리자 변경 후 누구랑 먹지? 명단·부서 순서 즉시 반영.

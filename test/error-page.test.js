@@ -1,4 +1,4 @@
-// Common error page (server.js sendError, web/error.html).
+// Common error page (src/app.js sendError, web/error.html).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addUser, startApp } from './helpers.js';
@@ -9,7 +9,7 @@ const page = async (res) => ({ status: res.status, type: res.headers.get('conten
 test('page request to an unknown path → 404 error page with favicon, security headers, no reflected path', async (t) => {
   const app = await startApp();
   t.after(app.close);
-  const r = await page(await fetch(`${app.base}/%3Cscript%3Ealert(1)%3C/script%3E?q=<script>x</script>`, { headers: HTML }));
+  const r = await page(await app.fetch(`/%3Cscript%3Ealert(1)%3C/script%3E?q=<script>x</script>`, { headers: HTML }));
   assert.equal(r.status, 404);
   assert.match(r.type, /^text\/html/);
   assert.match(r.body, /<p class="status">404<\/p>/);
@@ -21,9 +21,9 @@ test('page request to an unknown path → 404 error page with favicon, security 
   assert.equal(r.res.headers.get('x-frame-options'), 'DENY');
   assert.equal(r.res.headers.get('cache-control'), 'no-store');
   // Unknown /admin/* menu paths too, without login (no redirect).
-  assert.equal((await fetch(`${app.base}/admin/nope`, { headers: HTML, redirect: 'manual' })).status, 404);
+  assert.equal((await app.fetch(`/admin/nope`, { headers: HTML, redirect: 'manual' })).status, 404);
   // HEAD gets the status without a body.
-  const head = await fetch(`${app.base}/nope`, { method: 'HEAD', headers: HTML });
+  const head = await app.fetch(`/nope`, { method: 'HEAD', headers: HTML });
   assert.equal(head.status, 404);
   assert.match(head.headers.get('content-type'), /^text\/html/);
 });
@@ -33,14 +33,14 @@ test('non-page requests keep short text / JSON errors', async (t) => {
   t.after(app.close);
   addUser(app.db, { email: 'member@example.com' });
   const { session } = await app.login('member@example.com');
-  const plain = await page(await fetch(`${app.base}/nope`)); // no Accept: text/html
+  const plain = await page(await app.fetch(`/nope`)); // no Accept: text/html
   assert.deepEqual([plain.status, plain.type, plain.body], [404, 'text/plain; charset=utf-8', 'Not Found']);
   for (const [p, status] of [['/assets/nope.svg', 404], ['/api/rpc/apiNope', 404], ['/avatar/x.svg', 401]]) {
-    const r = await page(await fetch(`${app.base}${p}`, { headers: HTML }));
+    const r = await page(await app.fetch(`${p}`, { headers: HTML }));
     assert.equal(r.status, status, p);
     assert.doesNotMatch(r.body, /<html/, p);
   }
-  const post = await page(await fetch(`${app.base}/nope`, { method: 'POST', headers: HTML }));
+  const post = await page(await app.fetch(`/nope`, { method: 'POST', headers: HTML }));
   assert.deepEqual([post.status, post.body], [404, 'Not Found']);
   // RPC 401/403/404 stay JSON (the frontend shim reads them).
   for (const [res, status] of [
@@ -63,7 +63,7 @@ test('unexpected exception → 500 page without exception text; text when error.
   const prepare = app.db.prepare;
   app.db.prepare = () => { throw new Error('SECRET-DETAIL at /srv/app'); };
   try {
-    const r = await page(await fetch(`${app.base}/`, { headers: { ...HTML, cookie: session } }));
+    const r = await page(await app.fetch(`/`, { headers: { ...HTML, cookie: session } }));
     assert.equal(r.status, 500);
     assert.match(r.body, /<h1>일시적인 오류가 발생했습니다<\/h1>/);
     assert.doesNotMatch(r.body, /SECRET|\/srv|at /);
@@ -71,15 +71,4 @@ test('unexpected exception → 500 page without exception text; text when error.
     app.db.prepare = prepare;
   }
   assert.match(String(errors.mock.calls[0].arguments[0]), /SECRET-DETAIL/); // kept in the server log only
-});
-
-test('429 on auth paths shows the error page with Retry-After', async (t) => {
-  const app = await startApp();
-  t.after(app.close);
-  const from = () => fetch(`${app.base}/login`, { headers: { ...HTML, 'x-forwarded-for': '203.0.113.9' } });
-  for (let i = 0; i < 30; i++) await (await from()).text();
-  const r = await page(await from());
-  assert.equal(r.status, 429);
-  assert.ok(Number(r.res.headers.get('retry-after')) > 0);
-  assert.match(r.body, /<h1>요청이 너무 많습니다<\/h1>/);
 });

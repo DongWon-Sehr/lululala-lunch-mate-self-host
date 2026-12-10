@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { nowIso, tx } from '../db.js';
+import { nowIso } from '../db.js';
 import { hasRole, isDateString, revokeAllUserSessions, todayKst } from '../auth/session.js';
-import { ORG_COLUMNS, ORG_JOIN, joinDept, resolveOrg } from './org.js';
+import { ORG_COLUMNS, ORG_JOIN, joinDept, orgWrites, resolveOrg } from './org.js';
 import { EMAIL_RE, fail, normEmail, ok } from './util.js';
 
 const STATUSES = ['APPROVED', 'REJECTED', 'DISABLED'];
@@ -70,36 +70,37 @@ const toAdminUser = (ctx, u) => ({
 });
 
 // Soft-deleted rows only back the Hall of Fame names; management RPCs treat them as gone.
-const getUser = (db, id) => db.prepare(`SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.id = ? AND u.status <> 'DELETED'`).get(String(id ?? ''));
+const getUser = (db, id) => db.prepare(`SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.id = ? AND u.status <> 'DELETED'`).bind(String(id ?? '')).first();
 
-const excludedEmails = (db) => db.prepare('SELECT email FROM excluded ORDER BY rowid').all().map((r) => r.email);
+const excludedEmails = async (db) => (await db.prepare('SELECT email FROM excluded ORDER BY rowid').all()).results.map((r) => r.email);
 
-export const apiGetExcludedEmails = ({ db }) => ok(excludedEmails(db), '조회 완료');
+export const apiGetExcludedEmails = async ({ db }) => ok(await excludedEmails(db), '조회 완료');
 
-export function apiSaveExcludedEmails({ db }, emails) {
+export async function apiSaveExcludedEmails({ db }, emails) {
   const { list, error } = normalizeEmails(emails);
   if (error) return fail(error);
-  const now = nowIso();
-  tx(db, () => {
-    db.exec('DELETE FROM excluded');
-    const ins = db.prepare('INSERT INTO excluded (id, email, created_at) VALUES (?, ?, ?)');
-    for (const e of list) ins.run(randomUUID(), e, now);
-  });
-  return ok(excludedEmails(db), '기본 제외 인원이 저장되었습니다.');
+  // Two statements whatever the list length (D1 allows 50 queries per call); json_each keeps the list order for ORDER BY rowid.
+  await db.batch([
+    db.prepare('DELETE FROM excluded'),
+    db
+      .prepare('INSERT INTO excluded (id, email, created_at) SELECT value ->> 0, value ->> 1, ? FROM json_each(?) ORDER BY key')
+      .bind(nowIso(), JSON.stringify(list.map((e) => [randomUUID(), e]))),
+  ]);
+  return ok(await excludedEmails(db), '기본 제외 인원이 저장되었습니다.');
 }
 
-export function apiAdminListUsers(ctx) {
-  return ok(ctx.db.prepare(`SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} ORDER BY u.created_at DESC`).all().map((u) => toAdminUser(ctx, u)), '조회 완료');
+export async function apiAdminListUsers(ctx) {
+  return ok((await ctx.db.prepare(`SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} ORDER BY u.created_at DESC`).all()).results.map((u) => toAdminUser(ctx, u)), '조회 완료');
 }
 
 /**
  * Approving may also set the role (and GUEST end date) in the same step; without a role, re-approval
  * drops a former ADMIN/SUPER_ADMIN to MEMBER and keeps GUEST (policy 1.4).
  */
-export function apiAdminSetUserStatus(ctx, userId, status, role, expiresOn) {
+export async function apiAdminSetUserStatus(ctx, userId, status, role, expiresOn) {
   const { db, user } = ctx;
   if (!STATUSES.includes(status)) return fail('유효하지 않은 상태입니다.');
-  const target = getUser(db, userId);
+  const target = await getUser(db, userId);
   if (!target) return fail('사용자를 찾을 수 없습니다.');
   const denied = manageError(ctx, target);
   if (denied) return fail(denied);
@@ -109,87 +110,85 @@ export function apiAdminSetUserStatus(ctx, userId, status, role, expiresOn) {
     const newRole = role || reapproved;
     const checked = readRole(ctx, newRole, expiresOn ?? (role ? null : newRole === 'GUEST' ? target.expires_on : null));
     if (checked.error) return fail(checked.error);
-    db.prepare(`UPDATE users SET status = ?, role = ?, expires_on = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?`).run(
-      status, newRole, checked.expiresOn, user.id, now, now, target.id,
-    );
+    await db
+      .prepare(`UPDATE users SET status = ?, role = ?, expires_on = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?`)
+      .bind(status, newRole, checked.expiresOn, user.id, now, now, target.id)
+      .run();
   } else {
-    tx(db, () => {
-      db.prepare(`UPDATE users SET status = ?, updated_at = ? WHERE id = ?`).run(status, now, target.id);
-      revokeAllUserSessions(db, target.id);
-    });
+    await db.batch([
+      db.prepare(`UPDATE users SET status = ?, updated_at = ? WHERE id = ?`).bind(status, now, target.id),
+      revokeAllUserSessions(db, target.id),
+    ]);
   }
-  return ok(toAdminUser(ctx, getUser(db, target.id)), '사용자 상태가 변경되었습니다.');
+  return ok(toAdminUser(ctx, await getUser(db, target.id)), '사용자 상태가 변경되었습니다.');
 }
 
 // Sessions stay valid: loadUserBySessionToken re-reads users.role on every request.
-export function apiAdminSetUserRole(ctx, userId, role, expiresOn) {
+export async function apiAdminSetUserRole(ctx, userId, role, expiresOn) {
   const { db } = ctx;
-  const target = getUser(db, userId);
+  const target = await getUser(db, userId);
   if (!target) return fail('사용자를 찾을 수 없습니다.');
   const denied = manageError(ctx, target);
   if (denied) return fail(denied);
   const checked = readRole(ctx, role, expiresOn);
   if (checked.error) return fail(checked.error);
   if (target.status !== 'APPROVED') return fail('승인된 사용자만 역할을 변경할 수 있습니다.');
-  db.prepare('UPDATE users SET role = ?, expires_on = ?, updated_at = ? WHERE id = ?').run(role, checked.expiresOn, nowIso(), target.id);
-  return ok(toAdminUser(ctx, getUser(db, target.id)), '역할이 변경되었습니다.');
+  await db.prepare('UPDATE users SET role = ?, expires_on = ?, updated_at = ? WHERE id = ?').bind(role, checked.expiresOn, nowIso(), target.id).run();
+  return ok(toAdminUser(ctx, await getUser(db, target.id)), '역할이 변경되었습니다.');
 }
 
 /**
  * Soft delete: keeps id/email/name/department so reviews, restaurants and the Hall of Fame still show the person;
  * login details are cleared. Reviews, likes and restaurants are not touched (policy 1.4).
  */
-export function apiAdminDeleteUser(ctx, userId) {
+export async function apiAdminDeleteUser(ctx, userId) {
   const { db } = ctx;
-  const target = getUser(db, userId);
+  const target = await getUser(db, userId);
   if (!target) return fail('사용자를 찾을 수 없습니다.');
   const denied = manageError(ctx, target);
   if (denied) return fail(denied);
-  tx(db, () => {
-    db.prepare(
-      `UPDATE users SET status = 'DELETED', provider_user_id = NULL, slack_id = NULL, photo_url = NULL, approved_by = NULL, approved_at = NULL,
-         last_login_at = NULL, expires_on = NULL, updated_at = ? WHERE id = ?`,
-    ).run(nowIso(), target.id);
-    revokeAllUserSessions(db, target.id);
-    db.prepare('DELETE FROM excluded WHERE email = ?').run(target.email);
-  });
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE users SET status = 'DELETED', provider_user_id = NULL, slack_id = NULL, photo_url = NULL, approved_by = NULL, approved_at = NULL,
+           last_login_at = NULL, expires_on = NULL, updated_at = ? WHERE id = ?`,
+      )
+      .bind(nowIso(), target.id),
+    revokeAllUserSessions(db, target.id),
+    db.prepare('DELETE FROM excluded WHERE email = ?').bind(target.email),
+  ]);
   return ok({ id: target.id }, '사용자가 삭제되었습니다.');
 }
 
-class OrgError extends Error {}
-
-/** Runs fn(departmentId, teamId) in one transaction with the form's org fields resolved; returns an error message or null. */
-function withOrg(db, input, fn) {
-  try {
-    tx(db, () => {
-      const org = resolveOrg(db, input);
-      if (org.error) throw new OrgError(org.error); // rolls back departments/teams created by "새로 추가"
-      fn(org.departmentId, org.teamId);
-    });
-    return null;
-  } catch (err) {
-    if (err instanceof OrgError) return err.message;
-    throw err;
-  }
+/**
+ * Validates the form's org fields (reads only), then runs [find-or-create department/team, write(deptSql, teamSql)] as one batch
+ * (design-v3 6.4 #5·6). write gets SQL expressions for department_id/team_id plus their bind values. Returns an error message or null.
+ */
+async function withOrg(db, input, write) {
+  const plan = await resolveOrg(db, input);
+  if (plan.error) return plan.error;
+  const { statements, dept, team } = orgWrites(db, plan);
+  await db.batch([...statements, write(dept, team)]);
+  return null;
 }
 
 /** fields: { name, department_id?, department_name?, team_id?, team_name? } (design 2.1). */
-export function apiAdminUpdateUser(ctx, userId, fields = {}) {
+export async function apiAdminUpdateUser(ctx, userId, fields = {}) {
   const { db } = ctx;
-  const target = getUser(db, userId);
+  const target = await getUser(db, userId);
   if (!target) return fail('사용자를 찾을 수 없습니다.');
   if (!canEditProfile(ctx, target)) return fail('상위 역할의 사용자는 변경할 수 없습니다.');
   const { name, error } = readName(fields?.name);
   if (error) return fail(error);
-  const orgError = withOrg(db, fields, (departmentId, teamId) => {
-    db.prepare('UPDATE users SET name = ?, department_id = ?, team_id = ?, updated_at = ? WHERE id = ?').run(name, departmentId, teamId, nowIso(), target.id);
-  });
+  const orgError = await withOrg(db, fields, ([deptSql, deptArgs], [teamSql, teamArgs]) =>
+    db.prepare(`UPDATE users SET name = ?, department_id = ${deptSql}, team_id = ${teamSql}, updated_at = ? WHERE id = ?`).bind(name, ...deptArgs, ...teamArgs, nowIso(), target.id),
+  );
   if (orgError) return fail(orgError);
-  return ok(toAdminUser(ctx, getUser(db, target.id)), '사용자 정보가 수정되었습니다.');
+  return ok(toAdminUser(ctx, await getUser(db, target.id)), '사용자 정보가 수정되었습니다.');
 }
 
 /** Pre-registers an APPROVED user so their first Google login skips the PENDING step (same as a seeded user). */
-export function apiAdminPreapproveUser(ctx, input = {}) {
+export async function apiAdminPreapproveUser(ctx, input = {}) {
   const { db, user } = ctx;
   const email = normEmail(input?.email);
   if (!EMAIL_RE.test(email)) return fail(`유효하지 않은 이메일입니다: ${email}`);
@@ -199,23 +198,25 @@ export function apiAdminPreapproveUser(ctx, input = {}) {
   // A blank name becomes the email's local part; completeLogin swaps it for the Google name on first login.
   const { name, error } = readName(String(input.name ?? '').trim() || email.split('@')[0]);
   if (error) return fail(error);
-  const existing = db.prepare('SELECT id, status FROM users WHERE email = ?').get(email);
+  const existing = await db.prepare('SELECT id, status FROM users WHERE email = ?').bind(email).first();
   if (existing && existing.status !== 'DELETED') return fail('이미 등록된 사용자입니다.');
   const now = nowIso();
   const id = existing?.id ?? randomUUID();
-  const orgError = withOrg(db, input, (departmentId, teamId) => {
-    if (existing) {
-      // Revive a soft-deleted row (email is UNIQUE).
-      db.prepare(
-        `UPDATE users SET name = ?, department_id = ?, team_id = ?, status = 'APPROVED', role = ?, expires_on = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?`,
-      ).run(name, departmentId, teamId, role, checked.expiresOn, user.id, now, now, id);
-    } else {
-      db.prepare(
-        `INSERT INTO users (id, email, name, department_id, team_id, status, role, expires_on, approved_by, approved_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?, ?)`,
-      ).run(id, email, name, departmentId, teamId, role, checked.expiresOn, user.id, now, now, now);
-    }
-  });
+  const orgError = await withOrg(db, input, ([deptSql, deptArgs], [teamSql, teamArgs]) =>
+    existing
+      ? // Revive a soft-deleted row (email is UNIQUE).
+        db
+          .prepare(
+            `UPDATE users SET name = ?, department_id = ${deptSql}, team_id = ${teamSql}, status = 'APPROVED', role = ?, expires_on = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?`,
+          )
+          .bind(name, ...deptArgs, ...teamArgs, role, checked.expiresOn, user.id, now, now, id)
+      : db
+          .prepare(
+            `INSERT INTO users (id, email, name, department_id, team_id, status, role, expires_on, approved_by, approved_at, created_at, updated_at)
+             VALUES (?, ?, ?, ${deptSql}, ${teamSql}, 'APPROVED', ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(id, email, name, ...deptArgs, ...teamArgs, role, checked.expiresOn, user.id, now, now, now),
+  );
   if (orgError) return fail(orgError);
-  return ok(toAdminUser(ctx, getUser(db, id)), '사전 계정이 등록되었습니다.');
+  return ok(toAdminUser(ctx, await getUser(db, id)), '사전 계정이 등록되었습니다.');
 }

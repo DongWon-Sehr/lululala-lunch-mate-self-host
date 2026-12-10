@@ -67,7 +67,7 @@ test('manageable / editable flags and actor role', async (t) => {
 test('app-granted SUPER_ADMIN survives applySuperAdmins (grant only)', async (t) => {
   const { app, u, call, row } = await setup(t);
   await call('sup', 'apiAdminSetUserRole', u.admin.id, 'SUPER_ADMIN');
-  applySuperAdmins(app.db, app.env.superAdminEmails);
+  await applySuperAdmins(app.d1, app.env.superAdminEmails).run();
   assert.equal(row('admin@example.com').role, 'SUPER_ADMIN');
 });
 
@@ -187,13 +187,13 @@ test('GUEST expiry: last day valid, next day expired (session, login), daily job
   const nextDay = new Date('2026-03-10T15:00:00Z'); // 00:00 KST on 03-11
   assert.equal(isExpiredGuest(row('guest@example.com'), lastDay), false);
   assert.equal(isExpiredGuest(row('guest@example.com'), nextDay), true);
-  const { rawToken } = createSession(app.db, { userId: g.id, now: new Date('2026-03-09T00:00:00Z') });
-  assert.ok(loadUserBySessionToken(app.db, rawToken, lastDay));
-  assert.equal(loadUserBySessionToken(app.db, rawToken, nextDay), null);
+  const { rawToken } = await createSession(app.d1, { userId: g.id, now: new Date('2026-03-09T00:00:00Z') });
+  assert.ok(await loadUserBySessionToken(app.d1, rawToken, lastDay));
+  assert.equal(await loadUserBySessionToken(app.d1, rawToken, nextDay), null);
 
   // Real clock: 2026-03-10 is already past, so login lands on the expired page.
   assert.equal((await app.login('guest@example.com')).res.headers.get('location'), '/pending?reason=expired');
-  assert.equal(disableExpiredGuests(app.db, nextDay), 1);
+  assert.equal(await disableExpiredGuests(app.d1, nextDay), 1);
   assert.equal(row('guest@example.com').status, 'DISABLED');
   assert.ok(app.db.prepare('SELECT revoked_at FROM sessions WHERE user_id = ?').get(g.id).revoked_at);
 

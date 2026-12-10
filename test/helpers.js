@@ -1,16 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDb } from '../src/db.js';
+import { createHandler } from '../src/app.js';
 import { loadEnv } from '../src/env.js';
-import { createApp } from '../server.js';
+import { buildPages } from '../scripts/build.js';
+import { openSqlite } from '../scripts/sqlite.js';
+import { d1 } from './d1.js';
 
 export const ORIGIN = 'http://localhost:3000';
 
-export function makeDb() {
-  return openDb(join(mkdtempSync(join(tmpdir(), 'llm-test-')), 'app.db'));
-}
+/** node:sqlite with the migrations applied. Tests read/write it synchronously; the app sees it through the D1 shim. */
+export const makeDb = () => openSqlite();
 
 export function addUser(db, { email, role = 'MEMBER', status = 'APPROVED', name = email.split('@')[0] }) {
   const now = new Date().toISOString();
@@ -38,12 +39,25 @@ export function fixtureWebDir() {
 }
 const readWeb = (f) => readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
 
+/** Stand-in for the Pages ASSETS binding: serves web/assets/<name>. */
+const ASSET_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png' };
+const ASSETS = {
+  async fetch(input) {
+    const name = new URL(input.url ?? input).pathname.match(/^\/assets\/([\w-]+(\.\w+))$/);
+    const file = name && new URL(`../web/assets/${name[1]}`, import.meta.url);
+    if (!file || !existsSync(file)) return new Response('Not Found', { status: 404 });
+    return new Response(readFileSync(file), { headers: { 'Content-Type': ASSET_TYPES[name[2]] } });
+  },
+};
+
 export async function startApp({ envOverrides = {}, adapters, webDir = fixtureWebDir(), db = makeDb() } = {}) {
-  const env = loadEnv({ NODE_ENV: 'test', APP_ORIGIN: ORIGIN, APP_SECRET: 'x'.repeat(40), OAUTH_FAKE_ENABLED: 'true', ...envOverrides });
-  const server = createApp({ env, db, webDir, ...(adapters ? { adapters } : {}) });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const get = (path, cookie = '') => fetch(base + path, { redirect: 'manual', headers: { cookie } });
+  const vars = { NODE_ENV: 'test', APP_ORIGIN: ORIGIN, APP_SECRET: 'x'.repeat(40), OAUTH_FAKE_ENABLED: 'true', ...envOverrides };
+  const env = loadEnv(vars);
+  const handle = createHandler({ pages: buildPages(webDir), adapters });
+  const bindings = { ...vars, DB: d1(db), ASSETS };
+  /** fetch-like entry: path relative to ORIGIN, goes straight to the Pages handler (no HTTP server). */
+  const fetchApp = (path, init = {}) => handle(new Request(ORIGIN + path, init), bindings);
+  const get = (path, cookie = '') => fetchApp(path, { headers: { cookie } });
   const cookieOf = (res, name) => res.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => c.startsWith(`${name}=`) && c.length > name.length + 1);
 
   /** Runs the OAuth dance; returns { res, session } where session is the llm_session cookie pair or undefined. */
@@ -57,11 +71,11 @@ export async function startApp({ envOverrides = {}, adapters, webDir = fixtureWe
   }
 
   const rpc = (name, args = [], cookie = '', origin = ORIGIN) =>
-    fetch(`${base}/api/rpc/${name}`, {
+    fetchApp(`/api/rpc/${name}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', cookie, ...(origin ? { origin } : {}) },
       body: JSON.stringify({ args }),
     });
 
-  return { base, db, env, get, login, rpc, cookieOf, close: () => new Promise((r) => server.close(r)) };
+  return { db, d1: bindings.DB, env, fetch: fetchApp, get, login, rpc, cookieOf, close: () => {} };
 }

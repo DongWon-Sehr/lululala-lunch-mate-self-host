@@ -2,10 +2,12 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.14  
-**최근작성일:** 2026.12.10 14:14:10  
-**관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.10 14:50:24  
+**관련 문서:** [design-v3-cloudflare.md](./design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
+
+> v3.0.0 부터 실행 환경은 Cloudflare Pages + Pages Functions + D1 이다. 런타임·배포·DB 접근·시딩·예약 작업의 정본은 [design-v3-cloudflare.md](./design-v3-cloudflare.md) 이고, 이 문서는 기능·인증·데이터 모델·화면 규칙의 정본이다. 아래 3·8·9장은 v3 기준으로 고쳤다.
 
 ---
 
@@ -13,23 +15,23 @@
 
 레거시 GAS 웹앱을 자체 호스팅으로 옮겼다. 처음에는 기능 변경 없이 옮기고, 이후 추가·변경한 기능은 5장과 policy 의 "변경" 표시로 구분한다. 사용자 40명 내외의 사내 서비스다.
 
-- 단일 저장소, 단일 Node 프로세스, 단일 컨테이너. Node 서버 1개가 RPC API와 프론트 HTML을 같이 서빙한다.
-- DB는 SQLite 파일 1개(`/data/app.db`, 볼륨 마운트).
+- 단일 저장소. Cloudflare Pages Functions(`functions/[[path]].js` → `src/app.js`)가 RPC API 와 HTML 을 같이 응답하고, `/assets/*` 는 Pages 정적 파일이다(v3).
+- DB 는 Cloudflare D1(SQLite) 1개, 바인딩 `DB`. 스키마는 `migrations/*.sql`.
 - 프론트는 레거시 HTML/JS를 그대로 복사하고, `google.script.run` 을 `fetch` 로 바꾸는 shim 을 추가한다. 처음 수정은 로그아웃·관리자 섹션·리뷰 본문 XSS 세 곳이었고, 이후 관리자 설정 화면·메뉴별 주소·공통 컴포넌트(`AppSelect`·`AppMenu`·`AppCombobox`) 등이 늘었다(5장).
 - 인증은 GWS 세션 대신 Google OAuth 간편로그인 + 관리자 승인제다(구성원은 회사 Google 계정, 게스트는 개인 Google 계정). 구조는 `wangbijib-rms-api` 의 인증 모듈을 축소해 재사용한다(4장).
-- 외부 노출은 회사 DNS(DNSZi)의 서브도메인 A 레코드 → 서버(AWS EC2) 공인 IP, 같은 compose 의 Caddy 컨테이너가 Let's Encrypt 인증서로 HTTPS 를 끝내고 앱으로 프록시한다(9장).
+- 외부 노출은 `https://lululala-lunchmate.pages.dev`(HTTPS 는 Cloudflare). 도메인 연결은 나중에 선택(README).
 
 기술 선택(가장 단순한 것):
 
 | 항목 | 선택 | 이유 |
 |---|---|---|
-| 런타임 | Node 24 LTS, ESM, 순수 JS(빌드 없음) | 레거시가 JS라 그대로 이식 |
-| HTTP | `node:http` | 라우트가 10개 미만이라 프레임워크 불필요 |
-| DB | `node:sqlite` (내장 `DatabaseSync`) | 네이티브 의존성 0. 동기 API라 단일 프로세스에서 경쟁 조건 없음 |
+| 런타임 | Cloudflare Pages Functions(workerd, `nodejs_compat`), ESM, 순수 JS(빌드는 HTML 조립·복사만) | 레거시가 JS라 그대로 이식 |
+| HTTP | 표준 `Request`/`Response`, catch-all 함수 1개 | 라우트가 10개 미만이라 프레임워크 불필요 |
+| DB | D1 (비동기, 여러 문장 쓰기는 `batch()` 로 원자적) | 무료, SQLite 문법 그대로. 테스트·시드는 `node:sqlite` 위 D1 모양 shim |
 | OAuth | 표준 `fetch` + `node:crypto` | wangbijib 어댑터가 이미 외부 라이브러리 없이 구현됨 |
 | 테스트 | `node:test` | 의존성 0 |
 
-런타임 npm 의존성은 0개를 목표로 한다. `node:sqlite` 가 문제를 일으키면 `better-sqlite3` 로만 바꾼다(API가 거의 같음). 로컬 Node가 20이면 `nvm install 24` 가 필요하다. Node 24.24.0 과 `node:24-slim` 이미지에서 `node:sqlite` 동작과 테스트 통과를 확인했다(런타임 의존성 0개 유지).
+런타임 npm 의존성은 0개다. 개발 의존성은 `wrangler`(버전 고정) 하나. 테스트·시드는 Node 24 의 `node:sqlite` 를 쓴다.
 
 ---
 
@@ -127,23 +129,25 @@
 
 ```
 lululala-lunch-mate-self-host/
-├── server.js                 # http 서버: 라우팅(메뉴 경로 VIEW_PATHS), 정적 HTML, RPC 디스패치, /avatar, /assets·/favicon.ico, /healthz, 일일 타이머(백업·게스트 만료·세션 정리)
+├── functions/[[path]].js     # Pages Functions catch-all → src/app.js handle(request, env)
 ├── src/
-│   ├── env.js                # env 로드·검증(프로덕션 기동 거부 규칙 포함)
-│   ├── db.js                 # node:sqlite 열기, PRAGMA, schema.sql 적용, tx() 헬퍼
-│   ├── schema.sql            # 6장 DDL (CREATE TABLE IF NOT EXISTS)
+│   ├── app.js                # createHandler: 라우팅(VIEW_PATHS), RPC 디스패치, /avatar, /favicon.ico, /healthz, 오류 화면, 공통 보안 헤더
+│   ├── generated/pages.js    # 빌드 산출물(조립된 HTML, gitignore)
+│   ├── env.js                # env(바인딩) 로드·검증(프로덕션 거부 규칙 포함)
+│   ├── db.js                 # nowIso
 │   ├── avatar.js             # 기본 아바타 SVG, Google 사진 URL 검증(2.3)
 │   ├── auth/
 │   │   ├── oauth.js          # HttpOAuthAdapter + FakeOAuthAdapter (wangbijib 이식)
 │   │   ├── oauth-state.js    # HMAC state (wangbijib 그대로)
 │   │   ├── cookies.js        # parseCookies/serializeCookie (wangbijib 그대로)
-│   │   ├── session.js        # 세션 생성·조회·폐기·만료 정리, 역할 비교, 게스트 종료일(KST)
+│   │   ├── session.js        # 세션 생성·조회·폐기, 요청 시점 정리, 역할 비교, 게스트 종료일(KST)
 │   │   └── routes.js         # /login /auth/:provider /auth/callback/:provider /auth/logout /pending /privacy
-│   └── services/             # 레거시 *Service.js 와 1:1 (org.js 는 신규)
+│   └── services/             # 레거시 *Service.js 와 1:1 (org.js 는 신규), 모두 async D1
 │       ├── index.js          # { apiXxx: handler } 맵 + 권한 표시
 │       ├── util.js           # 레거시 Util.response 형태(ok/fail), 이메일 정규화
 │       ├── admin.js  org.js(부서·팀)  user.js  restaurant.js  menu.js
 │       ├── review.js  like.js  tutorial.js  hallOfFame.js
+├── migrations/0001_init.sql  # 6장 DDL (wrangler d1 migrations)
 ├── web/                      # 레거시 src/*.html 복사본
 │   ├── index.html … ModalTutorial.html
 │   ├── gas-shim.html         # google.script.run shim (5장)
@@ -156,11 +160,14 @@ lululala-lunch-mate-self-host/
 │   ├── assets/               # favicon.svg·favicon-32.png·apple-touch-icon.png (/assets/*, 인증 없음), 신규
 │   ├── login.html            # 제공자 버튼(설정된 것만)
 │   ├── pending.html          # 승인 대기 / 거절 / 비활성 / 이메일 미인증 / 게스트 기간 종료 안내
-│   ├── error.html            # 공통 오류 화면(404·429·500·503, server.js sendError), 신규
+│   ├── error.html            # 공통 오류 화면(404·500·503, src/app.js sendError), 신규
 │   └── privacy.html          # 개인정보 처리방침 (/privacy, 인증 없음)
-├── scripts/seed.js           # CSV → SQLite (멱등)
+├── scripts/build.js          # web → src/generated/pages.js·dist/(assets, _routes.json, _headers)
+├── scripts/seed.js           # CSV → D1 (방식 B, 멱등)
+├── scripts/sqlite.js         # node:sqlite + migrations (테스트·시드용)
+├── scripts/smoke.sh          # wrangler pages dev 스모크
 ├── test/*.test.js
-├── Dockerfile  docker-compose.yml  Caddyfile  .env.example  package.json  README.md
+├── wrangler.toml  .dev.vars.example  .github/workflows/{ci,deploy}.yml  package.json  README.md
 └── seed/                     # gitignore 대상. 개인정보 포함 CSV
 ```
 
@@ -178,12 +185,12 @@ lululala-lunch-mate-self-host/
 | `ports/oauth.port.ts` | (JSDoc 주석) | `OAuthUserProfile` 모양만 유지 |
 | `modules/auth/oauth-state.ts` | `src/auth/oauth-state.js` | 그대로(`APP_SECRET` 사용, TTL 10분) |
 | `infra/http/cookies.ts` | `src/auth/cookies.js` | 그대로 |
-| `infra/http/csrf.ts` | `server.js` 내 `assertSameOrigin(req)` | 같은 규칙(Origin, 없으면 Referer, 둘 다 없으면 거부). Fastify 대신 `node:http` req |
+| `infra/http/csrf.ts` | `src/auth/routes.js` `assertSameOrigin(request, appOrigin)` | 같은 규칙(Origin, 없으면 Referer, 둘 다 없으면 거부). Fastify 대신 표준 `Request` |
 | `modules/auth/session.ts` | `src/auth/session.js` | 토큰 32바이트 → SHA-256 해시 저장, 슬라이딩 7일 / 절대 30일, 폐기. 지점(branch)·provider 목록 조회는 제거 |
 | `modules/auth/guard.ts` | `src/auth/session.js` | `hasRole`(순서 비교 GUEST < MEMBER < ADMIN < SUPER_ADMIN), `isSuperAdmin` 만. 지점 권한 제거 |
 | `modules/auth/service.ts` (`completeOAuthLogin`, L70~195) | `src/auth/routes.js` | 부트스트랩 관리자·PENDING 생성 흐름. `user_oauth_accounts` 테이블과 감사 로그는 제거 |
 | `modules/auth/routes.ts` (L50~240, L320~350) | `src/auth/routes.js` | 쿠키 속성, state 쿠키 발급·대조·삭제, 로그아웃. SPA용 JSON 왕복 대신 서버 302 리다이렉트 |
-| `infra/db/schema/admin.ts` | `src/schema.sql` | 역할·상태 값 이름과 CHECK 제약 |
+| `infra/db/schema/admin.ts` | `migrations/0001_init.sql` | 역할·상태 값 이름과 CHECK 제약 |
 
 ### 4.2 역할·상태
 
@@ -193,7 +200,7 @@ wangbijib 와 같은 이름을 쓰되 필요한 단계만 둔다.
 - 역할 `role`: `SUPER_ADMIN` · `ADMIN` · `MEMBER` · `GUEST` 4단계. 권한 비교는 순서 하나(GUEST < MEMBER < ADMIN < SUPER_ADMIN)로 하고, "ADMIN 이상" 검사는 ADMIN·SUPER_ADMIN 모두 통과한다. GUEST 는 MEMBER 와 같은 기능을 쓰고 분류(게스트 표시)와 종료일(`expires_on`)만 다르다. 로그인 검사는 역할이 아니라 `status='APPROVED'` 로 하므로 GUEST 가 막히지 않는다. wangbijib 의 `VIEWER`·`MANAGER`·`is_super_admin` 은 두지 않는다.
 - 관리 규칙(역할·상태 변경·삭제): 행위자는 ADMIN 이상, 대상의 현재 역할과 새 역할이 행위자 이하, 본인 불가, `SUPER_ADMIN_EMAILS` 대상 불가(policy 2.1).
 - `SUPER_ADMIN`: `SUPER_ADMIN_EMAILS`(쉼표 구분)는 부여만 한다. 기동 시와 로그인 시 목록의 `PENDING`·`APPROVED` 사용자를 `APPROVED`·`SUPER_ADMIN` 으로 올린다(`REJECTED`·`DISABLED` 는 그대로). 목록에 없는 SUPER_ADMIN(앱에서 부여한 경우)은 건드리지 않는다. 앱에서는 SUPER_ADMIN 이 SUPER_ADMIN 을 부여·강등할 수 있다.
-- 게스트 종료일 `expires_on`(YYYY-MM-DD, KST): 그날 23:59:59 KST 까지 이용 가능. "오늘" 은 프로세스 TZ 와 무관하게 UTC+9 로 계산한다(`todayKst`). 지난 GUEST 는 세션 조회·로그인에서 승인되지 않은 것으로 취급하고(`/pending?reason=expired`), 기동 시와 일일 타이머가 `DISABLED` 로 바꾸며 세션을 폐기한다(`disableExpiredGuests`). NULL 은 만료 없음(시드 게스트).
+- 게스트 종료일 `expires_on`(YYYY-MM-DD, KST): 그날 23:59:59 KST 까지 이용 가능. "오늘" 은 프로세스 TZ 와 무관하게 UTC+9 로 계산한다(`todayKst`). 지난 GUEST 는 세션 조회·로그인에서 승인되지 않은 것으로 취급하고(`/pending?reason=expired`), 로그인·세션 연장 때의 정리(8.3)가 `DISABLED` 로 바꾸며 세션을 폐기한다. NULL 은 만료 없음(시드 게스트).
 
 ### 4.3 로그인 흐름
 
@@ -223,7 +230,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 - 사용자 식별 키는 검증된 이메일이다. 계정 연결(linking) 기능은 없다. 같은 이메일이면 제공자가 달라도 같은 사용자다.
 - 쿠키: `llm_session` = 원문 토큰. `HttpOnly; SameSite=Lax; Path=/; Max-Age=30일`, `APP_ORIGIN` 이 `https` 이면 `Secure`.
 - 요청마다 `sessions` 를 토큰 해시로 조회하고 사용자 `status=APPROVED` 를 확인한다. 하루 이상 지나면 `expires_at` 을 슬라이딩 연장한다.
-- 만료·폐기 세션 정리: 8.3 의 일일 백업 타이머가 백업 뒤 `expires_at`·`absolute_expires_at` 이 지났거나 `revoked_at` 이 있는 `sessions` 행을 삭제한다(`purgeExpiredSessions`, 백업 실패와 서로 독립).
+- 만료·폐기 세션 정리: 로그인 성공·슬라이딩 연장 때 `expires_at`·`absolute_expires_at` 이 지났거나 `revoked_at` 이 있는 `sessions` 행을 삭제한다(8.3, 실패해도 요청은 성공).
 - 인증 실패 시: HTML 요청은 302 `/login`, RPC는 401 JSON(shim이 `/login` 으로 이동).
 - 상태 변경 요청(`POST /api/rpc/*` 전부, `POST /auth/logout`)은 Origin 검사를 한다. 허용 origin은 `APP_ORIGIN` 하나다. RPC는 읽기도 POST라 전부 검사한다.
 - 인증 없이 열리는 경로: `/login`, `/auth/*`, `/pending`, `/privacy`, `/healthz`, `/assets/*`, `/favicon.ico`.
@@ -248,7 +255,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 - 제공자별로 로그인을 막는 검증은 없다(예전 "멤버 로그인 (회사 Google 계정 사용)" 안내는 지웠다). 게스트가 개인 gmail로 Google 로그인해도 되고, 판단은 4.3 승인제 규칙(이메일 일치 → 승인, 불일치 → PENDING) 하나로만 한다.
 - `/pending?reason=...` 화면 문구: `pending` "관리자 승인 대기 중입니다", `rejected` "가입이 거절되었습니다", `disabled` "비활성화된 계정입니다", `no_email` "이메일 인증이 완료된 계정으로 다시 로그인해 주세요", `expired` "이용 기간이 종료되었습니다. 관리자에게 문의해 주세요."(종료일 지난 게스트). 모두 [다른 계정으로 로그인] 링크(`/login`)를 둔다.
 
-기동 거부 조건(`src/env.js`, `NODE_ENV=production` 일 때): `OAUTH_FAKE_ENABLED=true`, 활성 실제 제공자 0개, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 `https://` 가 아님, `SUPER_ADMIN_EMAILS` 비어 있음. 위반 항목을 한 줄로 모두 출력하고 exit 1 한다. `NODE_ENV` 와 무관하게 `OAUTH_FAKE_ENABLED=true` 인데 `APP_ORIGIN` 이 `http://localhost` 또는 `http://127.0.0.1`(포트 선택)이 아니어도 기동을 거부한다(`.env` 에 개발 값이 남은 채 공개 도메인으로 띄우는 사고 방지). 개발 환경에서 `APP_SECRET` 이 비어 있으면 프로세스마다 랜덤 값을 쓴다(재시작하면 진행 중인 OAuth state 만 무효).
+기동 거부 조건(`src/env.js`, `NODE_ENV=production` 일 때): `OAUTH_FAKE_ENABLED=true`, 활성 실제 제공자 0개, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 `https://` 가 아님, `SUPER_ADMIN_EMAILS` 비어 있음. 위반 항목을 한 줄로 모두 로그에 남기고 모든 요청을 500 으로 응답한다(v3: 요청마다 env 를 읽음). `NODE_ENV` 와 무관하게 `OAUTH_FAKE_ENABLED=true` 인데 `APP_ORIGIN` 이 `http://localhost` 또는 `http://127.0.0.1`(포트 선택)이 아니어도 거부한다(`.dev.vars` 의 개발 값이 남은 채 공개 도메인으로 띄우는 사고 방지). `APP_SECRET` 은 개발 환경에서도 필수다(v3, isolate 마다 값이 달라지면 OAuth state 가 깨지므로).
 
 ---
 
@@ -497,11 +504,11 @@ FROM restaurant r WHERE r.enabled = 1;
 
 ---
 
-## 7. 시드 (`node scripts/seed.js [-f|--force] [seedDir=./seed]`, `npm run seed -- -f`)
+## 7. 시드 (`npm run seed -- [--remote] [-f|--force] [--dry-run] [seedDir=./seed]`)
 
 - 파일은 이름 끝으로 찾는다: `* - restaurant.csv`, `* - menu.csv`, `* - review.csv`, `* - like.csv`, `* - tutorial.csv`, `* - admin.csv`, `* - guest.csv`, `* - excluded.csv`, `slack-*-members.csv`.
 - CSV 파서는 따옴표 안 쉼표와 줄바꿈을 처리하는 30줄짜리 자체 구현을 쓴다(리뷰 6건에 실제 줄바꿈이 있음). 단위 테스트를 둔다.
-- 재실행 규칙: 기본 실행은 "없는 것만 추가", `-f`(`--force`)는 "CSV 로 다시 맞춤"이다. 알 수 없는 인자는 사용법을 출력하고 종료 코드 2. 전부 한 트랜잭션이라 중간에 실패하면 아무것도 바뀌지 않는다.
+- 재실행 규칙: 기본 실행은 "없는 것만 추가", `-f`(`--force`)는 "CSV 로 다시 맞춤"이다. 알 수 없는 인자는 사용법을 출력하고 종료 코드 2. v3 는 D1 스냅샷을 메모리 SQLite 에 옮겨 계산한 쓰기를 SQL 파일 하나로 `wrangler d1 execute --file` 한다(방식 B, design-v3 8장). 로컬은 원자적으로 확인했고 운영(`--remote`)은 미확인이라 중간 실패 시 같은 명령을 다시 실행한다.
 
 | 대상 | 기본 | `-f` |
 |---|---|---|
@@ -547,29 +554,30 @@ FROM restaurant r WHERE r.enabled = 1;
 | `GET /privacy` | 없음 | 개인정보 처리방침 정적 HTML (Google OAuth 앱 게시용 URL) |
 | `GET /auth/:provider`, `GET /auth/callback/:provider` | 없음 | 4.3 |
 | `POST /auth/logout` | 세션 + Origin | 4.3 |
-| `GET /`, `/wheel`, `/lunch-mate`, `/hall-of-fame`, `/mypage`, `/admin`, `/admin/org`, `/admin/excluded` | 세션(없으면 302 `/login`) | 조립된 index HTML. 목록은 `server.js` `VIEW_PATHS` 하나이고 프론트 `VIEW_PATHS`·`ADMIN_TAB_PATHS` 합집합과 같은지 테스트가 검사한다. 그 외 경로는 404(로그인 없이 공통 오류 화면, `/login` 으로 보내지 않음) |
+| `GET /`, `/wheel`, `/lunch-mate`, `/hall-of-fame`, `/mypage`, `/admin`, `/admin/org`, `/admin/excluded` | 세션(없으면 302 `/login`) | 조립된 index HTML. 목록은 `src/app.js` `VIEW_PATHS` 하나이고 프론트 `VIEW_PATHS`·`ADMIN_TAB_PATHS` 합집합과 같은지 테스트가 검사한다. 그 외 경로는 404(로그인 없이 공통 오류 화면, `/login` 으로 보내지 않음) |
 | `GET /avatar/<key>.svg` | 세션(없으면 401) | 기본 아바타 SVG(2.3). key 는 `^[A-Za-z0-9_-]{1,64}$`(사용자 id), 아니면 404. `Cache-Control: private, max-age=31536000, immutable` |
-| `GET /assets/<file>` | 없음 | `web/assets/` 의 파일. 이름은 `^[\w.-]+$`·점으로 시작하지 않음, 확장자 `.svg`(`image/svg+xml`)·`.png`(`image/png`)만, 아니면 404. 경로를 해석하지 않고 이름만 붙이므로 상위 경로로 나갈 수 없다. `Cache-Control: public, max-age=2592000`, `nosniff`. rate limit 제외 |
+| `GET /assets/<file>` | 없음 | Pages 정적 파일(`dist/assets`, 함수를 거치지 않음 — `_routes.json` exclude). `_headers` 로 `Cache-Control: public, max-age=2592000`, `nosniff` |
 | `GET /favicon.ico` | 없음 | `favicon-32.png` 를 그대로 응답(브라우저 기본 요청의 404 방지) |
 | `POST /api/rpc/:name` | 세션 + Origin (+ ADMIN 표시된 함수는 role 검사) | 2.1. 본문 100KB 제한. 미등록 이름은 404 |
 
 HTML 응답(메뉴 경로, `/login`, `/pending`, `/privacy`, 오류 화면)은 모두 `X-Frame-Options: DENY`·`Content-Security-Policy: frame-ancestors 'none'` 을 붙인다(클릭재킹 방지). 앱이 띄우는 지도 iframe 에는 영향이 없다. 같은 헬퍼(`sendHtml`)가 `</head>` 앞에 파비콘 링크 3줄(`/assets/favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`)을 넣는다.
 
-오류 응답(`server.js` `sendError`): 페이지 요청 — `GET`/`HEAD` 이고 `Accept` 에 `text/html` 이 있고 경로가 `/api/*`·`/assets/*`·`/avatar/*`·`/healthz`·`/favicon.ico` 가 아님 — 에는 공통 오류 화면 `web/error.html` 을 `sendHtml` 로 보낸다(파비콘 링크·`X-Frame-Options`·CSP·`Cache-Control: no-store` 동일, 상태 코드는 그대로). 그 밖의 요청은 짧은 텍스트(`Not Found` 등 표준 상태 문구) 또는 RPC JSON `{success,message}` 그대로다(프론트 shim 이 RPC 401/403 을 해석). 템플릿은 시작할 때 한 번 읽고, 못 읽으면 텍스트로 응답한다. 화면에 넣는 값은 상태 코드와 서버 고정 문구뿐이다(요청 경로·예외 메시지·스택은 넣지 않고 예외는 서버 로그에만).
+오류 응답(`src/app.js` `sendError`): 페이지 요청 — `GET`/`HEAD` 이고 `Accept` 에 `text/html` 이 있고 경로가 `/api/*`·`/assets/*`·`/avatar/*`·`/healthz`·`/favicon.ico` 가 아님 — 에는 공통 오류 화면 `web/error.html` 을 `sendHtml` 로 보낸다(파비콘 링크·`X-Frame-Options`·CSP·`Cache-Control: no-store` 동일, 상태 코드는 그대로). 그 밖의 요청은 짧은 텍스트(`Not Found` 등 표준 상태 문구) 또는 RPC JSON `{success,message}` 그대로다(프론트 shim 이 RPC 401/403 을 해석). 템플릿은 빌드 때 `src/generated/pages.js` 로 묶이고, 없으면 텍스트로 응답한다. 화면에 넣는 값은 상태 코드와 서버 고정 문구뿐이다(요청 경로·예외 메시지·스택은 넣지 않고 예외는 서버 로그에만).
 
 | 상태 | 쓰는 곳 | 제목 / 설명 |
 |---|---|---|
 | 404 | 등록되지 않은 경로(메뉴 아닌 경로, `/admin/없는것`, 꺼진 제공자의 `/auth/:provider`) | 페이지를 찾을 수 없습니다 / 주소가 바뀌었거나 없는 페이지입니다. |
-| 429 | `/login`·`/pending`·`/privacy`·`/auth/*` rate limit(`Retry-After` 유지) | 요청이 너무 많습니다 / 잠시 후 다시 시도해 주세요. |
 | 500 | 요청 처리 중 예기치 않은 예외 | 일시적인 오류가 발생했습니다 / 잠시 후 다시 시도해 주세요. |
 | 503 | `web/index.html` 없음 | 서비스를 준비 중입니다 / 잠시 후 다시 시도해 주세요. |
 | 403·그 외 | 문구 맵(403 "접근할 수 없습니다")은 있으나 지금 페이지 요청에 403 을 내는 곳은 없다 | 그 외: 요청을 처리할 수 없습니다 / 홈으로 돌아가 다시 시도해 주세요. |
 
 화면은 login 과 같은 카드(로고 → 큰 주황 상태 코드 → 제목 → 회색 한 줄 설명 → [이전으로](`history.back()`) [홈으로](`/` 링크, 스크립트 없이 동작)). 그대로 둔 응답: `/assets/*`·`/avatar/*` 404·401, `/healthz`, RPC 의 JSON 401·403·404·413·400, `POST /auth/logout` Origin 불일치 403 텍스트(폼 POST), 비-GET 요청의 404 텍스트, OAuth 콜백 실패(state 불일치·코드 교환 실패)는 지금처럼 `/login` 으로 302(오류 화면 없음), 이메일 미인증은 `/pending?reason=no_email`. 405 는 쓰지 않는다(없는 메서드·경로는 404).
 
-Rate limit: 인증 없이 열리는 `/login`, `/pending`, `/privacy`, `/auth/*` 는 클라이언트 IP당 분당 30회(메모리 고정 윈도, 코드 상수). 초과 시 429 + `Retry-After`. `/healthz` 와 RPC 는 제외한다(RPC 는 승인된 세션이 필요하고, 사무실 전체가 같은 공인 IP 로 나갈 수 있어서).
+Rate limit: 앱에는 없다(v3 삭제, 문구 맵의 429 는 남김). 도메인을 연결하면 WAF 규칙으로 `/auth/*` 를 제한한다(README).
 
-클라이언트 IP(세션 `ip`, rate limit 키): 소켓 상대가 사설·루프백 대역(Caddy 컨테이너, 호스트 프록시가 들어오는 도커 브리지 게이트웨이, VPC 안의 ALB)이면 `X-Forwarded-For` 의 마지막 값을, 아니면 소켓 주소를 쓴다. 공인 주소에서 직접 온 연결의 `X-Forwarded-For` 는 믿지 않는다.
+클라이언트 IP(세션 `ip`): `CF-Connecting-IP` 헤더(Cloudflare 가 채움), 없으면 NULL.
+
+공통 응답 헤더(전 응답, 전에는 Caddy): HSTS `max-age=31536000`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`.
 
 RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 다(`env` 는 `SUPER_ADMIN_EMAILS` 보호 검사용). 레거시 `_executeApi` 처럼 함수명·소요시간·성공 여부를 한 줄씩 로그로 남긴다(인자 본문은 남기지 않음).
 
@@ -577,47 +585,31 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 
 `id, name, category, tag, tags[], signature_menu, price, location, mapUrl(map_embed_url 또는 ''), rate, like_count, review_count, enabled:true, created_by, created_at, updated_at`
 
-### 8.3 백업·일일 정리
+### 8.3 요청 시점 정리 (일일 타이머 대체)
 
-서버가 기동 시와 24시간마다 `VACUUM INTO '<BACKUP_DIR>/app-YYYYMMDD.db'` 를 실행하고 `BACKUP_KEEP` 개를 넘는 오래된 파일을 지운다. 같은 날 다시 기동하면 그날 파일을 덮어쓴다(`VACUUM INTO` 는 기존 파일에 쓰지 못하므로 `app-YYYYMMDD.db.tmp` 에 만든 뒤 rename 한다. 실패하면 그날 기존 백업이 그대로 남는다). 서버 밖으로 복사하는 것은 사용자 몫이다(policy 5장).
-
-같은 타이머가 백업 뒤에 종료일 지난 게스트를 `DISABLED` 로 바꾸고 세션을 폐기한 다음(`disableExpiredGuests`), 만료(`expires_at`·`absolute_expires_at` 경과)·폐기된 세션 행을 지운다(`purgeExpiredSessions`). 세 단계는 각자 try 로 감싸 하나의 실패가 다른 단계를 막지 않는다.
+로그인 성공(`createSession`)과 세션 슬라이딩 연장 때, 본 쓰기 batch 뒤에 정리 batch 를 한 번 더 보낸다: 종료일 지난 게스트의 세션 폐기·`DISABLED`, 만료·폐기 세션 행 삭제. 정리 실패는 로그만 남긴다. 관리자 수동용 `disableExpiredGuests`·`purgeExpiredSessions` 는 남겼다. 백업은 D1 Time Travel(7일, policy 5장).
 
 ---
 
 ## 9. 배포
 
-- `Dockerfile`: `node:24-slim`, `COPY . .`, `USER node`, `CMD ["node","server.js"]`. npm 의존성이 없으면 `npm ci` 단계도 생략한다.
-- 대상 서버: 회사 AWS EC2 1대(x86·ARM Graviton 모두 가능. 이미지는 서버에서 빌드하고 `node:24-slim`·`caddy:2` 는 amd64·arm64 멀티 아키텍처). 데이터는 인스턴스 EBS 볼륨 위 `./data`.
-- `docker-compose.yml`: 서비스 `app`·`caddy` 2개. `app` 은 `env_file: .env`, `environment` 로 `NODE_ENV=production`·`DB_PATH=/data/app.db`·`BACKUP_DIR=/data/backups` 고정(`env_file` 이 Dockerfile 의 `ENV` 를 덮으므로 `.env` 에 로컬 값이 남아 있어도 컨테이너는 프로덕션 검사와 볼륨을 쓰도록), `volumes: ./data:/data`, `ports: "127.0.0.1:3000:3000"`, `restart: unless-stopped`, healthcheck `node -e "fetch('http://localhost:3000/healthz').then(r=>process.exit(r.ok?0:1))"`.
-  호스트 포트 `127.0.0.1:3000` 은 서버 안에서 `curl` 점검용이다.
-- `caddy`: 공식 `caddy:2` 이미지, 포트 `80`·`443`·`443/udp`, `./Caddyfile:/etc/caddy/Caddyfile:ro`, 인증서 보존용 named volume `caddy_data`·`caddy_config`, `restart: unless-stopped`, `depends_on: app`. env 는 `APP_ORIGIN` 하나만 받는다(`.env` 의 시크릿을 넘기지 않음. compose 가 `.env` 에서 값을 치환).
-- `Caddyfile`: 사이트 주소 `{$APP_ORIGIN}`(`https://<HOST>`) → `reverse_proxy app:3000`, `encode zstd gzip`, 헤더 HSTS(`max-age=31536000`, `includeSubDomains` 없음)·`X-Content-Type-Options: nosniff`·`X-Robots-Tag: noindex, nofollow`·`Server` 제거. `X-Frame-Options`·CSP `frame-ancestors` 는 앱이 HTML 에 붙이므로 Caddy 에서 다시 넣지 않는다. Caddy 는 신뢰하지 않는 클라이언트의 `X-Forwarded-For` 를 버리고 실제 접속 IP 로 다시 쓴다.
-- 외부 노출: DNSZi 에 `<HOST>` A 레코드 → 서버 공인 IP(EC2 Elastic IP. 고정하지 않으면 인스턴스 재시작 시 IP 가 바뀌어 A 레코드가 깨진다). 필요한 인바운드는 TCP `80`(ACME HTTP 인증·HTTPS 리다이렉트)·`443`(HTTPS), 선택 UDP `443`(HTTP/3). EC2 Security Group 에서 연다. SSH 는 회사 IP 로 제한하거나 SSM Session Manager 를 쓴다.
-- 인증서 자동 발급 조건: A 레코드가 먼저 전파돼 `<HOST>` 가 이 서버로 풀리고 80·443 이 열려 있어야 한다. 그 전에 띄우면 Caddy 가 발급을 재시도하므로, 전파 후 `docker compose logs caddy` 에서 발급 성공을 확인한다.
-- 서버에 이미 80·443 을 쓰는 리버스 프록시(nginx, ALB 등)가 있으면 `docker compose up -d app` 으로 앱만 띄우고(`depends_on` 은 `caddy → app` 방향이라 `app` 만 시작된다), 기존 프록시가 HTTPS 를 끝낸 뒤 `http://127.0.0.1:3000` 으로 전달하며 `X-Forwarded-For` 를 넘긴다. 컨테이너에서 이 연결은 도커 브리지 게이트웨이(사설 IP)로 보이므로 8.1 규칙대로 `X-Forwarded-For` 를 쓴다. ALB 는 인스턴스 밖에서 오므로 `127.0.0.1` 바인딩으로는 닿지 않는다(그 경우 바인딩 변경이 필요하며 이 저장소 범위 밖).
-- 시드는 컨테이너 안에서 한 번 실행한다: `docker compose run --rm -v ./seed:/app/seed app node scripts/seed.js`. 재실행은 기본 실행(없는 것만 추가)으로 하고, `-f` 는 앱에서 바꾼 값을 CSV 로 되돌리므로 운영 중에는 쓰지 않는다(7장).
+정본은 [design-v3-cloudflare.md](./design-v3-cloudflare.md) 9장과 README "배포". 요약: PR 은 `ci.yml`(테스트·빌드·스모크), `main` 머지는 `deploy.yml`(CI → Pages 프로젝트·D1 확인 → `d1 migrations apply --remote` → 시크릿 → `pages deploy dist --branch=main` → `/healthz`). 시드는 로컬에서 `npm run seed -- --remote`(7장 규칙 그대로, 운영 중 `-f` 금지).
 
-### 9.1 환경변수 (`.env.example`)
+### 9.1 환경변수 (`.dev.vars.example`, 운영은 GitHub environment `prod` → Pages 시크릿)
 
 | 키 | 예시 | 설명 |
 |---|---|---|
-| `NODE_ENV` | `production` | `production` 이면 4.4 기동 거부 규칙 적용 |
-| `PORT` | `3000` | |
-| `TZ` | `Asia/Seoul` | 로그·백업 파일명 기준 |
-| `DB_PATH` | `/data/app.db` | |
-| `APP_ORIGIN` | `https://lunch.example.com` | Origin 검사, OAuth redirect URI, 쿠키 Secure 판단 |
-| `APP_SECRET` | (32자 이상 랜덤) | OAuth state HMAC |
-| `SUPER_ADMIN_EMAILS` | `someone@example.com` | 쉼표 구분, role `SUPER_ADMIN` |
+| `NODE_ENV` | `production` | `production` 이면 4.4 거부 규칙 적용. 운영 값은 `wrangler.toml` `[vars]` |
+| `APP_ORIGIN` | `https://lululala-lunchmate.pages.dev` | Origin 검사, OAuth redirect URI, 쿠키 Secure 판단 |
+| `APP_SECRET` | (32자 이상 랜덤) | OAuth state HMAC. 로컬에서도 필수 |
+| `SUPER_ADMIN_EMAILS` | `someone@example.com` | 쉼표 구분, 로그인 때 role `SUPER_ADMIN` |
 | `GOOGLE_CLIENT_ID` | | 비우면 Google 버튼 숨김 |
 | `GOOGLE_CLIENT_SECRET` | | |
-| `OAUTH_FAKE_ENABLED` | `false` | 로컬 전용(명령줄에서 켬). 프로덕션이거나 `APP_ORIGIN` 이 localhost·127.0.0.1 이 아니면 `true` 일 때 기동 거부 |
-| `BACKUP_DIR` | `/data/backups` | |
-| `BACKUP_KEEP` | `14` | |
-| `DEPARTMENT_ORDER` | `임원,경영지원본부,사업개발본부` | 시드 전용 초기값: 처음 만들어지는 부서의 `sort_order` 를 이 순서로(공백 무시), 나머지는 가나다순. 실행 중 순서는 DB `sort_order` 만 쓰며 관리자 설정 부서·팀 관리에서 바꾼다 |
-| `DEV_ORGS` | `솔루션개발본부` | 시드 전용 초기값: "개발 조직" 플래그. 쉼표 구분(공백 무시), 항목은 `부서`(부서 `is_dev=1`) 또는 `부서/팀`(그 팀만). 시드에 없는 이름은 경고만 한다. 비면 모두 0. 실행 중에는 부서·팀 관리의 체크박스로 바꾼다 |
+| `OAUTH_FAKE_ENABLED` | `false` | 로컬 전용. 프로덕션이거나 `APP_ORIGIN` 이 localhost·127.0.0.1 이 아니면 `true` 일 때 거부 |
+| `DEPARTMENT_ORDER` | `임원,경영지원본부,사업개발본부` | 시드 실행 셸 환경변수 전용: 처음 만들어지는 부서의 `sort_order` 를 이 순서로(공백 무시), 나머지는 가나다순. 실행 중 순서는 DB `sort_order` 만 쓴다 |
+| `DEV_ORGS` | `솔루션개발본부` | 시드 실행 셸 환경변수 전용: "개발 조직" 플래그 초기값. 쉼표 구분, `부서` 또는 `부서/팀`. 실행 중에는 부서·팀 관리 체크박스로 바꾼다 |
 
-로컬 개발: `NODE_ENV=development`, `APP_ORIGIN=http://localhost:3000`, `SUPER_ADMIN_EMAILS=<본인 회사 이메일>`, 그 뒤 `node scripts/seed.js && OAUTH_FAKE_ENABLED=true node server.js`. Fake 는 `.env` 에 넣지 않고 명령줄에서만 켠다(`.env.example` 기본값 `false`). 서버는 `.env` 를 직접 읽지 않으므로 로컬에서는 `node --env-file=.env server.js` 또는 명령줄 env 로 넘긴다. 테스트는 `npm test`(`node --test test/*.test.js`).
+로컬 개발: `cp .dev.vars.example .dev.vars` → `npm run dev`(`http://localhost:8788`). 테스트는 `npm test`.
 
 ---
 
@@ -625,8 +617,7 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 
 - 별도 관리자 콘솔 앱(관리는 같은 앱의 관리자 설정 화면 `/admin` 에서만)
 - 마이크로서비스·API/프론트 분리 배포
-- ORM, 마이그레이션 프레임워크(스키마는 `CREATE TABLE IF NOT EXISTS` 한 파일). 스키마가 바뀌면 로컬 DB 는 지우고 다시 시드한다. 운영 DB 가 생긴 뒤의 스키마 변경은 따로 이관 절차가 필요하다
-- CI 파이프라인
+- ORM(스키마 변경은 `wrangler d1 migrations` 파일로만)
 - 다국어
 - OAuth 계정 연결(linking), 이메일 없는 계정 로그인
 - Google 외 OAuth 제공자

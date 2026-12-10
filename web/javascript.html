@@ -129,16 +129,16 @@
       const kebabButton = ref(null);
 
       // --- Constants ---
-      const APP_VERSION = "v<?!= APP_VERSION ?>"; // injected from package.json by server.js
+      const APP_VERSION = "v<?!= APP_VERSION ?>"; // injected from package.json by scripts/build.js
       const appElement = document.getElementById("app");
       const BASE_WEBAPP_URL = appElement ? appElement.dataset.appUrl : "";
 
       // --- State ---
       const restaurants = ref([]);
       const allReviews = ref([]);
-      // Menu ↔ URL path. server.js VIEW_PATHS serves the same paths (test/e2e.test.js keeps them in sync).
+      // Menu ↔ URL path. src/app.js VIEW_PATHS serves the same paths (test/e2e.test.js keeps them in sync).
       const VIEW_PATHS = { list: "/", wheel: "/wheel", lunchmate: "/lunch-mate", halloffame: "/hall-of-fame", mypage: "/mypage", admin: "/admin" };
-      // Admin settings tabs; "/admin" is the users tab. server.js VIEW_PATHS lists these too.
+      // Admin settings tabs; "/admin" is the users tab. src/app.js VIEW_PATHS lists these too.
       const ADMIN_TAB_PATHS = { users: "/admin", org: "/admin/org", excluded: "/admin/excluded" };
       const adminTabFromPath = (path) => Object.keys(ADMIN_TAB_PATHS).find((k) => ADMIN_TAB_PATHS[k] === path) || "users";
       const viewFromPath = (path) =>

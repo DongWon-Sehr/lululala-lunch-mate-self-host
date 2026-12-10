@@ -1,10 +1,10 @@
-// CSV → SQLite (design 7). Usage: node scripts/seed.js [seedDir=./seed]
+// CSV → D1 (design 7, design-v3 8). Usage: see USAGE below.
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDateString } from '../src/auth/session.js';
-import { openDb, tx } from '../src/db.js';
-import { ensureDepartment, ensureTeam, ORG_JOIN } from '../src/services/org.js';
+import { ORG_JOIN } from '../src/services/org.js';
+import { openSqlite, tx } from './sqlite.js';
 
 /** RFC4180-ish: quoted fields may hold commas, quotes ("") and newlines. Returns array of row objects. */
 export function parseCsv(text) {
@@ -65,6 +65,20 @@ export const splitDepartment = (value, fallback) => {
   const i = s.indexOf('/');
   return i < 0 ? { department: s, team: '' } : { department: s.slice(0, i), team: s.slice(i + 1) };
 };
+
+/** Finds or creates a department by name (new ones go last). The app does the same in SQL (src/services/org.js orgWrites). */
+function ensureDepartment(db, name) {
+  const found = db.prepare('SELECT id FROM departments WHERE name = ?').get(name);
+  if (found) return found.id;
+  const next = db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM departments').get().n;
+  return Number(db.prepare('INSERT INTO departments (name, sort_order) VALUES (?, ?)').run(name, next).lastInsertRowid);
+}
+
+function ensureTeam(db, departmentId, name) {
+  const found = db.prepare('SELECT id FROM teams WHERE department_id = ? AND name = ?').get(departmentId, name);
+  if (found) return found.id;
+  return Number(db.prepare('INSERT INTO teams (department_id, name) VALUES (?, ?)').run(departmentId, name).lastInsertRowid);
+}
 
 const findFile = (files, suffix) => files.find((f) => f.endsWith(suffix));
 
@@ -240,14 +254,16 @@ export function seed(db, seedDir, departmentOrder = [], { force = false, devOrgs
   return counts;
 }
 
-export const USAGE = 'Usage: node scripts/seed.js [-f|--force] [seedDir=./seed]   (npm run seed -- -f)';
+export const USAGE = 'Usage: node scripts/seed.js [--remote] [-f|--force] [--dry-run] [seedDir=./seed]   (npm run seed -- --remote --dry-run)';
 
-/** argv after the script name → { force, seedDir }; throws on an unknown option or extra argument. */
+/** argv after the script name → { remote, force, dryRun, seedDir }; throws on an unknown option or extra argument. */
 export function parseArgs(argv) {
-  const out = { force: false, seedDir: './seed' };
+  const out = { remote: false, force: false, dryRun: false, seedDir: './seed' };
   const dirs = [];
   for (const a of argv) {
     if (a === '-f' || a === '--force') out.force = true;
+    else if (a === '--remote') out.remote = true;
+    else if (a === '--dry-run') out.dryRun = true;
     else if (a.startsWith('-')) throw new Error(`알 수 없는 옵션: ${a}`);
     else dirs.push(a);
   }
@@ -256,17 +272,185 @@ export function parseArgs(argv) {
   return out;
 }
 
+// --- 방식 B (design-v3 8장): D1 snapshot → in-memory SQLite → seed() → recorded writes → wrangler d1 execute --file ---
+
+export const DB_NAME = 'lululala-lunchmate';
+/** Every table seed() reads or counts. Parents first so the snapshot loads in foreign-key order. */
+export const SNAPSHOT_TABLES = ['departments', 'teams', 'users', 'excluded', 'restaurant', 'menu', 'review', 'likes', 'tutorial'];
+const MAX_STATEMENT = 100 * 1024; // D1 statement size limit
+
+/** In-memory SQLite holding the snapshot rows ({ table: rows[] }). */
+export function loadSnapshot(snapshot) {
+  const db = openSqlite(':memory:');
+  tx(db, () => {
+    db.exec('PRAGMA defer_foreign_keys = ON'); // users.approved_by points at users
+    for (const t of SNAPSHOT_TABLES) {
+      for (const row of snapshot[t] ?? []) {
+        const cols = Object.keys(row);
+        db.prepare(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c]));
+      }
+    }
+  });
+  return db;
+}
+
+/** Wraps a DatabaseSync so every prepare().run() (the writes) is appended to `log` as [sql, params]. Reads and exec (BEGIN/COMMIT) are not. */
+export function recording(db, log) {
+  return {
+    exec: (sql) => db.exec(sql),
+    prepare(sql) {
+      const st = db.prepare(sql);
+      return { get: (...a) => st.get(...a), all: (...a) => st.all(...a), run: (...a) => (log.push([sql, a]), st.run(...a)) };
+    },
+  };
+}
+
+/** SQL literal for a bound value: text quoted with '' doubled, NULL, integers/reals as-is. */
+export function sqlLiteral(v) {
+  if (v === null || v === undefined) return 'NULL';
+  if (typeof v === 'number' || typeof v === 'bigint') {
+    if (!Number.isFinite(Number(v))) throw new Error(`숫자가 아님: ${v}`);
+    return String(v);
+  }
+  return `'${String(v).replaceAll("'", "''")}'`;
+}
+
+/** Replaces each `?` outside quotes with the next literal. */
+export function inlineParams(sql, params) {
+  let i = 0;
+  const out = sql.replace(/'(?:[^']|'')*'|\?/g, (m) => (m === '?' ? sqlLiteral(params[i++]) : m));
+  if (i !== params.length) throw new Error(`인자 수 불일치(${i}/${params.length}): ${sql.slice(0, 60)}`);
+  return out;
+}
+
+/** Recorded writes → one SQL file body for `wrangler d1 execute --file` (no BEGIN/COMMIT, foreign keys deferred). */
+export function toSqlFile(log) {
+  const lines = log.map(([sql, params]) => `${inlineParams(sql.trim().replace(/\s+\n\s*/g, ' '), params)};`);
+  const big = lines.find((l) => Buffer.byteLength(l) > MAX_STATEMENT);
+  if (big) throw new Error(`문장이 100 KB 를 넘습니다: ${big.slice(0, 60)}`);
+  return ['PRAGMA defer_foreign_keys = true;', ...lines].join('\n') + '\n';
+}
+
+/** Runs seed() on the snapshot and returns { counts, userRows, sql, statements }. */
+export function planSeed(snapshot, seedDir, departmentOrder, options) {
+  const log = [];
+  const { userRows, ...counts } = seed(recording(loadSnapshot(snapshot), log), seedDir, departmentOrder, options);
+  return { counts, userRows, statements: log.length, sql: log.length ? toSqlFile(log) : '' };
+}
+
 if (import.meta.main) {
+  const { spawnSync } = await import('node:child_process');
+  const { createHash } = await import('node:crypto');
+  const { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { createInterface } = await import('node:readline/promises');
+  const { fileURLToPath } = await import('node:url');
+  const root = new URL('..', import.meta.url);
+  const fail = (msg, code = 1) => {
+    console.error(msg);
+    process.exit(code);
+  };
+
   let args;
   try {
     args = parseArgs(process.argv.slice(2));
   } catch (e) {
-    console.error(`${e.message}\n${USAGE}`);
-    process.exit(2);
+    fail(`${e.message}\n${USAGE}`, 2);
   }
-  const db = openDb(process.env.DB_PATH || './data/app.db');
-  const list = (v) => (v || '').split(',').map((s) => s.replace(/\s/g, '')).filter(Boolean);
-  const { userRows, ...counts } = seed(db, args.seedDir, list(process.env.DEPARTMENT_ORDER), { force: args.force, devOrgs: list(process.env.DEV_ORGS) });
-  console.log(counts);
-  console.log(`[seed] ${args.force ? '덮어쓰기(-f)' : '기본(없는 것만 추가)'}: 사용자 신규 ${userRows.inserted} / 건너뜀 ${userRows.skipped} / 덮어씀 ${userRows.overwritten}`);
+  if (!existsSync(args.seedDir)) fail(`시드 폴더 없음: ${args.seedDir}`);
+  const where = args.remote ? '--remote' : '--local';
+  const wrangler = (...a) => {
+    const r = spawnSync(fileURLToPath(new URL('node_modules/.bin/wrangler', root)), a, { cwd: root, encoding: 'utf8', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+    return { ok: r.status === 0, out: r.stdout ?? '', err: `${r.stderr ?? ''}${r.error?.message ?? ''}` };
+  };
+  const ask = async (q) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      return (await rl.question(q)).trim();
+    } finally {
+      rl.close();
+    }
+  };
+
+  // 1-2. target and account (two Cloudflare accounts are in use: check by eye here).
+  console.log(`[seed] 대상: ${args.remote ? `운영 D1 ${DB_NAME} (remote)` : `로컬 D1 ${DB_NAME} (.wrangler/state, npm run dev 가 쓰는 것)`}`);
+  console.log(`[seed] 모드: ${args.force ? '덮어쓰기(-f)' : '기본(없는 것만 추가)'}${args.dryRun ? ', dry-run(보내지 않음)' : ''}`);
+  if (args.remote) {
+    const who = wrangler('whoami');
+    console.log(who.out.trim() || who.err.trim());
+    if (process.env.CLOUDFLARE_ACCOUNT_ID) console.log(`[seed] CLOUDFLARE_ACCOUNT_ID=${process.env.CLOUDFLARE_ACCOUNT_ID}`);
+    if (!who.ok) fail('[seed] wrangler 로그인 확인 실패. npx wrangler login 후 다시 실행하세요.');
+  }
+
+  // 3. snapshot (execute, not export: same command locally and remotely, and export blocks the database while it runs).
+  const readSnapshot = () => {
+    const snap = {};
+    for (const t of SNAPSHOT_TABLES) {
+      const r = wrangler('d1', 'execute', DB_NAME, where, '--json', '--command', `SELECT * FROM ${t} ORDER BY rowid`);
+      if (!r.ok) {
+        const msg = `${r.out}${r.err}`;
+        if (/no such table/i.test(msg)) fail(`[seed] ${t} 테이블이 없습니다. 먼저 마이그레이션하세요(${args.remote ? '배포 워크플로' : 'npm run dev 또는 npx wrangler d1 migrations apply lululala-lunchmate --local'}).`);
+        fail(`[seed] ${t} 조회 실패(다른 계정에 로그인돼 있으면 DB 를 찾지 못합니다):\n${msg.trim().slice(0, 500)}`);
+      }
+      snap[t] = JSON.parse(r.out)[0].results;
+    }
+    return snap;
+  };
+  const hash = (snap) => createHash('sha256').update(JSON.stringify(snap)).digest('hex');
+  const snapshot = readSnapshot();
+
+  // 4-6. plan on the in-memory copy, summary.
+  const list = (v) => (v || '').split(',').map((x) => x.replace(/\s/g, '')).filter(Boolean);
+  let plan;
+  try {
+    plan = planSeed(snapshot, args.seedDir, list(process.env.DEPARTMENT_ORDER), { force: args.force, devOrgs: list(process.env.DEV_ORGS) });
+  } catch (e) {
+    fail(`[seed] 실패(아무것도 보내지 않음): ${e.message}`);
+  }
+  const summary = () => {
+    console.log(plan.counts);
+    console.log(`[seed] 사용자 신규 ${plan.userRows.inserted} / 건너뜀 ${plan.userRows.skipped} / 덮어씀 ${plan.userRows.overwritten}, 보낼 문장 ${plan.statements}개`);
+  };
+  summary();
+  if (args.dryRun) process.exit(0);
+  if (!plan.statements) {
+    console.log('[seed] 바꿀 것이 없습니다.');
+    process.exit(0);
+  }
+
+  // 7. confirm (remote only).
+  if (args.remote && !args.force && !/^y(es)?$/i.test(await ask(`운영 D1 에 문장 ${plan.statements}개를 적용합니다. 계속할까요? (y/N) `))) fail('[seed] 취소');
+  if (args.remote && args.force && (await ask(`운영 D1 을 CSV 로 덮어씁니다(-f). 계속하려면 DB 이름 ${DB_NAME} 를 입력하세요: `)) !== DB_NAME) fail('[seed] 취소');
+
+  // 8. race check: the plan is only valid for the state it was computed on.
+  if (hash(readSnapshot()) !== hash(snapshot)) fail('[seed] 그사이 D1 데이터가 바뀌었습니다. 다시 실행하세요.');
+
+  // 9. backup before an overwrite (personal data: kept only under data/, which is gitignored).
+  const startedAt = new Date().toISOString();
+  if (args.force) {
+    mkdirSync(new URL('data/backups/', root), { recursive: true });
+    const out = `data/backups/d1-before-seed-${startedAt.replace(/[:.]/g, '-')}.sql`;
+    const r = wrangler('d1', 'export', DB_NAME, where, '--output', out);
+    if (!r.ok) fail(`[seed] 백업 실패(아무것도 보내지 않음):\n${(r.out + r.err).trim().slice(0, 500)}`);
+    console.log(`[seed] 백업: ${out}`);
+  }
+
+  // 10. apply; the temp file holds personal data, so it is removed whatever happens.
+  const dir = mkdtempSync(join(tmpdir(), 'llm-seed-'));
+  try {
+    const file = join(dir, 'seed.sql');
+    writeFileSync(file, plan.sql, { mode: 0o600 });
+    const r = wrangler('d1', 'execute', DB_NAME, where, '--file', file, '--yes');
+    if (!r.ok) {
+      console.error((r.out + r.err).trim().slice(-1000));
+      fail(`[seed] 적용 실패. 같은 명령을 다시 실행하면 새 스냅샷에서 다시 계산합니다.${args.remote ? `\n되돌리기: npx wrangler d1 time-travel restore ${DB_NAME} --timestamp=${startedAt}` : ''}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 11. result.
+  console.log('[seed] 적용 완료');
+  summary();
+  if (args.remote) console.log(`[seed] 되돌리기: npx wrangler d1 time-travel info ${DB_NAME} → restore ${DB_NAME} --timestamp=${startedAt}`);
 }

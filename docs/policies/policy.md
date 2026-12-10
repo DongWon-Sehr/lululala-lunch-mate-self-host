@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 접근·권한·데이터 정책  
-**버전:** Draft 0.11  
-**최근작성일:** 2026.12.10 14:14:10  
+**버전:** Draft 0.12  
+**최근작성일:** 2026.12.10 14:50:24  
 **관련 문서:** [design.md](../architecture/design.md) · [checklist.md](../checklists/checklist.md)
 
 > 레거시 규칙은 `../lululala-lunch-mate/src/*Service.js` 에서 그대로 옮겼다. 레거시와 다르게 바꾼 규칙은 "변경" 으로 표시했다.
@@ -193,20 +193,20 @@
 - 저장하는 개인정보: 이메일, 이름(또는 닉네임), 부서·팀, Slack ID, OAuth 제공자 사용자 ID, Google 프로필 사진 주소(`photo_url`, https `*.googleusercontent.com` 만, 사진 파일은 저장하지 않음), 게스트 종료일, 세션의 IP·User-Agent.
 - 사용자 삭제는 소프트 삭제다(1.4). 이메일·이름·부서·팀과 작성 기록은 서비스 기록 유지를 위해 남고, 로그인 정보는 지운다. 완전 삭제는 운영자에게 요청한다.
 - 개인정보 처리방침은 `GET /privacy`(`web/privacy.html`, 인증 없음)로 공개한다. 수집 항목·외부 전송(CDN 등)이 바뀌면 이 페이지도 함께 고친다.
-- `seed/` 와 `data/`(DB·백업)는 `.gitignore` 대상이다. 커밋하지 않는다. 서버로 옮길 때는 `scp` 로 직접 복사하고, 시드 후 서버의 `seed/` 는 지운다.
+- `seed/` 와 `data/`(DB·백업)는 `.gitignore` 대상이다. 커밋하지 않는다. 시드는 로컬에서 D1 으로 보내므로 `seed/` 를 서버로 옮기지 않는다. 시드가 만드는 임시 SQL 파일은 끝나면 지운다.
 - 세션 토큰은 SHA-256 해시만 DB에 저장한다. 원문은 쿠키에만 있다(`HttpOnly; SameSite=Lax`, https면 `Secure`).
-- 만료(`expires_at`·`absolute_expires_at` 경과)되거나 폐기(`revoked_at`)된 세션 행은 IP·User-Agent 와 함께 일일 백업 타이머가 돌 때 삭제한다(`purgeExpiredSessions`). 접속 기록은 최대 30일 + 1일 남는다.
-- 로그인 관련 경로(`/login`, `/pending`, `/privacy`, `/auth/*`)는 클라이언트 IP당 분당 30회로 제한한다(초과 시 429). 로그인 후 RPC 는 제한하지 않는다.
+- 만료(`expires_at`·`absolute_expires_at` 경과)되거나 폐기(`revoked_at`)된 세션 행은 IP·User-Agent 와 함께 누군가 로그인하거나 세션이 연장될 때 지운다(v3, 일일 타이머 없음). D1 Time Travel 에는 7일 더 남는다.
+- 앱 rate limit 은 없다(v3, 변경). `*.pages.dev` 에서는 Cloudflare 기본 DDoS 방어만 받는다. 도메인을 연결하면 그 존의 WAF rate limiting 규칙 1개로 `/auth/*` 를 제한한다(README).
 - 로그에는 RPC 이름·소요시간·성공 여부만 남긴다. 요청 본문, 토큰, OAuth code는 남기지 않는다.
-- 시크릿(`APP_SECRET`, `GOOGLE_CLIENT_SECRET`)은 서버 `.env` 에만 둔다. 저장소에는 `.env.example` 만 있다.
-- `OAUTH_FAKE_ENABLED=true` 는 로컬 전용이다. `NODE_ENV=production` 이거나 `APP_ORIGIN` 이 `http://localhost`·`http://127.0.0.1` 이 아니면 서버가 기동을 거부한다.
+- 운영 시크릿(`APP_SECRET`, `GOOGLE_CLIENT_SECRET` 등)은 GitHub environment `prod` 에 두고 배포 때 Cloudflare Pages 시크릿으로 넘긴다. 로컬 값은 `.dev.vars`(gitignore)이고 저장소에는 `.dev.vars.example` 만 있다. Cloudflare 계정 권한은 사람이 `wrangler login` 으로 받고 토큰을 파일에 두지 않는다.
+- `OAUTH_FAKE_ENABLED=true` 는 로컬 전용이다. `NODE_ENV=production` 이거나 `APP_ORIGIN` 이 `http://localhost`·`http://127.0.0.1` 이 아니면 모든 요청을 500 으로 거부한다.
 - 문서·테스트 픽스처에는 실제 이메일을 쓰지 않는다(`@example.com` 사용).
 
 ---
 
 ## 5. 백업
 
-- 서버가 기동 시와 24시간마다 `VACUUM INTO` 로 `BACKUP_DIR/app-YYYYMMDD.db` 를 만들고 최근 `BACKUP_KEEP`(기본 14)개만 남긴다.
-- 백업은 같은 볼륨에 있다. 서버 밖 사본(다른 디스크·클라우드)은 사용자가 주 1회 이상 복사한다.
-- 복구: 컨테이너를 멈추고 백업 파일을 `data/app.db` 로 복사한 뒤 다시 시작한다. `-wal`·`-shm` 파일은 지운다.
+- v3(변경): D1 Time Travel 이 최근 7일 안의 어느 시점으로든 되돌린다(무료, 설정 없음). 일일 백업 파일·보관 개수 설정은 없다.
+- 7일이 지난 손상은 복구할 수 없으므로 시드 `-f` 등 큰 작업 전에는 `wrangler d1 export` 사본을 남긴다(시드 `--remote -f` 는 자동, `data/backups/`, gitignore). 사본은 개인정보를 담으므로 커밋·공유하지 않는다.
+- 복구: `npx wrangler d1 time-travel restore <DB> --timestamp=…`(README 백업·복구).
 - 전환 후 최소 4주 동안 레거시 Google Sheet를 지우지 않는다(원본 보존).

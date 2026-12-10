@@ -1,7 +1,3 @@
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
-
 -- 부서·팀 (policy 2.3). sort_order = 화면 표시 순서(관리자 설정에서 바꿈, 시드 초기값은 env DEPARTMENT_ORDER).
 CREATE TABLE IF NOT EXISTS departments (
   id         INTEGER PRIMARY KEY,
