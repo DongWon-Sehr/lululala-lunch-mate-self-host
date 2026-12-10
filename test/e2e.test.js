@@ -134,4 +134,5 @@ test('assets: favicon without session, allow-list only, no traversal; favicon li
   const raw = (path) => new Promise((resolve) => http.get(app.base + path, (r) => { r.resume(); resolve(r.statusCode); }));
   for (const p of ['/assets/../package.json', '/assets/..%2fpackage.json', '/assets/%2e%2e/server.js']) assert.equal(await raw(p), 404, p);
   for (const p of ['/login', '/privacy', '/pending']) assert.match(await (await app.get(p)).text(), /<link rel="icon" type="image\/svg\+xml" href="\/assets\/favicon\.svg" \/>/, p);
+  for (const p of ['/login', '/pending']) assert.match(await (await app.get(p)).text(), /<img class="logo" src="\/assets\/favicon\.svg" alt="" width="60" height="60" \/>/, p);
 });
