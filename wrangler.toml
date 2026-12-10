@@ -10,6 +10,6 @@ NODE_ENV = "production" # 로컬은 .dev.vars 가 development 로 덮는다
 [[d1_databases]]
 binding = "DB"
 database_name = "lululala-lunchmate"
-# 첫 배포 워크플로가 만든 ID 로 바꿔 커밋한다(design-v3 6.5). 자리표시자인 동안 배포 워크플로는 그 실행에서만 치환한다.
-database_id = "00000000-0000-0000-0000-000000000000"
+# 첫 배포 워크플로가 만든 ID(design-v3 6.5). 비밀 아님. 계정의 D1 과 다르면 배포가 멈춘다.
+database_id = "0734e841-5792-44d7-9c1f-420dd1cca757"
 migrations_dir = "migrations"
