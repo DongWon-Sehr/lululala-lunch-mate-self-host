@@ -1,0 +1,12 @@
+seed/
+.env
+.env.*
+!.env.example
+node_modules/
+data/
+*.sqlite*
+*.db
+graphify-out/
+.DS_Store
+dist/
+*.log
