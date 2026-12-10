@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.2  
-**최근작성일:** 2026.12.10 11:00:08
+**버전:** Draft 0.3  
+**최근작성일:** 2026.12.10 11:04:32
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -25,9 +25,9 @@
 - [x] `.env.example` (design 9.1 키 전부, 문서 단계에서 작성)
 - [x] `src/env.js`: env 로드·검증, 프로덕션 기동 거부 규칙(design 4.4)
 - [x] `src/schema.sql` + `src/db.js` (PRAGMA, `tx(fn)` 헬퍼)
-- [x] `scripts/seed.js`: CSV 파서(따옴표·개행), 날짜·가격·불리언 변환, 부서 변환
+- [x] `scripts/seed.js`: CSV 파서(따옴표·개행), 날짜·가격·불리언 변환, 부서·팀 변환(`departments`·`teams` 생성, 초기 순서 `DEPARTMENT_ORDER`)
 - [x] 시드 멱등: 레거시 데이터는 빈 DB에서만, 사용자는 매번 upsert, 고아 행 건너뜀
-- [x] 시드 결과 건수 확인: users 41(ADMIN 5), restaurant 100, menu 181, review 116, likes 30, tutorial 11, excluded 4
+- [x] 시드 결과 건수 확인: users 41(ADMIN 5), departments 5, teams 8(분리 전 합친 부서 문자열과 41명 모두 일치), restaurant 100, menu 181, review 116, likes 30, tutorial 11, excluded 4
 
 ## 2. 인증
 
@@ -44,7 +44,7 @@
 ## 3. RPC (`src/services/*`)
 
 - [x] 디스패처: `POST /api/rpc/:name`, `{args}`, 100KB 제한, ADMIN 표시 함수 role 검사, 예외 → `{success:false}`, 호출 로그
-- [x] user: `apiGetCurrentUser`(+`role`·`name`·`department`, `profileUrl` 은 사진 또는 기본 아바타), `apiGetAllUsers`(`isGuest` = role GUEST, `thumbnailPhotoUrl`), `apiGetUserPhotoDataUri`(기본 아바타 data URI), `apiGetImageDataUri`(스텁), `apiUpdateMyProfile`(본인 이름)
+- [x] user: `apiGetCurrentUser`(+`role`·`name`·`department`(합친 문자열)·`dept`·`team`, `profileUrl` 은 사진 또는 기본 아바타), `apiGetAllUsers`(`isGuest` = role GUEST, `thumbnailPhotoUrl`, `deptOrder`), `apiGetUserPhotoDataUri`(기본 아바타 data URI), `apiGetImageDataUri`(스텁), `apiUpdateMyProfile`(본인 이름)
 - [x] admin: `apiGetExcludedEmails`, `apiSaveExcludedEmails` (레거시 `apiGetAdminEmails`·`apiSaveAdminEmails`·`apiGetGuests`·`apiAddGuest`·`apiDeleteGuest` 는 사용자 관리 통합으로 삭제)
 - [x] admin(신규): `apiAdminListUsers`(`manageable`·`editable`), `apiAdminSetUserStatus`(승인 시 역할·종료일), `apiAdminSetUserRole`, `apiAdminUpdateUser`, `apiAdminDeleteUser`(소프트 삭제), `apiAdminPreapproveUser`(사전 계정 등록) — 등급·본인·env 보호 규칙(policy 2.1)
 - [x] restaurant: `apiGetRestaurants`(집계 계산), `apiAddRestaurant`, `apiUpdateRestaurant`, `apiDeleteRestaurant`
@@ -68,28 +68,31 @@
 - [ ] ViewList 추가: 검색 및 필터 기본 접힘·바 전체 클릭/Enter/Space 토글·접힌 상태 "N개 적용 중", 표 "No." 열·카드 번호(정렬·필터 기준 전체 순번), `1–30 / 88개` 범위(데스크톱 왼쪽·모바일 페이지 아래) — 번호 열로 인한 표 폭·모바일 카드 줄바꿈 확인(순번·범위 계산은 `test/list-range.test.js`), 브라우저 확인 대기 — 미확인: 확인 도중 추가된 기능이라 못 누름
 - [x] ModalRestaurant: 보기·추가·수정·삭제, 메뉴 편집, 중복 상호 경고, 리뷰 작성·수정·삭제 버튼 권한, 지도 임베드, "구글 시트" 문구 교체, `formatReviewComment` HTML 이스케이프 (Playwright 1440·1280·390, 따옴표로 감싼 URL 링크 수정)
 - [x] ViewWheel: 후보 추가(필터 결과·카테고리·찜), 룰렛 애니메이션 (Playwright 1440·1280·390)
-- [ ] ViewLunchMate: 부서 그룹(DB `departments.sort_order` 순·직속 먼저·Not Assigned/Guest 맨 뒤, 정렬은 `test/department-order.test.js`)·3단 체크박스·제외자 기본 해제·게스트/임시 참가자·Dev Mix·결과 이미지 복사(사진 없음 → 이니셜) — 미확인: 부서 그룹·체크박스·제외자 기본 해제·임시 참가자·Dev Mix·조 편성·이미지 복사(PNG)는 3폭 확인, 현재 코드는 이니셜 대신 기본 아바타. 부서 조직 순서는 확인 도중 추가돼 못 봄
+- [ ] ViewLunchMate: 부서 그룹(DB `departments.sort_order` 순·직속 먼저·Not Assigned/Guest 맨 뒤, 정렬은 `test/department-order.test.js`)·3단 체크박스·제외자 기본 해제·게스트/임시 참가자·Dev Mix·결과 이미지 복사(사진 없음 → 이니셜) — 미확인: 부서 그룹·체크박스·제외자 기본 해제·임시 참가자·Dev Mix·조 편성·이미지 복사(PNG)는 3폭 확인, 현재 코드는 이니셜 대신 기본 아바타. 부서 순서는 스크래치 서버에서 확인(분리 전과 같은 그룹·순서, 관리자 설정의 순서 변경·이름 변경이 새로고침 없이 반영). 남은 것: 이 순서로 다시 3폭 전체 확인
 - [ ] ViewHallOfFame: 포디움·부문별·리뷰 성향·식당 통계, 게스트 포함·탈퇴자 "(탈퇴)" 표시 — 코드 이식 완료, 브라우저 확인 대기 — 미확인: 포디움·부문·성향·통계는 3폭 확인, "(탈퇴)" 표시는 탈퇴자 데이터가 없어 못 봄
 - [ ] ViewMyPage: 내 정보(이름 표시·본인 이름 [수정])·나의 리뷰·찜 리스트. 관리자 설정 탭 제거 — 코드 완료, 브라우저 확인 대기 — 미확인: 탭·나의 리뷰·찜은 확인, 본인 이름 [수정]은 확인 스크립트 작성 뒤 추가된 기능이라 못 누름
-- [ ] ViewAdmin(신규, 헤더 프로필 왼쪽 톱니바퀴 아이콘·`/admin`, 활성 표시·1440·1280·390 폭에서 헤더 한 줄 유지): 사용자 관리([사전 계정 등록], 승인 대기 [승인 폼]/[거절], 전체 목록 역할 드롭다운·[수정]·[비활성화]/[다시 승인]·[삭제], 종료일 표시(승인된 게스트는 종료일·"종료일 미지정" 버튼으로 [수정] 폼 열기), GUEST 종료일 date 입력, 전체 사용자 표 헤더 세로 스크롤 고정, 두 표 셀 가로·세로 가운데 정렬) + 기본 제외 인원. Optimistic + 롤백, 1440·1280·390 폭에서 버튼·배지 한 줄 — 코드 완료, 브라우저 확인 대기 — 미확인: 3폭에서 열어 레이아웃 검사만 함(가로 넘침·줄바꿈 없음, 390 헤더 탭 줄 7px 넘침은 레거시 동일). 버튼·폼은 확인 도중 새로 바뀐 UI라 못 누름
+- [ ] ViewAdmin(신규, 헤더 프로필 왼쪽 톱니바퀴 아이콘·`/admin`, 활성 표시·1440·1280·390 폭에서 헤더 한 줄 유지, 가로 탭 사용자 관리·부서·팀 관리·기본 제외 인원): 사용자 관리(전체 사용자 표 부서·팀 열, [사전 계정 등록], 승인 대기 [승인 폼]/[거절], 전체 목록 역할 드롭다운·[수정]·[비활성화]/[다시 승인]·[삭제], 종료일 표시(승인된 게스트는 종료일·"종료일 미지정" 버튼으로 [수정] 폼 열기), GUEST 종료일 date 입력, 전체 사용자 표 헤더 세로 스크롤 고정, 두 표 셀 가로·세로 가운데 정렬) + 기본 제외 인원. Optimistic + 롤백, 1440·1280·390 폭에서 버튼·배지 한 줄 — 코드 완료, 브라우저 확인 대기 — 미확인: 3폭에서 열어 레이아웃 검사만 함(가로 넘침·줄바꿈 없음, 390 헤더 탭 줄 7px 넘침은 레거시 동일). 버튼·폼은 확인 도중 새로 바뀐 UI라 못 누름. 이후 스크래치 서버에서 탭 전환·[수정] 폼 열기·부서·팀 저장은 확인, 승인·거절·비활성화·삭제·사전 등록 폼은 아직
 - [ ] 관리 열 케밥 메뉴 `AppMenu`: 행별 가능한 항목만(수정/비활성화·다시 승인·승인/삭제, 삭제는 구분선 아래 빨강), 할 수 없는 행은 케밥 없음, 표 안에서 잘리지 않음·오른쪽 끝에서 화면 밖으로 안 나감, 키보드(↑↓·Enter/Space·Esc 후 케밥 포커스), 390 폭 — 코드 완료(항목 구성·배치 계산은 `test/app-select.test.js`, 스크래치 서버 1440·390 스크린샷으로 열림 확인), 브라우저 확인 대기
 - [ ] 디자인 일관성 점검(design 5.1 UI 규칙): 게스트 배지(누구랑 먹지?·관리자 표·역할 드롭다운)·관리자 배지(헤더 팝업) 같은 모양, 관리자 설정 입력·제목·드롭다운, login·pending·privacy 글꼴·주황 링크 — 브라우저 확인 대기
 - [ ] 공통 드롭다운 `AppSelect`(역할 드롭다운·사용자 폼 역할 선택): 전체 사용자 표 안에서 잘리지 않음(아래 행·표 끝은 위로 열림), 편집 폼 모달 안에서 모달 위로 열림, 키보드(Enter/Space/↓ 열기·↑↓·Enter 선택·Esc 닫고 버튼 포커스·Tab 닫고 다음), 바깥 클릭·스크롤 시 닫힘, GUEST 선택 시 종료일 폼·취소하면 원래 역할, 390 폭에서 목록이 화면 안 — 코드 완료(키 처리·위치 계산은 `test/app-select.test.js`), 브라우저 확인 대기
-- [ ] 기본 제외 인원 관리: 이름 칩·x 해제·이름/이메일 검색 드롭다운(↑↓·Enter·Esc·바깥 클릭, 한글 조합 Enter), 칩 여러 줄 흐름, 390 폭에서 드롭다운이 화면 안 — 코드 완료, 브라우저 확인 대기 — 미확인: 확인 도중 새로 바뀐 UI라 못 누름
-- [ ] 메뉴별 주소(`/`, `/wheel`, `/lunch-mate`, `/hall-of-fame`, `/mypage`, `/admin`): 직접 진입·새로고침·뒤로/앞으로 가기, 비관리자 `/admin` 진입 시 `/` — 코드 완료(서버 라우트 테스트 통과), 브라우저 확인 대기 — 미확인: 미실행
+- [ ] 기본 제외 인원 관리: 이름 칩·x 해제·구성원 추가 `AppCombobox`(이름·부서·이메일 검색, 고르면 바로 추가하고 입력 비움), 칩 여러 줄 흐름, 390 폭에서 목록이 화면 안 — 코드 완료, 브라우저 확인 대기 — 미확인: `/admin/excluded` 직접 진입만 확인, 추가·해제는 못 누름
+- [ ] 부서·팀 관리(`/admin/org`): 부서 행 ↑↓·케밥(이름 수정·팀 추가·삭제), 팀 칩 수정·삭제, 인원 수, 삭제 거부 알림, 변경 후 사용자 표·누구랑 먹지? 즉시 반영 — 코드 완료(`test/org.test.js`). 스크래치 서버에서 이름 수정·순서 이동·삭제 거부 문구·390 레이아웃·누구랑 먹지? 반영 확인, 부서 추가·팀 추가·팀 이름 수정·팀 삭제 버튼은 못 누름
+- [ ] 부서·팀 콤보박스 `AppCombobox`(사용자 [수정]·사전 등록 폼): 모달 위로 뜨고 잘리지 않음, 열면 전체 목록·입력하면 거르기, "새로 추가", 팀 목록이 고른 부서를 따름, 고르지 않고 벗어나면 되돌림, 390 폭에서 화면 안 — 코드 완료(거르기·Enter 판정은 `test/app-select.test.js`). 스크래치 서버에서 위 항목 확인, 키보드(↑↓·Esc·x 버튼)·한글 조합 Enter 는 못 봄
+- [ ] 메뉴별 주소(`/`, `/wheel`, `/lunch-mate`, `/hall-of-fame`, `/mypage`, `/admin`, `/admin/org`, `/admin/excluded`): 직접 진입·새로고침·뒤로/앞으로 가기, 비관리자 `/admin`·`/admin/*` 진입 시 `/` — 코드 완료(서버 라우트 테스트 통과, `/admin/없는것` 404). 관리자 탭 경로의 직접 진입·뒤로 가기·←→ 는 스크래치 서버에서 확인, 나머지 메뉴 경로·비관리자 진입은 미실행
 - [ ] 파비콘(`web/assets/`, 헤더 로고 그릇 아이콘): 로그인·대기·처리방침·앱 화면 탭에 표시, 16px 에서 알아볼 수 있음, iOS 홈 화면 아이콘(`test/e2e.test.js` 에서 경로·인증 없음·경로 탐색 확인) — 코드 완료, 브라우저 확인 대기
 - [ ] 프로필 사진: 헤더·마이페이지·누구랑 먹지?·명예의 전당에 Google 사진 또는 기본 아바타(이니셜 없음), 깨진 사진 폴백, 결과 이미지 캡처의 아바타 — 코드 완료, 브라우저 확인 대기 — 미확인: 기본 아바타 표시만 봄, Google 사진·깨진 사진 폴백은 못 봄
 - [x] ModalTutorial·ModalAlert·토스트, 로딩 문구 (Playwright 1440·1280·390. 390 폭에서 토스트 "결과 이미지 클립보드 복사 완료" 가 두 줄로 접힘은 레거시 동일)
 
 ## 5. 테스트 (`node:test`, 임시 DB 파일)
 
-- [x] 시드 변환 단위: 날짜(오전/오후 12시 포함), 가격, 불리언, CSV 따옴표·개행, 부서 변환
+- [x] 시드 변환 단위: 날짜(오전/오후 12시 포함), 가격, 불리언, CSV 따옴표·개행, 부서·팀 변환(게스트 `본부/팀` 분리, 가짜 픽스처)
+- [x] 부서·팀(`test/org.test.js`·`test/admin-users.test.js`): FK, CRUD·MEMBER 거부, 중복·`/`·길이, 소속 인원 있으면 삭제 거부, 이름 변경 후 합친 문자열, 순서 이동, 팀-부서 불일치, 이름으로 생성(거부 시 생성 안 함). 콤보박스 순수 함수(`test/app-select.test.js`), 부서 정렬(`test/department-order.test.js`)
 - [x] 인증: state 위조·만료 거부, 시드 사용자 즉시 승인, 미등록 이메일 PENDING(세션 없음), 이메일 미검증 거부, 슈퍼관리자 부트스트랩, 비활성화 시 세션 폐기
 - [x] 기동 거부: 프로덕션 + Fake / 제공자 0개 / 짧은 `APP_SECRET`
 - [x] Origin 불일치 RPC 403, 세션 없는 RPC 401
 - [x] 권한: 남의 리뷰 수정 거부(ADMIN 포함), ADMIN 리뷰 삭제 허용, MEMBER의 관리자 RPC 전부 거부
 - [x] 사용자 관리(`test/admin-users.test.js`): 등급 규칙(ADMIN→SUPER_ADMIN 3종 거부, ADMIN·MEMBER 허용, SUPER_ADMIN 부여 거부/허용), 본인·env 보호, `manageable`·`editable`, env 부여만(재적용 후 앱 부여 유지), 프로필 수정 검증, 소프트 삭제(세션 소멸·기록 보존·재로그인 PENDING), 사전 등록(즉시 세션·중복·역할 상한·MEMBER 거부·이름 규칙), GUEST 종료일(필수·과거 거부·당일 유효/다음 날 만료·세션·로그인 expired·일일 비활성화·연장 재승인·역할 변경 시 삭제·종료일 없는 시드 게스트 지정/연장/과거 거부·게스트 사전 등록 종료일), 재승인 강등, 명예의 전당 게스트·탈퇴자 이름, 프로필 사진 저장·아바타 라우트, 본인 이름 수정
-- [x] 리뷰 작성자 이메일 비공개(본인만, ADMIN 포함), 메뉴 경로 200/302/404·프론트 목록 일치, 조립된 index 의 버전 = package.json
+- [x] 리뷰 작성자 이메일 비공개(본인만, ADMIN 포함), 메뉴 경로 200/302/404(`/admin/org`·`/admin/excluded` 포함)·프론트 목록(`VIEW_PATHS`·`ADMIN_TAB_PATHS`) 일치, 조립된 index 의 버전 = package.json
 - [x] 메뉴 덮어쓰기(덮어쓰기·soft delete·삽입, `created_by` 보존)와 평균가
 - [x] 찜 토글, 튜토리얼 upsert, 명예의 전당 점수·정렬 스모크
 - [x] 서버 E2E: Fake 로그인 → `GET /` HTML에 GAS include 태그(`<?!=`)가 남지 않음 → RPC 왕복
@@ -133,7 +136,7 @@
 - [ ] 일반 구성원 1명 Google 로그인 → 기존 리뷰·찜·티어가 보임
 - [ ] 시드에 없는 Google 계정 로그인 → PENDING → 관리자 승인 → 재로그인
 - [ ] 사전 계정 등록한 이메일로 Google 로그인 → 승인 대기 없이 바로 진입
-- [ ] 관리자 설정에서 사용자 변경(사전 등록·승인·거절·비활성화·다시 승인·삭제·역할·이름/부서, 마이페이지 본인 이름) 후 새로고침 없이 누구랑 먹지? 명단·기본 제외 칩에 반영, 기존 체크 유지·새 사람은 선택(기본 제외면 해제)·사라진 사람은 빠짐, 이미 나온 조 편성 결과는 그대로 — 스크래치 서버에서 사전 등록 → 누구랑 먹지? 명단·선택 확인함. 다른 사람 브라우저는 새로고침 때 반영
+- [ ] 관리자 설정에서 사용자 변경(사전 등록·승인·거절·비활성화·다시 승인·삭제·역할·이름/부서·팀, 부서·팀 관리, 마이페이지 본인 이름) 후 새로고침 없이 누구랑 먹지? 명단·기본 제외 칩에 반영, 기존 체크 유지·새 사람은 선택(기본 제외면 해제)·사라진 사람은 빠짐, 이미 나온 조 편성 결과는 그대로 — 스크래치 서버에서 사전 등록 → 누구랑 먹지? 명단·선택 확인함. 다른 사람 브라우저는 새로고침 때 반영
 - [ ] 시드 게스트("종료일 미지정" 버튼 또는 [수정])에 종료일 지정·연장 → 목록 반영
 - [ ] 레거시 대비 표본 비교: 식당 수(활성 88), 식당 5곳의 메뉴·평균가·리뷰 수·찜 수, 명예의 전당 Top 3(평점은 design 6장의 25곳 차이 감안)
 - [ ] 누구랑 먹지? 부서 그룹·제외자 기본 해제·조 편성·이미지 복사

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.2  
-**최근작성일:** 2026.12.10 11:00:08  
+**버전:** Draft 0.3  
+**최근작성일:** 2026.12.10 11:04:32  
 **관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -11,11 +11,11 @@
 
 ## 1. 개요
 
-레거시 GAS 웹앱을 기능 변경 없이 자체 호스팅으로 옮긴다. 사용자 40명 내외의 사내 서비스다.
+레거시 GAS 웹앱을 자체 호스팅으로 옮겼다. 처음에는 기능 변경 없이 옮기고, 이후 추가·변경한 기능은 5장과 policy 의 "변경" 표시로 구분한다. 사용자 40명 내외의 사내 서비스다.
 
 - 단일 저장소, 단일 Node 프로세스, 단일 컨테이너. Node 서버 1개가 RPC API와 프론트 HTML을 같이 서빙한다.
 - DB는 SQLite 파일 1개(`/data/app.db`, 볼륨 마운트).
-- 프론트는 레거시 HTML/JS를 그대로 복사하고, `google.script.run` 을 `fetch` 로 바꾸는 shim 하나만 추가한다. 로그아웃, 가입 승인 섹션, 리뷰 본문 XSS 수정 세 곳 외에는 고치지 않는다(5장).
+- 프론트는 레거시 HTML/JS를 그대로 복사하고, `google.script.run` 을 `fetch` 로 바꾸는 shim 을 추가한다. 처음 수정은 로그아웃·관리자 섹션·리뷰 본문 XSS 세 곳이었고, 이후 관리자 설정 화면·메뉴별 주소·공통 컴포넌트(`AppSelect`·`AppMenu`·`AppCombobox`) 등이 늘었다(5장).
 - 인증은 GWS 세션 대신 Google OAuth 간편로그인 + 관리자 승인제다(구성원은 회사 Google 계정, 게스트는 개인 Google 계정). 구조는 `wangbijib-rms-api` 의 인증 모듈을 축소해 재사용한다(4장).
 - 외부 노출은 회사 DNS(DNSZi)의 서브도메인 A 레코드 → 서버(AWS EC2) 공인 IP, 같은 compose 의 Caddy 컨테이너가 Let's Encrypt 인증서로 HTTPS 를 끝내고 앱으로 프록시한다(9장).
 
@@ -51,7 +51,7 @@
 | (신규) `apiUpdateMyProfile({name})` | 추가 | 로그인 | 본인 이름만 변경(userId 인자 없음). 제어문자·줄바꿈 제거, trim, 빈 값 거부, 50자 이하. 부서·역할은 본인이 바꿀 수 없다. `{name}` |
 | `apiGetExcludedEmails` | 이식 | 로그인 | 이메일 배열. `loadData` 에서 전원이 호출하므로 읽기는 모두 허용 |
 | `apiSaveExcludedEmails(emails)` | 이식+보강 | ADMIN | 전체 교체(트랜잭션) |
-| `apiGetRestaurants` | 이식 | 로그인 | 8.1 참고. `rate`·`like_count`·`review_count` 는 조회 시 계산 |
+| `apiGetRestaurants` | 이식 | 로그인 | 8.2 참고. `rate`·`like_count`·`review_count` 는 조회 시 계산 |
 | `apiAddRestaurant(form)` | 이식 | 로그인 | 식당 + 메뉴를 한 트랜잭션으로 저장, `created_by` 는 세션 이메일 |
 | `apiUpdateRestaurant(form)` | 이식 | 로그인 | 메뉴 덮어쓰기 전략 유지(policy 3.2) |
 | `apiDeleteRestaurant(id)` | 이식 | 로그인 | `enabled=0` |
@@ -66,11 +66,11 @@
 | `apiGetMyTutorials` | 이식 | 로그인 | dismissed feature 키 배열 |
 | `apiDismissTutorial(feature)` | 이식 | 로그인 | upsert, `{feature}` |
 | `apiGetHallOfFame` | 이식+보강 | 로그인 | `HallOfFameService.js` 계산식 그대로. `users[]` 에 `users` 테이블(상태 무관, DELETED 포함)에서 `name`·`department`·`isGuest`·`inactive`(APPROVED 아님)·`thumbnailPhotoUrl` 을 붙인다. `users` 에 없는 이메일은 이 필드가 없다 |
-| (신규) `apiAdminListUsers` | 추가 | ADMIN | `[{id,email,name,department,department_id,team_id,dept,team,status,role,provider,last_login_at,expires_on,created_at,manageable,editable}]`. DELETED 제외. `manageable` = 역할·상태 변경·삭제 가능, `editable` = 이름·부서 수정 가능(policy 2.1 규칙을 서버가 계산) |
+| (신규) `apiAdminListUsers` | 추가 | ADMIN | `[{id,email,name,department,department_id,team_id,dept,team,status,role,provider,last_login_at,expires_on,created_at,manageable,editable}]`. DELETED 제외. `manageable` = 역할·상태 변경·삭제 가능, `editable` = 이름·부서·팀 수정 가능(policy 2.1 규칙을 서버가 계산) |
 | (신규) `apiAdminSetUserStatus(userId, status, role?, expiresOn?)` | 추가 | ADMIN | `status` ∈ `APPROVED`·`REJECTED`·`DISABLED`. policy 2.1 관리 규칙. 승인 시 `role`·`expiresOn` 을 함께 지정할 수 있다(없으면 ADMIN 이상은 MEMBER 로, GUEST 는 그대로이며 기존 종료일 재검사). 승인 외 상태로 바꾸면 세션 전부 폐기 |
 | (신규) `apiAdminSetUserRole(userId, role, expiresOn?)` | 추가 | ADMIN | 관리 규칙 + 새 역할도 행위자 이하. GUEST 는 `expiresOn`(YYYY-MM-DD, 오늘 KST 이후) 필수, 다른 역할은 종료일을 지운다. APPROVED 사용자만. 세션 유지(요청마다 DB role 을 읽음) |
 | (신규) `apiAdminUpdateUser(userId, {name, department_id?, department_name?, team_id?, team_name?})` | 추가 | ADMIN | 이름은 trim, 빈 값 거부, 50자 이하. 부서·팀은 id 가 우선, 없으면 이름으로 찾고 없으면 같은 트랜잭션에서 만든다(policy 2.3 이름 규칙). 팀은 그 부서의 팀이어야 하고, 둘 다 비우면 미지정. 본인·환경 설정 최고 관리자도 허용, 대상 역할이 행위자 이하일 때만 |
-| (신규) `apiAdminDeleteUser(userId)` | 추가 | ADMIN | 관리 규칙. 소프트 삭제: `status='DELETED'`, 로그인 정보(`provider_user_id`·`slack_id`·`photo_url`·`approved_*`·`last_login_at`·`expires_on`) 비움, 세션 폐기, `excluded` 의 같은 이메일 삭제. id·이메일·이름·부서와 작성 데이터는 남는다 |
+| (신규) `apiAdminDeleteUser(userId)` | 추가 | ADMIN | 관리 규칙. 소프트 삭제: `status='DELETED'`, 로그인 정보(`provider_user_id`·`slack_id`·`photo_url`·`approved_*`·`last_login_at`·`expires_on`) 비움, 세션 폐기, `excluded` 의 같은 이메일 삭제. id·이메일·이름·부서·팀과 작성 데이터는 남는다 |
 | (신규) `apiAdminPreapproveUser({email, name?, department_id?, department_name?, team_id?, team_name?, role?, expires_on?})` | 추가 | ADMIN | 사전 계정 등록. `status='APPROVED'` 행을 미리 만든다(시드 사용자와 같은 방식). 이미 있으면 "이미 등록된 사용자입니다.", DELETED 행이면 되살린다. 이름을 비우면 이메일 앞부분을 넣고 첫 로그인 때 Google 이름으로 바꾼다. 부서·팀은 `apiAdminUpdateUser` 와 같은 규칙(비우면 미지정), 역할 기본 MEMBER(행위자 이하, GUEST 면 종료일 필수) |
 | (신규) `apiAdminListOrg()` | 추가 | ADMIN | `[{id,name,sort_order,member_count,teams:[{id,name,member_count}]}]`, `sort_order` 순, 팀은 이름 순. `member_count` 는 DELETED 가 아닌 사용자 수 |
 | (신규) `apiAdminSaveDepartment({id?, name})` | 추가 | ADMIN | id 가 없으면 추가(맨 뒤 `sort_order`), 있으면 이름 변경. 이름 규칙·중복 거부("이미 있는 부서 이름입니다.") |
@@ -100,6 +100,7 @@
 | `guest` | `users` (`role='GUEST'`, `expires_on` NULL) | 레거시 id 유지. 종료일은 관리자가 나중에 지정(policy 1.3) |
 | `excluded` | `excluded` | 그대로 |
 | (GWS 디렉토리) `slack-*-members.csv` | `users` | 7장 시드 참고 |
+| members `부서`·`팀`, guest `department` | `departments`·`teams` | 신규. 이름으로 찾고 없으면 만든다(7장) |
 | — | `sessions` | 신규 |
 
 ### 2.3 GWS 의존 지점 → 대체
@@ -125,7 +126,7 @@
 
 ```
 lululala-lunch-mate-self-host/
-├── server.js                 # http 서버: 라우팅(메뉴 경로 VIEW_PATHS), 정적 HTML, RPC 디스패치, /avatar, 일일 타이머(백업·게스트 만료·세션 정리)
+├── server.js                 # http 서버: 라우팅(메뉴 경로 VIEW_PATHS), 정적 HTML, RPC 디스패치, /avatar, /assets·/favicon.ico, /healthz, 일일 타이머(백업·게스트 만료·세션 정리)
 ├── src/
 │   ├── env.js                # env 로드·검증(프로덕션 기동 거부 규칙 포함)
 │   ├── db.js                 # node:sqlite 열기, PRAGMA, schema.sql 적용, tx() 헬퍼
@@ -137,7 +138,7 @@ lululala-lunch-mate-self-host/
 │   │   ├── cookies.js        # parseCookies/serializeCookie (wangbijib 그대로)
 │   │   ├── session.js        # 세션 생성·조회·폐기·만료 정리, 역할 비교, 게스트 종료일(KST)
 │   │   └── routes.js         # /login /auth/:provider /auth/callback/:provider /auth/logout /pending /privacy
-│   └── services/             # 레거시 *Service.js 와 1:1
+│   └── services/             # 레거시 *Service.js 와 1:1 (org.js 는 신규)
 │       ├── index.js          # { apiXxx: handler } 맵 + 권한 표시
 │       ├── util.js           # 레거시 Util.response 형태(ok/fail), 이메일 정규화
 │       ├── admin.js  org.js(부서·팀)  user.js  restaurant.js  menu.js
@@ -176,7 +177,7 @@ lululala-lunch-mate-self-host/
 | `infra/http/cookies.ts` | `src/auth/cookies.js` | 그대로 |
 | `infra/http/csrf.ts` | `server.js` 내 `assertSameOrigin(req)` | 같은 규칙(Origin, 없으면 Referer, 둘 다 없으면 거부). Fastify 대신 `node:http` req |
 | `modules/auth/session.ts` | `src/auth/session.js` | 토큰 32바이트 → SHA-256 해시 저장, 슬라이딩 7일 / 절대 30일, 폐기. 지점(branch)·provider 목록 조회는 제거 |
-| `modules/auth/guard.ts` | `src/auth/session.js` | `hasRole`(순서 비교 MEMBER < ADMIN < SUPER_ADMIN), `isSuperAdmin` 만. 지점 권한 제거 |
+| `modules/auth/guard.ts` | `src/auth/session.js` | `hasRole`(순서 비교 GUEST < MEMBER < ADMIN < SUPER_ADMIN), `isSuperAdmin` 만. 지점 권한 제거 |
 | `modules/auth/service.ts` (`completeOAuthLogin`, L70~195) | `src/auth/routes.js` | 부트스트랩 관리자·PENDING 생성 흐름. `user_oauth_accounts` 테이블과 감사 로그는 제거 |
 | `modules/auth/routes.ts` (L50~240, L320~350) | `src/auth/routes.js` | 쿠키 속성, state 쿠키 발급·대조·삭제, 로그아웃. SPA용 JSON 왕복 대신 서버 302 리다이렉트 |
 | `infra/db/schema/admin.ts` | `src/schema.sql` | 역할·상태 값 이름과 CHECK 제약 |
@@ -205,7 +206,7 @@ GET /auth/callback/:provider?code&state
   3. email 이 없거나 emailVerified=false → 302 /pending?reason=no_email
   4. users 에서 email 로 조회
      - 없음: SUPER_ADMIN_EMAILS 에 있으면 APPROVED·SUPER_ADMIN 으로, 아니면 PENDING·MEMBER 로 생성
-             (name = profile.name, department = 'Not Assigned')
+             (name = profile.name, department_id·team_id = NULL → 화면 'Not Assigned')
      - 있음: provider, provider_user_id, photo_url, last_login_at 갱신. DELETED 면 PENDING·MEMBER 로 되돌림.
              첫 로그인(last_login_at NULL)이고 이름이 이메일 앞부분(사전 등록 시 이름 비움)이면 Google 이름으로 교체
   5. status != APPROVED → 302 /pending?reason=<status 소문자>, 종료일 지난 GUEST → reason=expired  (세션 발급 안 함)
@@ -286,7 +287,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 </script>
 ```
 
-5. 레거시 HTML 수정 지점. 처음에는 아래 세 곳뿐이었고, 이후 사용자 관리·화면 경로 작업으로 8~10번이 늘었다. 세 번째는 `formatReviewComment` 가 출력 전체를 HTML 이스케이프하는 것이다(URL 은 원문에서 찾아 따로 이스케이프, 저장형 XSS 차단, policy 3.8).
+5. 레거시 HTML 수정 지점. 처음에는 아래 세 곳뿐이었고, 이후 사용자 관리·화면 경로·공통 컴포넌트 작업으로 8~15번이 늘었다. 세 번째는 `formatReviewComment` 가 출력 전체를 HTML 이스케이프하는 것이다(URL 은 원문에서 찾아 따로 이스케이프, 저장형 XSS 차단, policy 3.8).
    - `LayoutHeader.html` 프로필 영역에 로그아웃 버튼(`<form method="post" action="/auth/logout">`).
    - 관리자 설정은 마이페이지에서 분리했다(8번).
 6. `ModalRestaurant.html` 의 "구글 시트" 복구 안내 링크 2곳(L342, L415)은 문구를 "관리자에게 문의"로 바꾼다.
@@ -295,14 +296,14 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
    - 사용자 관리: [사전 계정 등록] 버튼, 승인 대기 목록([승인] → 승인 폼에서 역할·종료일 선택, [거절]), 전체 사용자 표(이름·이메일·부서·팀·역할·상태·종료일·관리). `manageable` 행만 역할 드롭다운(`AppSelect`, 자기 역할 이하). 관리 열은 케밥(⋮) 버튼 하나(`AppMenu`)이고 메뉴에는 그 행에서 가능한 것만 나온다: [수정](`editable`, 이름·부서·팀, 관리 가능하면 역할·종료일), [비활성화]/[다시 승인]/[승인](`manageable`, 상태에 따라), 구분선 아래 빨간 [삭제](`manageable`, 확인창 "작성한 리뷰는 남습니다"). 할 수 있는 것이 없는 행에는 케밥을 그리지 않는다(`adminUserActions`). 승인 대기 표의 [승인]/[거절] 은 버튼 그대로. 승인·수정·사전 등록은 `ModalAlert` 와 같은 틀의 작은 폼 하나를 모드만 바꿔 쓴다. 부서·팀은 `AppCombobox`(옵션은 `apiAdminListOrg`, 팀 옵션은 고른 부서의 팀, 부서를 바꿔 팀이 그 부서에 없으면 팀을 비움, 목록에 없는 이름은 "새로 추가" 로 보내 서버가 만든다), GUEST 를 고르면 `<input type="date">` 종료일이 필수로 나온다. GUEST 종료일이 없으면 "종료일 미지정"(빨강), 7일 이내면 주황으로 표시.
    - 부서·팀 관리: 부서 행(이름·인원 수·↑↓·케밥[이름 수정, 팀 추가, 삭제]) 아래에 팀 칩(이름·인원 수·수정·삭제). 추가·이름 수정은 `ModalAlert` 틀의 작은 폼, 삭제는 확인창. 소속 인원이 있으면 서버 메시지("소속 인원 N명을 먼저 …")를 알림으로 보인다. 변경이 성공하면 조직 목록·관리자 사용자 표·`allUsers`(`refreshAllUsers`)를 다시 받는다.
    - 기본 제외 인원 관리: 저장은 그대로 이메일 기준(`apiSaveExcludedEmails`, 추가·해제 즉시 저장 + 실패 시 롤백)이고 화면만 바꿨다. 이름 칩(`allUsers` 에서 이메일로 찾음, `title` 에 이메일, 동명이인은 이메일 앞부분 덧붙임, 목록에 없는 이메일은 흐린 칩) + x 버튼(`aria-label="<이름> 제외 해제"`), `AppCombobox`(`allowCreate=false`, 옵션 `{value: 이메일, label: 이름, sub: '부서 · 이메일'}`, 이름·부서·이메일 부분 일치, 고르면 바로 추가하고 입력을 비움). 레거시의 이메일 직접 입력과 해제 확인창은 없앴다.
-   - 레거시 "관리자 이메일 설정"·"게스트 관리" 섹션과 그 상태·함수는 삭제했다. 데이터는 화면 진입 시(`currentTab === 'admin'`) `apiAdminListUsers` 로 불러온다.
+   - 레거시 "관리자 이메일 설정"·"게스트 관리" 섹션과 그 상태·함수는 삭제했다. 데이터는 화면 진입 시(`currentTab === 'admin'`) `apiAdminListUsers`·`apiAdminListOrg` 로 불러온다.
 9. 명예의 전당: `hofUsers` 가 서버가 붙인 `name`·`department`·`thumbnailPhotoUrl` 을 우선 쓰고 `allUsers` 매칭은 폴백으로만 쓴다. 게스트 제외 필터를 없앴고, 이름을 알 수 없는 작성자만 빠진다. `inactive` 면 이름 옆에 작게 "(탈퇴)" (`ViewHallOfFame.html` 3곳).
 10. 메뉴 경로: `javascript.html` 의 `VIEW_PATHS`(`list` `/`, `wheel` `/wheel`, `lunchmate` `/lunch-mate`, `halloffame` `/hall-of-fame`, `mypage` `/mypage`, `admin` `/admin`) + 관리자 탭 `ADMIN_TAB_PATHS`(`users` `/admin`, `org` `/admin/org`, `excluded` `/admin/excluded`). 최초 로드 시 `location.pathname` 으로 `currentTab` 을 정하고, `currentTab`·`adminTab` 에 건 watch 하나가 `history.pushState`(같은 경로면 생략), `popstate` 가 복원한다. 관리자가 아닌 사용자가 `/admin` 으로 들어오면 사용자 정보를 받은 뒤 `/` 로 바꾼다. 로그인 후에는 원래 경로가 아니라 `/` 로 간다. 화면 안 상태(마이페이지 하위 탭, 모달)는 경로로 만들지 않는다.
 11. 프로필 사진: 템플릿은 고치지 않았다. 서버가 `profileUrl`·`thumbnailPhotoUrl` 을 항상 채우고(2.3), 깨진 Google 사진은 `javascript.html` 맨 앞의 전역 `error` 리스너가 처리한다.
-12. 공통 드롭다운 `web/AppSelect.html`(신규, `index.html` 의 `javascript` include 바로 앞에 include 한 줄, `createApp(...).component('AppSelect', AppSelect)`, 템플릿에서는 `<app-select>`). API: `v-model`, `options`(`[{value,label,class?}]` 또는 문자열 배열, `class` 는 라벨 배지 색), `disabled`, `placeholder`, `align`(`left`|`center`), `size`(`sm`|`md`). 목록은 `<Teleport to="body">` + `position: fixed`(z-index 10001, 모달 10000 위)로 버튼 아래(공간이 모자라면 위)에 띄우고 좌우는 뷰포트 안으로 맞춘다. 스크롤·리사이즈·바깥 클릭·Tab·Esc 로 닫는다. 키: Enter/Space/↓/↑ 열기, ↑↓·Home·End 이동, Enter/Space 선택. 포커스는 버튼에 두고 `aria-activedescendant` 로 항목을 가리킨다. 적용: 관리자 설정 표의 역할 드롭다운(가운데 정렬)과 사용자 폼의 역할 선택. 앱의 네이티브 `<select>` 는 이 둘뿐이었다.
-13a. 콤보박스 `web/AppCombobox.html`(신규, include 한 줄, `.component('AppCombobox', AppCombobox)`, 템플릿에서는 `<app-combobox>`). props: `v-model`, `options`(문자열 또는 `{value,label,sub}`), `placeholder`, `allowCreate`(기본 true), `maxlength`, `disabled`. `id`·`aria-label` 등은 입력에 붙는다. 열면 전체 목록, 입력하면 대소문자·공백 무시 부분 일치로 거르고, 같은 값이 없으면 맨 아래 주황 `"입력값" 새로 추가`(ph-plus). 고른(확정한) 값만 v-model 에 반영하고, 고르지 않고 벗어나면 원래 값으로 돌아간다. 빈 채로 Enter 또는 x 버튼이 지우기. 한글 조합 중 Enter 무시, Esc 는 목록만 닫고 모달로 전파하지 않는다. 띄우기는 `useAppPopup`·`appPopupPlace`·`appPopupKey`·`appPopupStyle` 공용(모달 위, 잘리지 않음). ARIA: `role=combobox`·`aria-expanded`·`aria-controls`·`aria-autocomplete=list`·`listbox`/`option`·`aria-activedescendant`. 거르기·Enter 판정은 순수 함수(`appComboRows`·`appComboEnter`)로 테스트한다.
+12. 공통 드롭다운 `web/AppSelect.html`(신규, `index.html` 의 `gas-shim` 다음·`javascript` 앞에 include 한 줄. 순서는 `AppSelect` → `AppMenu` → `AppCombobox` → `department-order` → `javascript`, `createApp(...).component('AppSelect', AppSelect)`, 템플릿에서는 `<app-select>`). API: `v-model`, `options`(`[{value,label,class?}]` 또는 문자열 배열, `class` 는 라벨 배지 색), `disabled`, `placeholder`, `align`(`left`|`center`), `size`(`sm`|`md`). 목록은 `<Teleport to="body">` + `position: fixed`(z-index 10001, 모달 10000 위)로 버튼 아래(공간이 모자라면 위)에 띄우고 좌우는 뷰포트 안으로 맞춘다. 스크롤·리사이즈·바깥 클릭·Tab·Esc 로 닫는다. 키: Enter/Space/↓/↑ 열기, ↑↓·Home·End 이동, Enter/Space 선택. 포커스는 버튼에 두고 `aria-activedescendant` 로 항목을 가리킨다. 적용: 관리자 설정 표의 역할 드롭다운(가운데 정렬)과 사용자 폼의 역할 선택. 앱의 네이티브 `<select>` 는 이 둘뿐이었다.
 13. 케밥 메뉴 `web/AppMenu.html`(신규, include 한 줄, `.component('AppMenu', AppMenu)`, 템플릿에서는 `<app-menu>`). props: `items`(`[{label, icon?, danger?, onSelect}]`), `label`(버튼 `aria-label`). 띄우기·닫기·키 처리는 `AppSelect.html` 의 `useAppPopup`·`appPopupPlace`·`appPopupKey` 를 같이 쓴다(복사 없음). 버튼 오른쪽 가장자리에 맞춰 왼쪽으로 펼친다(`align='right'`). `role="menu"`/`menuitem`, `danger` 항목 앞에 구분선. 목록 안 스크롤만 직접 맞추고(`scrollIntoView` 는 바깥 표까지 스크롤해 팝업을 닫으므로 쓰지 않음), 연 직후 200ms 안의 바깥 스크롤(반쯤 가려진 버튼을 누를 때 브라우저가 맞추는 스크롤)은 무시한다.
 14. 식당 리스트: 검색 및 필터는 항상 접힌 채 시작한다(레거시는 데스크톱에서 로딩 후 펼침). 바 전체가 `<h3><button aria-expanded aria-controls="list-filter-panel">` 이고, 접혀 있을 때 적용 중인 조건 수(`activeFilterCount`: 카테고리·태그·최소 별점·최대 가격·검색어·찜·내 리뷰·리뷰 대기)를 "N개 적용 중" 배지로 보인다. 결과 번호는 정렬·필터 결과 기준 전체 순번(`listRowNumber`), 범위는 `listRangeLabel` → `1–30 / 1,124개`(0개면 `0개`), 둘 다 `javascript.html` 맨 앞 `#list-range` 블록의 순수 함수. 데스크톱 표는 맨 앞 "No." 열(`grid-cols-[2.5rem_repeat(12,minmax(0,1fr))]`), 모바일 카드는 상호명 앞에 작게. 범위는 상단 페이지 바(데스크톱 왼쪽, 모바일 페이지 번호 아래). 필터 패널 안 "총 N개의 매장이 검색되었습니다" 는 레거시 그대로 둔다.
+15. 콤보박스 `web/AppCombobox.html`(신규, include 한 줄, `.component('AppCombobox', AppCombobox)`, 템플릿에서는 `<app-combobox>`). props: `v-model`, `options`(문자열 또는 `{value,label,sub}`), `placeholder`, `allowCreate`(기본 true), `maxlength`, `disabled`. `id`·`aria-label` 등은 입력에 붙는다. 열면 전체 목록, 입력하면 대소문자·공백 무시 부분 일치로 거르고, 같은 값이 없으면 맨 아래 주황 `"입력값" 새로 추가`(ph-plus). 고른(확정한) 값만 v-model 에 반영하고, 고르지 않고 벗어나면 원래 값으로 돌아간다. 빈 채로 Enter 또는 x 버튼이 지우기. 한글 조합 중 Enter 무시, Esc 는 목록만 닫고 모달로 전파하지 않는다. 띄우기는 `useAppPopup`·`appPopupPlace`·`appPopupKey`·`appPopupStyle` 공용(모달 위, 잘리지 않음). ARIA: `role=combobox`·`aria-expanded`·`aria-controls`·`aria-autocomplete=list`·`listbox`/`option`·`aria-activedescendant`. 거르기·Enter 판정은 순수 함수(`appComboRows`·`appComboEnter`)로 테스트한다.
 
 ### 5.1 UI 규칙
 
@@ -365,8 +366,8 @@ CREATE TABLE IF NOT EXISTS users (
   approved_by      TEXT REFERENCES users(id),
   approved_at      TEXT,
   last_login_at    TEXT,
-  expires_on       TEXT,                             -- GUEST 만: 마지막 이용일 YYYY-MM-DD(KST). NULL = 만료 없음(시드 게스트)
   photo_url        TEXT,                             -- Google 프로필 사진(https *.googleusercontent.com 만)
+  expires_on       TEXT,                             -- GUEST 만: 마지막 이용일 YYYY-MM-DD(KST). NULL = 만료 없음(시드 게스트)
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL
 );
@@ -572,9 +573,9 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 
 ## 10. 범위 밖
 
-- 별도 관리자 콘솔 앱(승인 화면은 기존 마이페이지 관리자 탭에 섹션으로만 추가)
+- 별도 관리자 콘솔 앱(관리는 같은 앱의 관리자 설정 화면 `/admin` 에서만)
 - 마이크로서비스·API/프론트 분리 배포
-- ORM, 마이그레이션 프레임워크(스키마는 `CREATE TABLE IF NOT EXISTS` 한 파일)
+- ORM, 마이그레이션 프레임워크(스키마는 `CREATE TABLE IF NOT EXISTS` 한 파일). 스키마가 바뀌면 로컬 DB 는 지우고 다시 시드한다. 운영 DB 가 생긴 뒤의 스키마 변경은 따로 이관 절차가 필요하다
 - CI 파이프라인
 - 다국어
 - OAuth 계정 연결(linking), 이메일 없는 계정 로그인
