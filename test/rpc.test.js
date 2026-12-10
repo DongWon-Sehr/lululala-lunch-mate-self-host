@@ -41,7 +41,7 @@ test('RPC body over 100KB → 413', async (t) => {
 test('apiGetCurrentUser / isAdmin for ADMIN and MEMBER', async (t) => {
   const { call } = await setup(t);
   const me = (await call('member', 'apiGetCurrentUser')).data;
-  assert.deepEqual(me, { email: 'member@example.com', profileUrl: me.profileUrl, isAdmin: false, role: 'MEMBER', name: me.name, department: 'Not Assigned' });
+  assert.deepEqual(me, { email: 'member@example.com', profileUrl: me.profileUrl, isAdmin: false, role: 'MEMBER', name: me.name, department: 'Not Assigned', dept: null, team: null });
   assert.match(me.profileUrl, /^\/avatar\/[\w-]+\.svg$/);
   assert.equal((await call('admin', 'apiGetCurrentUser')).data.isAdmin, true);
 });

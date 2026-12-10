@@ -15,8 +15,6 @@ export function loadEnv(src = process.env) {
     fakeEnabled: src.OAUTH_FAKE_ENABLED === 'true',
     backupDir: src.BACKUP_DIR || './data/backups',
     backupKeep: Number(src.BACKUP_KEEP || 14),
-    // 본부 표시 순서(쉼표 구분). 시드가 부서 공백을 지우므로 같은 방식으로 비교한다.
-    departmentOrder: (src.DEPARTMENT_ORDER || '').split(',').map((s) => s.replace(/\s/g, '')).filter(Boolean),
   };
   env.providers = [
     env.google.clientId && env.google.clientSecret && 'google',

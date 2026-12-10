@@ -18,8 +18,27 @@
       <p class="text-xs text-gray-500 animate-pulse font-bold">데이터를 불러오는 중...</p>
     </div>
 
+    <!-- Tabs: /admin, /admin/org, /admin/excluded (ADMIN_TAB_PATHS). Only the tab row scrolls sideways when narrow. -->
+    <div role="tablist" aria-label="관리자 설정" class="flex shadow-[inset_0_-1px_0_#e5e7eb] overflow-x-auto overflow-y-hidden custom-scrollbar whitespace-nowrap" @keydown="onAdminTabKeydown">
+      <button
+        v-for="[key, label] in ADMIN_TABS"
+        :key="key"
+        :id="'admin-tab-' + key"
+        type="button"
+        role="tab"
+        :aria-selected="adminTab === key ? 'true' : 'false'"
+        :aria-controls="'admin-panel-' + key"
+        :tabindex="adminTab === key ? 0 : -1"
+        @click="adminTab = key"
+        :class="['px-4 py-3 border-b-2 text-sm font-bold transition flex items-center gap-1 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-500', adminTab === key ? 'border-orange-500 text-orange-600' : 'border-transparent text-gray-500 hover:text-gray-700']"
+      >
+        {{ label }}
+        <span v-if="key === 'users' && pendingAdminUsers.length" class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-orange-100 text-orange-700">{{ pendingAdminUsers.length }}</span>
+      </button>
+    </div>
+
     <!-- User management -->
-    <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
+    <div v-show="adminTab === 'users'" id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users" class="bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
       <div class="flex items-center justify-between gap-2 mb-2">
         <h2 class="text-xl font-bold text-gray-800 whitespace-nowrap">사용자 관리</h2>
         <button
@@ -31,7 +50,7 @@
       <p class="text-sm text-gray-500 mb-4">가입 신청을 승인하고, 사용자의 역할·상태·정보를 관리합니다. 사전 등록한 이메일은 첫 로그인 때 승인 대기 없이 들어옵니다.</p>
 
       <h3 class="text-sm font-bold text-gray-700 mb-2">승인 대기 ({{ pendingAdminUsers.length }})</h3>
-      <div v-if="pendingAdminUsers.length > 0" class="overflow-x-auto border border-gray-100 rounded-xl mb-6">
+      <div v-if="pendingAdminUsers.length > 0" class="overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl mb-6">
         <table class="w-full text-sm text-center">
           <thead class="text-xs text-gray-700 bg-gray-50 uppercase border-b border-gray-100">
             <tr>
@@ -43,7 +62,9 @@
           </thead>
           <tbody>
             <tr v-for="user in pendingAdminUsers" :key="user.id" class="border-b last:border-0 border-gray-100">
-              <td class="align-middle px-4 py-3 font-medium whitespace-nowrap">{{ user.name }}</td>
+              <td class="align-middle px-4 py-3 font-medium whitespace-nowrap">
+                {{ user.name }}
+              </td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.email }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.provider }}</td>
               <td class="align-middle px-4 py-3">
@@ -60,25 +81,41 @@
         승인 대기 중인 사용자가 없습니다.
       </div>
 
-      <h3 class="text-sm font-bold text-gray-700 mb-2">전체 사용자 ({{ adminUsers.length }})</h3>
-      <div v-if="adminUsers.length > 0" class="overflow-x-auto border border-gray-100 rounded-xl max-h-96 overflow-y-auto">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <h3 class="text-sm font-bold text-gray-700 whitespace-nowrap">전체 사용자 ({{ listedAdminUsers.length }})</h3>
+        <div class="flex items-center gap-3">
+          <label class="flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer whitespace-nowrap">
+            <input type="checkbox" v-model="includeDeleted" class="accent-orange-500 w-4 h-4" />
+            삭제 포함
+          </label>
+          <label class="flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer whitespace-nowrap">
+            <input type="checkbox" v-model="includeRejected" class="accent-orange-500 w-4 h-4" />
+            거절 포함
+          </label>
+        </div>
+      </div>
+      <!-- No inner vertical scroll: the page scrolls. The header is not sticky (inside a horizontal scroller it could not stick to the page). -->
+      <div v-if="listedAdminUsers.length > 0" class="overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl">
         <table class="w-full text-sm text-center">
-          <thead class="text-xs text-gray-700 uppercase">
+          <thead class="text-xs text-gray-700 bg-gray-50 uppercase border-b border-gray-100">
             <tr>
-              <th class="align-middle sticky top-0 z-10 bg-gray-50 shadow-[inset_0_-1px_0_#f3f4f6] px-4 py-3 whitespace-nowrap">이름</th>
-              <th class="align-middle sticky top-0 z-10 bg-gray-50 shadow-[inset_0_-1px_0_#f3f4f6] px-4 py-3 whitespace-nowrap">이메일</th>
-              <th class="align-middle sticky top-0 z-10 bg-gray-50 shadow-[inset_0_-1px_0_#f3f4f6] px-4 py-3 whitespace-nowrap">부서</th>
-              <th class="align-middle sticky top-0 z-10 bg-gray-50 shadow-[inset_0_-1px_0_#f3f4f6] px-4 py-3 whitespace-nowrap">역할</th>
-              <th class="align-middle sticky top-0 z-10 bg-gray-50 shadow-[inset_0_-1px_0_#f3f4f6] px-4 py-3 whitespace-nowrap">상태</th>
-              <th class="align-middle sticky top-0 z-10 bg-gray-50 shadow-[inset_0_-1px_0_#f3f4f6] px-4 py-3 whitespace-nowrap">종료일</th>
-              <th class="align-middle sticky top-0 z-10 bg-gray-50 shadow-[inset_0_-1px_0_#f3f4f6] px-4 py-3 whitespace-nowrap">관리</th>
+              <th class="align-middle px-4 py-3 whitespace-nowrap" :aria-sort="appAriaSort(adminUserSort, 'name')"><app-sort-header v-model="adminUserSort" sort-key="name" label="이름"></app-sort-header></th>
+              <th class="align-middle px-4 py-3 whitespace-nowrap" :aria-sort="appAriaSort(adminUserSort, 'email')"><app-sort-header v-model="adminUserSort" sort-key="email" label="이메일"></app-sort-header></th>
+              <th class="align-middle px-4 py-3 whitespace-nowrap" :aria-sort="appAriaSort(adminUserSort, 'dept')"><app-sort-header v-model="adminUserSort" sort-key="dept" label="부서"></app-sort-header></th>
+              <th class="align-middle px-4 py-3 whitespace-nowrap" :aria-sort="appAriaSort(adminUserSort, 'team')"><app-sort-header v-model="adminUserSort" sort-key="team" label="팀"></app-sort-header></th>
+              <th class="align-middle px-4 py-3 whitespace-nowrap" :aria-sort="appAriaSort(adminUserSort, 'role')"><app-sort-header v-model="adminUserSort" sort-key="role" label="역할"></app-sort-header></th>
+              <th class="align-middle px-4 py-3 whitespace-nowrap" :aria-sort="appAriaSort(adminUserSort, 'status')"><app-sort-header v-model="adminUserSort" sort-key="status" label="상태"></app-sort-header></th>
+              <th class="align-middle px-4 py-3 whitespace-nowrap" :aria-sort="appAriaSort(adminUserSort, 'expires_on')"><app-sort-header v-model="adminUserSort" sort-key="expires_on" label="종료일"></app-sort-header></th>
+              <th class="align-middle px-4 py-3 whitespace-nowrap">관리</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="user in adminUsers" :key="user.id" class="border-b last:border-0 border-gray-100">
+            <!-- 삭제 행: 흐리게, 읽기 전용(역할 드롭다운·종료일 버튼·케밥 없음 — the server marks it not manageable/editable) -->
+            <tr v-for="user in sortedAdminUsers" :key="user.id" :class="['border-b last:border-0 border-gray-100', user.status === 'DELETED' ? 'opacity-50' : '']">
               <td class="align-middle px-4 py-3 font-medium whitespace-nowrap">{{ user.name }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.email }}</td>
-              <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.department }}</td>
+              <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.dept || 'Not Assigned' }}</td>
+              <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.team || '' }}</td>
               <td class="align-middle px-4 py-3 whitespace-nowrap">
                 <app-select
                   v-if="user.manageable && user.status === 'APPROVED'"
@@ -95,7 +132,7 @@
                 <span v-if="USER_STATUS_BADGES[user.status]" :class="['text-[10px] px-2 py-0.5 whitespace-nowrap', USER_STATUS_BADGES[user.status].class]">{{ USER_STATUS_BADGES[user.status].label }}</span>
               </td>
               <td class="align-middle px-4 py-3 whitespace-nowrap">
-                <template v-if="user.role === 'GUEST'">
+                <template v-if="user.role === 'GUEST' && user.status !== 'DELETED'">
                   <button v-if="user.manageable && user.status === 'APPROVED'" @click="openUserForm('edit', user)" title="종료일 지정·변경" :class="['text-xs whitespace-nowrap hover:underline', guestExpiryClass(user)]">{{ user.expires_on || '종료일 미지정' }}</button>
                   <span v-else :class="['text-xs', guestExpiryClass(user)]">{{ user.expires_on || '종료일 미지정' }}</span>
                 </template>
@@ -108,55 +145,65 @@
         </table>
       </div>
       <div v-else class="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-lg border border-dashed border-gray-200">
-        사용자 목록이 없습니다.
+        {{ adminUsers.length ? '조건에 맞는 사용자가 없습니다.' : '사용자 목록이 없습니다.' }}
+      </div>
+    </div>
+
+    <!-- 부서·팀 관리 -->
+    <div v-show="adminTab === 'org'" id="admin-panel-org" role="tabpanel" aria-labelledby="admin-tab-org" class="bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <h2 class="text-xl font-bold text-gray-800 whitespace-nowrap">부서·팀 관리</h2>
+        <button
+          @click="openOrgForm('dept')"
+          class="px-4 py-2 bg-orange-500 text-white font-bold rounded-lg hover:bg-orange-600 transition-colors text-sm whitespace-nowrap flex items-center justify-center gap-1">
+          <i class="ph-bold ph-plus"></i> 부서 추가
+        </button>
+      </div>
+      <p class="text-sm text-gray-500 mb-4">순서는 누구랑 먹지? 의 부서 순서입니다. 소속 인원이 있는 부서·팀은 삭제할 수 없습니다.</p>
+      <ul v-if="orgList.length > 0" class="divide-y divide-gray-100 border border-gray-100 rounded-xl">
+        <li v-for="(dept, i) in orgList" :key="dept.id" class="px-4 py-3">
+          <div class="flex items-center gap-2">
+            <span class="font-bold text-gray-800 truncate" :title="dept.name">{{ dept.name }}</span>
+            <span v-if="dept.is_dev" :class="['text-[10px] px-1.5 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span>
+            <span class="text-xs text-gray-400 whitespace-nowrap">{{ dept.member_count }}명</span>
+            <div class="ml-auto flex items-center">
+              <button type="button" @click="moveDepartment(dept, 'up')" :disabled="i === 0" :aria-label="dept.name + ' 위로'" title="위로"
+                class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent"><i class="ph ph-arrow-up"></i></button>
+              <button type="button" @click="moveDepartment(dept, 'down')" :disabled="i === orgList.length - 1" :aria-label="dept.name + ' 아래로'" title="아래로"
+                class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent"><i class="ph ph-arrow-down"></i></button>
+              <app-menu :items="deptMenu(dept)" :label="dept.name + ' 관리'"></app-menu>
+            </div>
+          </div>
+          <div v-if="dept.teams.length" class="flex flex-wrap gap-2 mt-2">
+            <span v-for="team in dept.teams" :key="team.id" class="px-2 py-1 rounded-lg text-xs flex items-center gap-1 border shadow-sm whitespace-nowrap bg-orange-50 text-orange-700 border-orange-100">
+              {{ team.name }}<span v-if="dept.is_dev || team.is_dev" :class="['text-[9px] px-1 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span><span class="text-[10px] text-gray-400">{{ team.member_count }}명</span>
+              <button type="button" @click="openOrgForm('team', team, dept)" :aria-label="team.name + ' 팀 수정'" class="ml-1 hover:text-gray-900"><i class="ph-bold ph-pencil-simple"></i></button>
+              <button type="button" @click="deleteTeam(team)" :aria-label="team.name + ' 팀 삭제'" class="hover:text-red-700"><i class="ph-bold ph-x"></i></button>
+            </span>
+          </div>
+        </li>
+      </ul>
+      <div v-else class="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-lg border border-dashed border-gray-200">
+        등록된 부서가 없습니다.
       </div>
     </div>
 
     <!-- Default excluded members management -->
-    <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
+    <div v-show="adminTab === 'excluded'" id="admin-panel-excluded" role="tabpanel" aria-labelledby="admin-tab-excluded" class="bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
       <h2 class="text-xl font-bold text-gray-800 mb-2">기본 제외 인원 관리</h2>
       <p class="text-sm text-gray-500 mb-4">조 편성 시 기본적으로 체크가 해제되어 있을 구성원을 고릅니다. 추가·해제는 바로 저장됩니다.</p>
 
-      <div class="relative mb-4">
+      <div class="mb-4">
         <label for="excluded-picker" class="block text-xs font-bold text-gray-700 mb-1">구성원 추가</label>
-        <input
+        <app-combobox
           id="excluded-picker"
-          type="text"
-          v-model="excludedQuery"
-          @keydown="onExcludedKeydown"
-          @focus="excludedPickerOpen = true"
-          @blur="excludedPickerOpen = false"
-          placeholder="이름 또는 이메일로 검색"
-          autocomplete="off"
-          role="combobox"
-          aria-controls="excluded-picker-list"
-          :aria-expanded="excludedPickerOpen && !!excludedQuery.trim()"
-          :aria-activedescendant="excludedCandidates[excludedActive] ? 'excluded-opt-' + excludedActive : undefined"
-          class="w-full p-2 border rounded text-sm focus:outline-none focus:border-orange-500"
-        />
-        <ul
-          v-if="excludedPickerOpen && excludedQuery.trim()"
-          id="excluded-picker-list"
-          role="listbox"
-          class="absolute left-0 right-0 top-full z-50 mt-1 bg-white border border-gray-200 rounded shadow-lg max-h-60 overflow-y-auto text-sm"
-        >
-          <li
-            v-for="(u, idx) in excludedCandidates"
-            :key="u.email"
-            :id="'excluded-opt-' + idx"
-            role="option"
-            :aria-selected="idx === excludedActive"
-            @mousedown.prevent="addExcludedUser(u)"
-            @mouseenter="excludedActive = idx"
-            :class="['px-3 py-2 cursor-pointer', idx === excludedActive ? 'bg-orange-50' : 'hover:bg-orange-50']"
-          >
-            <div class="truncate">{{ u.name }} · {{ u.department || 'Not Assigned' }}</div>
-            <div class="text-xs text-gray-400 truncate">{{ u.email }}</div>
-          </li>
-          <li v-if="excludedCandidates.length === 0" class="px-3 py-2 text-gray-400">일치하는 구성원이 없습니다</li>
-        </ul>
+          :model-value="excludedPick"
+          @update:model-value="addExcludedEmail"
+          :options="excludedOptions"
+          :allow-create="false"
+          placeholder="이름·부서·이메일로 검색"
+        ></app-combobox>
       </div>
-
       <div v-if="excludedChips.length > 0" class="flex flex-wrap gap-2">
         <span
           v-for="chip in excludedChips"
@@ -195,11 +242,11 @@
               <input type="text" v-model="userForm.name" maxlength="50" :placeholder="userForm.mode === 'preapprove' ? '비우면 첫 로그인 때 Google 이름' : ''" class="mt-1 w-full p-2 border rounded text-sm font-normal focus:outline-none focus:border-orange-500" />
             </label>
             <label class="block text-xs font-bold text-gray-700">부서
-              <input type="text" v-model="userForm.department" maxlength="50" list="admin-departments" :placeholder="userForm.mode === 'preapprove' ? '비우면 Not Assigned' : ''" class="mt-1 w-full p-2 border rounded text-sm font-normal focus:outline-none focus:border-orange-500" />
+              <app-combobox v-model="userForm.department" :options="deptNameOptions" maxlength="50" placeholder="비우면 Not Assigned" class="mt-1"></app-combobox>
             </label>
-            <datalist id="admin-departments">
-              <option v-for="d in adminDepartments" :key="d" :value="d"></option>
-            </datalist>
+            <label class="block text-xs font-bold text-gray-700">팀
+              <app-combobox v-model="userForm.team" :options="teamNameOptions" maxlength="50" :disabled="!userForm.department" :placeholder="userForm.department ? '없으면 비움' : '부서를 먼저 고르세요'" class="mt-1"></app-combobox>
+            </label>
           </template>
           <label v-if="userForm.roleEditable" class="block text-xs font-bold text-gray-700">역할
             <app-select v-model="userForm.role" :options="roleOptions" class="mt-1 w-full"></app-select>
@@ -224,6 +271,36 @@
           >
             취소
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 부서·팀 추가/수정 form: 이름 + 개발 조직 (same frame as ModalAlert) -->
+    <div
+      v-if="orgForm.visible"
+      class="fixed inset-0 bg-black bg-opacity-50 z-[10000] flex items-center justify-center p-4 backdrop-blur-sm animate-fade-in"
+    >
+      <div class="bg-white rounded-lg shadow-xl w-full max-w-sm overflow-hidden transform transition-all animate-scale-in">
+        <div class="p-6 space-y-3">
+          <h3 class="text-lg font-bold text-gray-900 mb-2 text-center">{{ orgForm.kind === 'dept' ? (orgForm.id ? '부서 수정' : '부서 추가') : (orgForm.id ? '팀 수정' : '팀 추가') }}</h3>
+          <p v-if="orgForm.kind === 'team'" class="text-sm text-gray-500 text-center">{{ orgForm.department_name }}</p>
+          <label class="block text-xs font-bold text-gray-700">이름
+            <input type="text" v-model="orgForm.name" maxlength="50" @keydown.enter="!$event.isComposing && submitOrgForm()" class="mt-1 w-full p-2 border rounded text-sm font-normal focus:outline-none focus:border-orange-500" />
+          </label>
+          <!-- 개발 조직: 누구랑 먹지? 개발/비개발 골고루 섞기의 기준. 부서가 개발이면 팀은 따라간다(팀 저장값은 그대로). -->
+          <label class="flex items-center gap-2 text-sm text-gray-700" :class="orgForm.kind === 'team' && orgForm.dept_is_dev ? 'opacity-60' : 'cursor-pointer'">
+            <input v-if="orgForm.kind === 'team' && orgForm.dept_is_dev" type="checkbox" checked disabled aria-describedby="org-dev-inherit" class="w-4 h-4 accent-orange-500" />
+            <input v-else type="checkbox" v-model="orgForm.is_dev" class="w-4 h-4 accent-orange-500" />
+            개발 조직
+          </label>
+          <p v-if="orgForm.kind === 'team' && orgForm.dept_is_dev" id="org-dev-inherit" class="text-xs text-gray-500">부서 설정을 따릅니다.</p>
+          <p v-else class="text-xs text-gray-500">{{ orgForm.kind === 'dept' ? '체크하면 이 부서의 모든 팀과 팀 미지정 인원이 개발로 분류됩니다.' : '체크하면 이 팀 인원이 개발로 분류됩니다.' }} 누구랑 먹지? 의 "개발/비개발 골고루" 기준입니다.</p>
+        </div>
+        <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse gap-2">
+          <button @click="submitOrgForm" :disabled="orgForm.saving" type="button"
+            class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-orange-500 text-base font-medium text-white hover:bg-orange-600 focus:outline-none sm:ml-3 sm:w-auto sm:text-sm disabled:opacity-50">저장</button>
+          <button @click="orgForm.visible = false" type="button"
+            class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm">취소</button>
         </div>
       </div>
     </div>

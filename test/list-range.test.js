@@ -22,3 +22,14 @@ test('range label: first, middle, last partial page, zero, thousands', () => {
   assert.equal(listRangeLabel(1, 30, 1124), '1–30 / 1,124개');
   assert.equal(listRangeLabel(38, 30, 1124), '1,111–1,124 / 1,124개');
 });
+
+test('member list reload keeps choices, drops gone people, selects new ones unless default-excluded', () => {
+  const merge = vm.runInNewContext(js.slice(js.indexOf('// #merge-selection'), js.indexOf('// #/merge-selection')) + '; mergeSelectedEmails');
+  const out = (...a) => [...merge(...a)].sort();
+  // a kept selected, b kept unselected (user unticked), c removed, d new, e new but default-excluded
+  assert.deepEqual(out(new Set(['a', 'c']), ['a', 'b', 'c'], ['a', 'b', 'd', 'e'], ['e']), ['a', 'd']);
+  // first load: everyone except excluded
+  assert.deepEqual(out(new Set(), [], ['a', 'b'], ['b']), ['a']);
+  // unchanged list: selection untouched
+  assert.deepEqual(out(new Set(['b']), ['a', 'b'], ['a', 'b'], []), ['b']);
+});

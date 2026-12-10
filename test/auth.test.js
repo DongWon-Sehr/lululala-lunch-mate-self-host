@@ -53,8 +53,8 @@ test('unknown email becomes PENDING without a session', async (t) => {
   const { res, session } = await app.login('stranger@example.com');
   assert.equal(res.headers.get('location'), '/pending?reason=pending');
   assert.equal(session, undefined);
-  const u = app.db.prepare(`SELECT status, role, department FROM users WHERE email = 'stranger@example.com'`).get();
-  assert.deepEqual({ ...u }, { status: 'PENDING', role: 'MEMBER', department: 'Not Assigned' });
+  const u = app.db.prepare(`SELECT status, role, department_id FROM users WHERE email = 'stranger@example.com'`).get();
+  assert.deepEqual({ ...u }, { status: 'PENDING', role: 'MEMBER', department_id: null });
   const page = await (await app.get('/pending?reason=pending')).text();
   assert.match(page, /관리자 승인 대기 중입니다/);
   assert.doesNotMatch(page, /가입이 거절되었습니다/);
@@ -134,8 +134,17 @@ test('login page renders only enabled providers', async (t) => {
   t.after(app.close);
   const html = await (await app.get('/login')).text();
   assert.match(html, /개발용 로그인\(Fake\)/);
-  assert.doesNotMatch(html, /Google로 로그인/);
+  assert.doesNotMatch(html, /href="\/auth\/google"|간편 로그인/);
   assert.equal((await app.get('/auth/google')).status, 404);
+});
+
+test('login page with Google: "간편 로그인" label, icon + "Google" button with an accessible name, no old hint', async (t) => {
+  const app = await startApp({ envOverrides: { GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' } });
+  t.after(app.close);
+  const html = await (await app.get('/login')).text();
+  assert.match(html, /간편 로그인/);
+  assert.match(html, /<a class="btn btn-google" href="\/auth\/google" aria-label="Google 계정으로 로그인">\s*<svg[^>]*aria-hidden="true"[\s\S]*?<\/svg>\s*Google\s*<\/a>/);
+  assert.doesNotMatch(html, /멤버 로그인|회사 Google 계정 사용/);
 });
 
 test('purgeExpiredSessions deletes expired and revoked sessions, keeps valid ones', () => {

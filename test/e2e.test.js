@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import http from 'node:http';
 import { VIEW_PATHS, assembleIndex } from '../server.js';
 import { addUser, startApp } from './helpers.js';
@@ -34,7 +34,7 @@ test('E2E: unauthenticated → /login, fake login → assembled index → RPC ro
 
   const res = await (await app.rpc('apiGetCurrentUser', [], session)).json();
   assert.match(res.data.profileUrl, /^\/avatar\/[\w-]+\.svg$/);
-  assert.deepEqual(res, { success: true, data: { email: 'member@example.com', profileUrl: res.data.profileUrl, isAdmin: false, role: 'MEMBER', name: 'member@example.com', department: 'Not Assigned' }, message: 'Success' });
+  assert.deepEqual(res, { success: true, data: { email: 'member@example.com', profileUrl: res.data.profileUrl, isAdmin: false, role: 'MEMBER', name: 'member@example.com', department: 'Not Assigned', dept: null, team: null }, message: 'Success' });
 });
 
 test('menu paths: index with a session, /login without; unknown paths 404; same list as the frontend', async (t) => {
@@ -51,10 +51,26 @@ test('menu paths: index with a session, /login without; unknown paths 404; same 
   }
   assert.equal((await app.get('/nope', session)).status, 404);
   assert.equal((await app.get('/wheel/', session)).status, 404);
+  assert.equal((await app.get('/admin/nope', session)).status, 404);
 
   const js = readFileSync(new URL('../web/javascript.html', import.meta.url), 'utf8');
-  const front = js.match(/const VIEW_PATHS = (\{[^}]+\});/)[1];
-  assert.deepEqual(Object.values(JSON.parse(front.replace(/(\w+):/g, '"$1":'))).sort(), [...VIEW_PATHS].sort());
+  const paths = (name) => Object.values(JSON.parse(js.match(new RegExp(`const ${name} = (\\{[^}]+\\});`))[1].replace(/(\w+):/g, '"$1":')));
+  assert.deepEqual([...new Set([...paths('VIEW_PATHS'), ...paths('ADMIN_TAB_PATHS')])].sort(), [...VIEW_PATHS].sort());
+});
+
+test('no legacy Google Sheet / Apps Script links left in web/ and src/', () => {
+  for (const dir of ['../web/', '../src/', '../src/auth/', '../src/services/']) {
+    for (const f of readdirSync(new URL(dir, import.meta.url)).filter((n) => /\.(html|js|sql)$/.test(n))) {
+      const text = readFileSync(new URL(dir + f, import.meta.url), 'utf8');
+      assert.doesNotMatch(text, /docs\.google\.com\/spreadsheets|script\.google\.com/, dir + f);
+    }
+  }
+});
+
+test('누구랑 먹지? dev mix uses the isDev flag, no department-name keywords left', () => {
+  const js = readFileSync(new URL('../web/javascript.html', import.meta.url), 'utf8');
+  assert.match(js, /if \(u\.isDev\) devs\.push\(u\)/);
+  assert.doesNotMatch(js, /devKeywords|'Solution Development'|includes\(k\)/);
 });
 
 test('missing web/index.html → GET / is 503 but server still serves RPC', async (t) => {
@@ -68,6 +84,9 @@ test('missing web/index.html → GET / is 503 but server still serves RPC', asyn
   addUser(app.db, { email: 'member@example.com' });
   const { session } = await app.login('member@example.com');
   assert.equal((await app.get('/', session)).status, 503);
+  // No error.html in this web dir either → short text even for a page request.
+  const page = await fetch(`${app.base}/`, { headers: { cookie: session, accept: 'text/html' } });
+  assert.deepEqual([page.status, await page.text()], [503, 'Service Unavailable']);
   assert.equal((await app.rpc('apiGetCurrentUser', [], session)).status, 200);
 });
 
@@ -118,4 +137,5 @@ test('assets: favicon without session, allow-list only, no traversal; favicon li
   const raw = (path) => new Promise((resolve) => http.get(app.base + path, (r) => { r.resume(); resolve(r.statusCode); }));
   for (const p of ['/assets/../package.json', '/assets/..%2fpackage.json', '/assets/%2e%2e/server.js']) assert.equal(await raw(p), 404, p);
   for (const p of ['/login', '/privacy', '/pending']) assert.match(await (await app.get(p)).text(), /<link rel="icon" type="image\/svg\+xml" href="\/assets\/favicon\.svg" \/>/, p);
+  for (const p of ['/login', '/pending']) assert.match(await (await app.get(p)).text(), /<img class="logo" src="\/assets\/favicon\.svg" alt="" width="60" height="60" \/>/, p);
 });

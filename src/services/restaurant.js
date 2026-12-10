@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { nowIso, tx } from '../db.js';
 import { calculateAveragePrice, updateMenus } from './menu.js';
-import { ok, thrown } from './util.js';
+import { parseMapEmbed } from '../mapEmbed.js';
+import { fail, ok, thrown } from './util.js';
 
 const SELECT = `
   SELECT r.*,
@@ -20,7 +21,7 @@ const toRestaurant = (r) => ({
   signature_menu: r.signature_menu,
   price: r.price,
   location: r.location,
-  mapUrl: '',
+  mapUrl: r.map_embed_url || '', // embed URL from "위치 정보 수정하기"; empty = map search by location/name
   rate: r.rate,
   like_count: r.like_count,
   review_count: r.review_count,
@@ -72,6 +73,16 @@ export function apiUpdateRestaurant({ db, user }, form) {
     );
   });
   return ok(toRestaurant(db.prepare(`${SELECT} WHERE r.id = ?`).get(String(form.id))), '식당 정보 수정 완료');
+}
+
+/** 위치 정보(지도 퍼가기 주소) 저장·삭제. Same permission as apiUpdateRestaurant (any signed-in user, policy 3.1). */
+export function apiUpdateRestaurantMap({ db }, id, input) {
+  const existing = db.prepare('SELECT id FROM restaurant WHERE id = ? AND enabled = 1').get(String(id ?? ''));
+  if (!existing) return fail('식당을 찾을 수 없습니다.');
+  const { url, error } = parseMapEmbed(input);
+  if (error) return fail(error);
+  db.prepare('UPDATE restaurant SET map_embed_url = ?, updated_at = ? WHERE id = ?').run(url || null, nowIso(), existing.id);
+  return ok(toRestaurant(db.prepare(`${SELECT} WHERE r.id = ?`).get(existing.id)), url ? '위치 정보를 저장했습니다.' : '위치 정보를 삭제했습니다.');
 }
 
 export function apiDeleteRestaurant({ db }, id) {

@@ -473,42 +473,23 @@
                   class="grid grid-cols-[2.5rem_repeat(12,minmax(0,1fr))] gap-2 p-3 bg-gray-100 font-bold text-sm text-gray-600 border-b relative z-10 text-center"
                 >
                   <div class="text-xs text-gray-400 flex items-center justify-center">No.</div>
-                  <div
-                    class="col-span-4 cursor-pointer hover:text-orange-600 flex items-center justify-center gap-1"
-                    @click="setSort('name')"
-                  >
-                    상호명 <i :class="getSortIcon('name')"></i>
+                  <div class="col-span-4 hover:text-orange-600 flex items-center justify-center">
+                    <app-sort-header v-model="listSort" sort-key="name" label="상호명"></app-sort-header>
                   </div>
-                  <div
-                    class="col-span-2 cursor-pointer hover:text-orange-600 flex items-center justify-center gap-1"
-                    @click="setSort('category')"
-                  >
-                    카테고리 <i :class="getSortIcon('category')"></i>
+                  <div class="col-span-2 hover:text-orange-600 flex items-center justify-center">
+                    <app-sort-header v-model="listSort" sort-key="category" label="카테고리"></app-sort-header>
                   </div>
-                  <div
-                    class="col-span-1 cursor-pointer hover:text-orange-600 flex items-center justify-center gap-1"
-                    @click="setSort('rate')"
-                  >
-                    평점 <i :class="getSortIcon('rate')"></i>
+                  <div class="col-span-1 hover:text-orange-600 flex items-center justify-center">
+                    <app-sort-header v-model="listSort" sort-key="rate" label="평점"></app-sort-header>
                   </div>
-                  <div
-                    class="col-span-1 cursor-pointer hover:text-orange-600 flex items-center justify-center gap-1"
-                    @click="setSort('review_count')"
-                  >
-                    리뷰수 <i :class="getSortIcon('review_count')"></i>
+                  <div class="col-span-1 hover:text-orange-600 flex items-center justify-center">
+                    <app-sort-header v-model="listSort" sort-key="review_count" label="리뷰수"></app-sort-header>
                   </div>
-                  <div
-                    class="col-span-1 cursor-pointer hover:text-red-500 flex items-center justify-center gap-1"
-                    @click="setSort('like_count')"
-                  >
-                    <i class="ph-fill ph-heart text-red-400"></i>
-                    <i :class="getSortIcon('like_count')"></i>
+                  <div class="col-span-1 hover:text-red-500 flex items-center justify-center">
+                    <app-sort-header v-model="listSort" sort-key="like_count"><i class="ph-fill ph-heart text-red-400" aria-label="찜"></i></app-sort-header>
                   </div>
-                  <div
-                    class="col-span-3 cursor-pointer hover:text-orange-600 flex items-center justify-center gap-1"
-                    @click="setSort('price')"
-                  >
-                    가격대 <i :class="getSortIcon('price')"></i>
+                  <div class="col-span-3 hover:text-orange-600 flex items-center justify-center">
+                    <app-sort-header v-model="listSort" sort-key="price" label="가격대"></app-sort-header>
                   </div>
                 </div>
 

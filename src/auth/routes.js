@@ -55,13 +55,14 @@ const FAVICON_LINKS =
   '<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />\n';
 
 /** Every HTML page goes through here, so the favicon links are added once for all of them. */
-export const sendHtml = (res, status, html) => {
+export const sendHtml = (res, status, html, extraHeaders = {}) => {
   // Anti-clickjacking: no one may frame our pages. Iframes the app itself embeds are unaffected.
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Frame-Options': 'DENY',
     'Content-Security-Policy': "frame-ancestors 'none'",
+    ...extraHeaders,
   });
   res.end(html.replace('</head>', FAVICON_LINKS + '</head>'));
 };
@@ -85,8 +86,8 @@ export function completeLogin(db, env, profile, now = new Date()) {
     } else {
       const sup = env.superAdminEmails.includes(profile.email);
       db.prepare(
-        `INSERT INTO users (id, email, name, department, status, role, provider, provider_user_id, photo_url, approved_at, last_login_at, created_at, updated_at)
-         VALUES (?, ?, ?, 'Not Assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO users (id, email, name, status, role, provider, provider_user_id, photo_url, approved_at, last_login_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         randomUUID(), profile.email, profile.name || profile.email,
         sup ? 'APPROVED' : 'PENDING', sup ? 'SUPER_ADMIN' : 'MEMBER',

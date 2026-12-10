@@ -1,0 +1,158 @@
+<script>
+  // 입력형 콤보박스: 입력 + 필터되는 목록 + (allowCreate) 목록에 없는 값 "새로 추가".
+  // 확정(목록 선택·새로 추가·비우기)한 값만 v-model 로 나간다. 확정 없이 포커스를 잃으면 마지막 확정 값으로 되돌린다.
+  // 띄우기·닫기·키 처리는 AppSelect.html 의 useAppPopup·appPopupKey·appPopupStyle 을 같이 쓴다.
+
+  const appComboNorm = (s) => String(s ?? '').replace(/\s/g, '').toLowerCase();
+  window.appComboItems = (options) => options.map((o) => (typeof o === 'object' && o !== null ? o : { value: o, label: String(o) }));
+
+  // 입력값 → 목록 행. 대소문자·공백 무시 부분 일치(label·sub·value). 정확히 같은 항목이 없으면 맨 아래 "새로 추가".
+  window.appComboRows = (items, text, allowCreate) => {
+    const q = appComboNorm(text);
+    const rows = (q ? items.filter((o) => appComboNorm(`${o.label} ${o.sub || ''} ${o.value}`).includes(q)) : items).map((o) => ({ ...o, create: false }));
+    const typed = String(text ?? '').trim();
+    if (allowCreate && typed && !items.some((o) => appComboNorm(o.label) === q || appComboNorm(o.value) === q)) {
+      rows.push({ value: typed, label: typed, create: true });
+    }
+    return rows;
+  };
+
+  // Enter 처리: 비어 있으면 값 지우기, 열린 목록의 활성 행이 있으면 그 값, 아니면 목록 열기.
+  window.appComboEnter = (text, open, rows, active) => {
+    if (!String(text ?? '').trim()) return { commit: '' };
+    if (open && rows[active]) return { commit: rows[active].value };
+    return { open: true };
+  };
+
+  window.AppCombobox = {
+    inheritAttrs: false, // class 는 바깥 div, id·aria-label 은 입력창으로
+    props: {
+      modelValue: { type: String, default: '' },
+      options: { type: Array, default: () => [] },
+      placeholder: { type: String, default: '' },
+      allowCreate: { type: Boolean, default: true },
+      maxlength: { type: [Number, String], default: undefined },
+      disabled: Boolean,
+    },
+    emits: ['update:modelValue'],
+    setup(props, { emit }) {
+      const { ref, computed, watch, nextTick } = Vue;
+      const { id, open, pos, button, list, show, close, place, scrollToActive } = useAppPopup(() => 'left');
+      const active = ref(0);
+      const items = computed(() => appComboItems(props.options));
+      const labelOf = (v) => (items.value.find((o) => o.value === v) || {}).label ?? v ?? '';
+      const text = ref(labelOf(props.modelValue));
+      watch(() => [props.modelValue, items.value], () => { text.value = labelOf(props.modelValue); });
+      // Opening shows every option; the filter applies once the user types.
+      const typed = ref(false);
+      const rows = computed(() => appComboRows(items.value, typed.value ? text.value : '', props.allowCreate));
+
+      const openList = () => {
+        if (props.disabled || open.value) return;
+        typed.value = false;
+        active.value = Math.max(0, rows.value.findIndex((o) => o.value === props.modelValue));
+        show();
+      };
+      const commit = (value) => {
+        close(false);
+        text.value = labelOf(value);
+        if (value !== props.modelValue) emit('update:modelValue', value);
+        // Show what the parent actually kept (a picker that adds and resets to '' shows an empty box again).
+        nextTick(() => { text.value = labelOf(props.modelValue); });
+      };
+      const onInput = (e) => {
+        text.value = e.target.value;
+        typed.value = true;
+        active.value = 0;
+        if (!open.value) openList();
+        else nextTick(place); // the list height changes with the filter; re-place (it may open upward)
+      };
+      const onBlur = () => {
+        close(false);
+        text.value = labelOf(props.modelValue); // nothing picked: back to the last committed value
+      };
+      const onKeydown = (e) => {
+        if (e.isComposing || e.keyCode === 229) return; // Korean IME: this Enter only commits the syllable
+        if (e.key === ' ') return; // typing, not selecting
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const r = appComboEnter(text.value, open.value, rows.value, active.value);
+          return r.open ? openList() : commit(r.commit);
+        }
+        const next = appPopupKey(e.key, open.value, active.value, rows.value.length);
+        if (e.key === 'Escape' && open.value) {
+          e.stopPropagation(); // close only the list, not the modal
+          e.preventDefault();
+          return close(false);
+        }
+        if (next.handled) e.preventDefault();
+        if (next.open && !open.value) return openList();
+        if (!next.open && open.value) return close(false);
+        active.value = next.active;
+        scrollToActive(active.value);
+      };
+
+      return { id, open, pos, button, list, active, rows, text, openList, commit, onInput, onBlur, onKeydown, appPopupStyle };
+    },
+    template: `
+      <div :class="['relative', $attrs.class]">
+        <input
+          ref="button"
+          type="text"
+          role="combobox"
+          autocomplete="off"
+          aria-autocomplete="list"
+          :id="$attrs.id"
+          :aria-label="$attrs['aria-label']"
+          :aria-expanded="open ? 'true' : 'false'"
+          :aria-controls="id + '-list'"
+          :aria-activedescendant="open && rows[active] ? id + '-' + active : undefined"
+          :value="text"
+          :placeholder="placeholder"
+          :maxlength="maxlength"
+          :disabled="disabled"
+          @focus="openList"
+          @click="openList"
+          @input="onInput"
+          @blur="onBlur"
+          @keydown="onKeydown"
+          :class="['w-full p-2 border rounded text-sm font-normal focus:outline-none focus:border-orange-500 disabled:bg-gray-100', modelValue && !disabled ? 'pr-8' : '']"
+        />
+        <button
+          v-if="modelValue && !disabled"
+          type="button"
+          tabindex="-1"
+          aria-label="값 지우기"
+          @mousedown.prevent
+          @click="commit('')"
+          class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+        ><i class="ph-bold ph-x text-xs" aria-hidden="true"></i></button>
+        <Teleport to="body">
+          <ul
+            v-show="open && rows.length"
+            ref="list"
+            :id="id + '-list'"
+            role="listbox"
+            @mousedown.prevent
+            :style="appPopupStyle(pos, button ? button.offsetWidth : 0)"
+            class="bg-white border rounded shadow-lg max-h-60 overflow-y-auto py-1 text-sm"
+          >
+            <li
+              v-for="(o, i) in rows"
+              :key="(o.create ? 'new:' : '') + o.value"
+              :id="id + '-' + i"
+              role="option"
+              :aria-selected="i === active ? 'true' : 'false'"
+              @mouseenter="active = i"
+              @click="commit(o.value)"
+              :class="['min-h-[40px] px-3 py-1 flex flex-col justify-center cursor-pointer', i === active ? 'bg-orange-50' : 'hover:bg-orange-50', o.create ? 'text-orange-600 font-bold' : 'text-gray-800']"
+            >
+              <span v-if="o.create" class="flex items-center gap-1"><i class="ph ph-plus" aria-hidden="true"></i>"{{ o.label }}" 새로 추가</span>
+              <span v-else class="truncate">{{ o.label }}</span>
+              <span v-if="o.sub" class="text-xs text-gray-400 truncate">{{ o.sub }}</span>
+            </li>
+          </ul>
+        </Teleport>
+      </div>`,
+  };
+</script>

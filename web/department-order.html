@@ -1,7 +1,10 @@
 <script>
-  // 부서 정렬(조직 순서). 본부 순서는 env DEPARTMENT_ORDER 를 서버가 JSON 으로 주입한다(server.js assembleIndex).
-  // 규칙: 설정된 본부 순 → 미설정 본부 가나다순 → 비조직 값(Not Assigned, Guest) 맨 뒤. 같은 본부 안에서는 직속(팀 없음) 먼저, 그다음 팀 가나다순.
-  window.DEPARTMENT_ORDER = <?!= DEPARTMENT_ORDER ?>;
+  // 부서 정렬(조직 순서). 순서는 DB departments.sort_order(관리자 설정 → 부서·팀 관리)이고 apiGetAllUsers 의 deptOrder 로 온다.
+  // 규칙: 순서가 있는 부서 순 → 없는 부서 가나다순 → 비조직 값(Not Assigned, Guest) 맨 뒤. 같은 부서 안에서는 직속(팀 없음) 먼저, 그다음 팀 가나다순.
+  // 사용자 목록 → 부서 이름 순서 배열(부서는 `부서/팀` 의 `/` 앞).
+  window.departmentOrderOf = (users) =>
+    [...new Map(users.filter((u) => u.deptOrder != null).map((u) => [String(u.department).split('/')[0], u.deptOrder])).entries()]
+      .sort((a, b) => a[1] - b[1]).map(([name]) => name);
   window.makeDepartmentCompare = (order) => {
     const strip = (s) => String(s ?? '').replace(/\s/g, '');
     const rank = new Map(order.map((hq, i) => [strip(hq), i]));
@@ -20,5 +23,4 @@
         (x.team ? 1 : 0) - (y.team ? 1 : 0) || ko(x.team, y.team) || ko(String(a ?? ''), String(b ?? ''));
     };
   };
-  window.compareDepartments = makeDepartmentCompare(window.DEPARTMENT_ORDER);
 </script>

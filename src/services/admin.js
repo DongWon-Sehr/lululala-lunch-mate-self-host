@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { nowIso, tx } from '../db.js';
-import { hasRole, revokeAllUserSessions, todayKst } from '../auth/session.js';
+import { hasRole, isDateString, revokeAllUserSessions, todayKst } from '../auth/session.js';
+import { ORG_COLUMNS, ORG_JOIN, joinDept, resolveOrg } from './org.js';
 import { EMAIL_RE, fail, normEmail, ok } from './util.js';
 
 const STATUSES = ['APPROVED', 'REJECTED', 'DISABLED'];
@@ -23,19 +24,16 @@ function manageError({ user, env }, target) {
   return null;
 }
 
-// Profile edits (name/department) carry no lock-out risk, so self and env-listed users are allowed; rank still applies.
+// Profile edits (name, department, team) carry no lock-out risk, so self and env-listed users are allowed; rank still applies.
 const canEditProfile = ({ user }, target) => hasRole(user, target.role);
 
 /** Validates profile fields; returns { profile } or { error }. */
-function readProfile({ name, department } = {}) {
-  name = String(name ?? '').trim();
-  department = String(department ?? '').trim();
-  if (!name || !department) return { error: '이름과 부서를 입력해주세요.' };
-  if (name.length > MAX_LEN || department.length > MAX_LEN) return { error: `이름과 부서는 ${MAX_LEN}자 이하로 입력해주세요.` };
-  return { profile: { name, department } };
+function readName(value) {
+  const name = String(value ?? '').trim();
+  if (!name) return { error: '이름을 입력해주세요.' };
+  if (name.length > MAX_LEN) return { error: `이름은 ${MAX_LEN}자 이하로 입력해주세요.` };
+  return { name };
 }
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Checks a role the actor wants to assign plus its end date; returns { expiresOn } (NULL unless GUEST) or { error }.
@@ -46,7 +44,7 @@ function readRole({ user }, role, expiresOn) {
   if (!hasRole(user, role)) return { error: '본인보다 높은 역할은 부여할 수 없습니다.' };
   if (role !== 'GUEST') return expiresOn ? { error: '종료일은 게스트에게만 지정할 수 있습니다.' } : { expiresOn: null };
   const d = String(expiresOn ?? '');
-  if (!DATE_RE.test(d) || new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) !== d) return { error: '게스트는 종료일을 지정해야 합니다.' };
+  if (!isDateString(d)) return { error: '게스트는 종료일을 지정해야 합니다.' };
   if (d < todayKst()) return { error: '종료일은 오늘 이후여야 합니다.' };
   return { expiresOn: d };
 }
@@ -55,19 +53,24 @@ const toAdminUser = (ctx, u) => ({
   id: u.id,
   email: u.email,
   name: u.name,
-  department: u.department,
+  department: joinDept(u),
+  department_id: u.department_id,
+  team_id: u.team_id,
+  dept: u.dept_name ?? null,
+  team: u.team_name ?? null,
   status: u.status,
   role: u.role,
   provider: u.provider,
   last_login_at: u.last_login_at,
   expires_on: u.expires_on,
   created_at: u.created_at,
-  manageable: !manageError(ctx, u),
-  editable: canEditProfile(ctx, u),
+  // DELETED rows are listed read-only (management RPCs treat them as gone, see getUser).
+  manageable: u.status !== 'DELETED' && !manageError(ctx, u),
+  editable: u.status !== 'DELETED' && canEditProfile(ctx, u),
 });
 
 // Soft-deleted rows only back the Hall of Fame names; management RPCs treat them as gone.
-const getUser = (db, id) => db.prepare(`SELECT * FROM users WHERE id = ? AND status <> 'DELETED'`).get(String(id ?? ''));
+const getUser = (db, id) => db.prepare(`SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.id = ? AND u.status <> 'DELETED'`).get(String(id ?? ''));
 
 const excludedEmails = (db) => db.prepare('SELECT email FROM excluded ORDER BY rowid').all().map((r) => r.email);
 
@@ -86,7 +89,7 @@ export function apiSaveExcludedEmails({ db }, emails) {
 }
 
 export function apiAdminListUsers(ctx) {
-  return ok(ctx.db.prepare(`SELECT * FROM users WHERE status <> 'DELETED' ORDER BY created_at DESC`).all().map((u) => toAdminUser(ctx, u)), '조회 완료');
+  return ok(ctx.db.prepare(`SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} ORDER BY u.created_at DESC`).all().map((u) => toAdminUser(ctx, u)), '조회 완료');
 }
 
 /**
@@ -153,14 +156,35 @@ export function apiAdminDeleteUser(ctx, userId) {
   return ok({ id: target.id }, '사용자가 삭제되었습니다.');
 }
 
-export function apiAdminUpdateUser(ctx, userId, fields) {
+class OrgError extends Error {}
+
+/** Runs fn(departmentId, teamId) in one transaction with the form's org fields resolved; returns an error message or null. */
+function withOrg(db, input, fn) {
+  try {
+    tx(db, () => {
+      const org = resolveOrg(db, input);
+      if (org.error) throw new OrgError(org.error); // rolls back departments/teams created by "새로 추가"
+      fn(org.departmentId, org.teamId);
+    });
+    return null;
+  } catch (err) {
+    if (err instanceof OrgError) return err.message;
+    throw err;
+  }
+}
+
+/** fields: { name, department_id?, department_name?, team_id?, team_name? } (design 2.1). */
+export function apiAdminUpdateUser(ctx, userId, fields = {}) {
   const { db } = ctx;
   const target = getUser(db, userId);
   if (!target) return fail('사용자를 찾을 수 없습니다.');
   if (!canEditProfile(ctx, target)) return fail('상위 역할의 사용자는 변경할 수 없습니다.');
-  const { profile, error } = readProfile(fields);
+  const { name, error } = readName(fields?.name);
   if (error) return fail(error);
-  db.prepare('UPDATE users SET name = ?, department = ?, updated_at = ? WHERE id = ?').run(profile.name, profile.department, nowIso(), target.id);
+  const orgError = withOrg(db, fields, (departmentId, teamId) => {
+    db.prepare('UPDATE users SET name = ?, department_id = ?, team_id = ?, updated_at = ? WHERE id = ?').run(name, departmentId, teamId, nowIso(), target.id);
+  });
+  if (orgError) return fail(orgError);
   return ok(toAdminUser(ctx, getUser(db, target.id)), '사용자 정보가 수정되었습니다.');
 }
 
@@ -173,25 +197,25 @@ export function apiAdminPreapproveUser(ctx, input = {}) {
   const checked = readRole(ctx, role, input.expires_on);
   if (checked.error) return fail(checked.error);
   // A blank name becomes the email's local part; completeLogin swaps it for the Google name on first login.
-  const { profile, error } = readProfile({
-    name: String(input.name ?? '').trim() || email.split('@')[0],
-    department: String(input.department ?? '').trim() || 'Not Assigned',
-  });
+  const { name, error } = readName(String(input.name ?? '').trim() || email.split('@')[0]);
   if (error) return fail(error);
   const existing = db.prepare('SELECT id, status FROM users WHERE email = ?').get(email);
   if (existing && existing.status !== 'DELETED') return fail('이미 등록된 사용자입니다.');
   const now = nowIso();
   const id = existing?.id ?? randomUUID();
-  if (existing) {
-    // Revive a soft-deleted row (email is UNIQUE).
-    db.prepare(
-      `UPDATE users SET name = ?, department = ?, status = 'APPROVED', role = ?, expires_on = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?`,
-    ).run(profile.name, profile.department, role, checked.expiresOn, user.id, now, now, id);
-  } else {
-    db.prepare(
-      `INSERT INTO users (id, email, name, department, status, role, expires_on, approved_by, approved_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?, ?)`,
-    ).run(id, email, profile.name, profile.department, role, checked.expiresOn, user.id, now, now, now);
-  }
+  const orgError = withOrg(db, input, (departmentId, teamId) => {
+    if (existing) {
+      // Revive a soft-deleted row (email is UNIQUE).
+      db.prepare(
+        `UPDATE users SET name = ?, department_id = ?, team_id = ?, status = 'APPROVED', role = ?, expires_on = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?`,
+      ).run(name, departmentId, teamId, role, checked.expiresOn, user.id, now, now, id);
+    } else {
+      db.prepare(
+        `INSERT INTO users (id, email, name, department_id, team_id, status, role, expires_on, approved_by, approved_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?, ?)`,
+      ).run(id, email, name, departmentId, teamId, role, checked.expiresOn, user.id, now, now, now);
+    }
+  });
+  if (orgError) return fail(orgError);
   return ok(toAdminUser(ctx, getUser(db, id)), '사전 계정이 등록되었습니다.');
 }

@@ -86,7 +86,7 @@
     };
     const scrollToActive = (i) => nextTick(() => reveal(list.value?.querySelector('#' + id + '-' + i)));
     onBeforeUnmount(() => listen(false));
-    return { id, open, pos, button, list, show, close, scrollToActive };
+    return { id, open, pos, button, list, show, close, place, scrollToActive };
   };
 
   window.AppSelect = {
