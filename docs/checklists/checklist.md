@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.4  
-**최근작성일:** 2026.12.10 11:16:18
+**버전:** Draft 0.5  
+**최근작성일:** 2026.12.10 11:18:41
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -26,9 +26,9 @@
 - [x] `src/env.js`: env 로드·검증, 프로덕션 기동 거부 규칙(design 4.4)
 - [x] `src/schema.sql` + `src/db.js` (PRAGMA, `tx(fn)` 헬퍼)
 - [x] `scripts/seed.js`: CSV 파서(따옴표·개행), 날짜·가격·불리언 변환, 부서·팀 변환(`departments`·`teams` 생성, 초기 순서 `DEPARTMENT_ORDER`)
-- [x] 시드 멱등: 레거시 데이터는 빈 DB에서만, 사용자는 매번 upsert, 고아 행 건너뜀
+- [x] 시드 재실행: 기본은 없는 것만 추가(기존 사용자 건너뜀), `-f` 는 CSV 로 덮어씀(ADMIN·비활성 상태 유지), 레거시 데이터는 빈 DB에서만, 고아 행 건너뜀, 알 수 없는 인자 실패, 신규/건너뜀/덮어씀 요약 (`test/seed.test.js`)
 - [x] 시드 결과 건수 확인: users 42(ADMIN 5, 게스트 3명 종료일 지정), departments 5, teams 8(부서·팀 분리 때 합친 부서 문자열과 당시 41명 모두 일치), restaurant 100, menu 181, review 116, likes 30, tutorial 11, excluded 7
-- [x] 시드 guest `expires_on`(선택, 실제 날짜만, 잘못된 값은 줄 번호와 함께 시드 실패, 빈 값은 기존 종료일 유지) (`test/seed.test.js`)
+- [x] 시드 guest `expires_on`(선택, 실제 날짜만, 잘못된 값은 줄 번호와 함께 시드 실패, 빈 값은 NULL, 재실행 시 기본은 유지·`-f` 는 덮어씀) (`test/seed.test.js`)
 
 ## 2. 인증
 

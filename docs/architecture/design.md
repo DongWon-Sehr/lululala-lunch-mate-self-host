@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.5  
-**최근작성일:** 2026.12.10 11:16:18  
+**버전:** Draft 0.6  
+**최근작성일:** 2026.12.10 11:18:41  
 **관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -469,16 +469,23 @@ FROM restaurant r WHERE r.enabled = 1;
 
 ---
 
-## 7. 시드 (`node scripts/seed.js [seedDir=./seed]`)
+## 7. 시드 (`node scripts/seed.js [-f|--force] [seedDir=./seed]`, `npm run seed -- -f`)
 
 - 파일은 이름 끝으로 찾는다: `* - restaurant.csv`, `* - menu.csv`, `* - review.csv`, `* - like.csv`, `* - tutorial.csv`, `* - admin.csv`, `* - guest.csv`, `* - excluded.csv`, `slack-*-members.csv`.
 - CSV 파서는 따옴표 안 쉼표와 줄바꿈을 처리하는 30줄짜리 자체 구현을 쓴다(리뷰 6건에 실제 줄바꿈이 있음). 단위 테스트를 둔다.
-- 멱등 규칙
-  - 레거시 데이터(restaurant, menu, review, likes, tutorial, excluded)는 `restaurant` 테이블이 비어 있을 때만 한 트랜잭션으로 넣는다. 이미 있으면 건너뛰고 로그만 남긴다(운영 데이터 덮어쓰기 방지).
-  - 사용자(members, guest, admin)는 매번 동기화한다. email 기준 upsert로 name·department_id·team_id·slack_id 를 갱신하고(부서·팀은 이름으로 찾고 없으면 만든다. 새 부서의 `sort_order` 는 env `DEPARTMENT_ORDER` 순 → 나머지 가나다순으로 기존 맨 뒤에 붙인다. 이미 있는 부서의 순서는 건드리지 않는다), members 는 role `MEMBER`, guest 는 role `GUEST` 로 맞춘다(이미 ADMIN 이상이면 역할을 바꾸지 않는다). 없으면 `APPROVED` 로 넣는다. 기존 `PENDING` 은 `APPROVED` 로 올리고, `REJECTED`·`DISABLED` 는 그대로 둔다. `admin.csv` 이메일은 `MEMBER`·`GUEST` 인 경우에만 role을 `ADMIN` 으로 올린다(강등하지 않고, 이미 SUPER_ADMIN 이면 그대로).
-  - 경고: 재실행하면 앱에서 바꾼 사용자 정보(name — 본인이 바꾼 이름 포함 —·부서·팀·MEMBER/GUEST 구분)와 관리자 강등이 CSV 값으로 되돌아간다(`admin.csv` 사람은 다시 ADMIN). 운영 중 재실행 전 CSV 를 앱 상태에 맞춰 고친다.
-  - guest `expires_on`: 비었거나 컬럼이 없으면 NULL(종료일 미지정). 값은 실제 날짜 `YYYY-MM-DD` 여야 하고(관리자 RPC 와 같은 `isDateString`, `2027-06-31` 거부), 아니면 그 행을 건너뛰지 않고 시드 전체를 실패시키며 줄 번호(`guest.csv N행`)만 알린다. 새 사용자는 그 값으로 넣고, 기존 사용자는 CSV 에 값이 있을 때만 덮어쓴다(`COALESCE(?, expires_on)`, 앱에서 바꾼 종료일을 빈 CSV 값이 지우지 않음). 역할이 ADMIN 이상인 기존 사용자에게는 넣지 않고, `admin.csv` 로 ADMIN 이 되면 종료일을 지운다.
-  - 끝에 테이블별 건수를 출력한다.
+- 재실행 규칙: 기본 실행은 "없는 것만 추가", `-f`(`--force`)는 "CSV 로 다시 맞춤"이다. 알 수 없는 인자는 사용법을 출력하고 종료 코드 2. 전부 한 트랜잭션이라 중간에 실패하면 아무것도 바뀌지 않는다.
+
+| 대상 | 기본 | `-f` |
+|---|---|---|
+| 사용자(members, guest) | email 이 없으면 `APPROVED` 로 넣고, 있으면 건너뛴다(아무 필드도 안 바꿈) | 있으면 CSV 값으로 덮어쓴다: name·부서·팀·slack_id(members), 게스트 `expires_on`(CSV 가 비면 NULL), MEMBER/GUEST 구분. 단 ADMIN 이상은 역할·종료일 유지, 상태는 `PENDING` → `APPROVED` 만(`DISABLED`·`REJECTED`·`DELETED` 유지), `photo_url`·로그인 기록·세션은 안 건드림. MEMBER 가 되면 종료일 NULL |
+| `admin.csv` | 이번 실행에 새로 넣은 사용자만 `ADMIN` | 목록의 MEMBER·GUEST 를 `ADMIN`(종료일 NULL). 어느 쪽도 강등하지 않는다 |
+| `departments`·`teams` | 없는 이름만 만든다(새 부서는 `DEPARTMENT_ORDER` 순 → 가나다순으로 맨 뒤) | 위 + 부서 순서를 다시 매김: CSV 부서(설정 순 → 가나다순) 다음에 앱에서만 만든 부서(현재 순서). 지우는 것은 없다 |
+| `excluded` | CSV 에 있고 DB 에 없는 이메일만 추가(앱에서 해제한 사람이 다시 들어온다) | 목록 전체를 CSV 로 교체(앱에서 추가·해제한 것은 사라진다) |
+| restaurant·menu·review·likes·tutorial | `restaurant` 가 비어 있을 때만 넣는다(운영 데이터 덮어쓰기 방지) | 기본과 같다. `-f` 대상이 아니다(운영 중 쌓인 식당·리뷰를 지우거나 되돌리지 않음) |
+
+- guest `expires_on`: 비었거나 컬럼이 없으면 NULL(종료일 미지정). 값은 실제 날짜 `YYYY-MM-DD` 여야 하고(관리자 RPC 와 같은 `isDateString`, `2027-06-31` 거부), 아니면 그 행을 건너뛰지 않고 시드 전체를 실패시키며 줄 번호(`guest.csv N행`)만 알린다.
+- 경고: `-f` 는 앱에서 바꾼 이름(본인이 바꾼 이름 포함)·부서·팀·게스트 종료일·기본 제외 목록·부서 순서를 CSV 값으로 되돌린다. 운영 중에는 기본 실행을 쓴다.
+- 끝에 테이블별 건수와 `사용자 신규 N / 건너뜀 N / 덮어씀 N` 요약을 출력한다.
 - 값 변환
 
 | 원본 | 변환 |
@@ -548,7 +555,7 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 - 외부 노출: DNSZi 에 `<HOST>` A 레코드 → 서버 공인 IP(EC2 Elastic IP. 고정하지 않으면 인스턴스 재시작 시 IP 가 바뀌어 A 레코드가 깨진다). 필요한 인바운드는 TCP `80`(ACME HTTP 인증·HTTPS 리다이렉트)·`443`(HTTPS), 선택 UDP `443`(HTTP/3). EC2 Security Group 에서 연다. SSH 는 회사 IP 로 제한하거나 SSM Session Manager 를 쓴다.
 - 인증서 자동 발급 조건: A 레코드가 먼저 전파돼 `<HOST>` 가 이 서버로 풀리고 80·443 이 열려 있어야 한다. 그 전에 띄우면 Caddy 가 발급을 재시도하므로, 전파 후 `docker compose logs caddy` 에서 발급 성공을 확인한다.
 - 서버에 이미 80·443 을 쓰는 리버스 프록시(nginx, ALB 등)가 있으면 `docker compose up -d app` 으로 앱만 띄우고(`depends_on` 은 `caddy → app` 방향이라 `app` 만 시작된다), 기존 프록시가 HTTPS 를 끝낸 뒤 `http://127.0.0.1:3000` 으로 전달하며 `X-Forwarded-For` 를 넘긴다. 컨테이너에서 이 연결은 도커 브리지 게이트웨이(사설 IP)로 보이므로 8.1 규칙대로 `X-Forwarded-For` 를 쓴다. ALB 는 인스턴스 밖에서 오므로 `127.0.0.1` 바인딩으로는 닿지 않는다(그 경우 바인딩 변경이 필요하며 이 저장소 범위 밖).
-- 시드는 컨테이너 안에서 한 번 실행한다: `docker compose run --rm -v ./seed:/app/seed app node scripts/seed.js`.
+- 시드는 컨테이너 안에서 한 번 실행한다: `docker compose run --rm -v ./seed:/app/seed app node scripts/seed.js`. 재실행은 기본 실행(없는 것만 추가)으로 하고, `-f` 는 앱에서 바꾼 값을 CSV 로 되돌리므로 운영 중에는 쓰지 않는다(7장).
 
 ### 9.1 환경변수 (`.env.example`)
 

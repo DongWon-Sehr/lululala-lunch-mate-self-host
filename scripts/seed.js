@@ -68,8 +68,13 @@ export const splitDepartment = (value, fallback) => {
 
 const findFile = (files, suffix) => files.find((f) => f.endsWith(suffix));
 
-/** departmentOrder: initial departments.sort_order for new departments (env DEPARTMENT_ORDER); the rest follow by name. */
-export function seed(db, seedDir, departmentOrder = []) {
+/**
+ * departmentOrder: initial departments.sort_order for new departments (env DEPARTMENT_ORDER); the rest follow by name.
+ * Default run only adds what is missing (existing users are skipped untouched). force (-f) re-applies the CSV to existing
+ * users, departments' order, admin.csv and excluded — but never lowers ADMIN+, revives DISABLED/REJECTED/DELETED, or touches
+ * photo/login/sessions. Legacy data (restaurant…tutorial) is loaded only into an empty DB in both modes.
+ */
+export function seed(db, seedDir, departmentOrder = [], { force = false } = {}) {
   const files = readdirSync(seedDir);
   const read = (suffix, required = true) => {
     const f = typeof suffix === 'string' ? findFile(files, suffix) : files.find((x) => suffix.test(x));
@@ -80,6 +85,7 @@ export function seed(db, seedDir, departmentOrder = []) {
     return parseCsv(readFileSync(join(seedDir, f), 'utf8'));
   };
   const now = new Date().toISOString();
+  const users = { inserted: 0, skipped: 0, overwritten: 0 };
 
   tx(db, () => {
     // --- departments / teams: new names get sort_order after existing ones (configured order first, then 가나다순) ---
@@ -93,30 +99,42 @@ export function seed(db, seedDir, departmentOrder = []) {
     const names = [...new Set([...members, ...guests].map((x) => x.org.department).filter(Boolean))];
     const rank = (n) => (departmentOrder.indexOf(n) < 0 ? Infinity : departmentOrder.indexOf(n));
     names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'ko')).forEach((n) => ensureDepartment(db, n));
+    if (force) {
+      // Re-apply the CSV order: CSV departments first (configured order, then 가나다순), app-only departments after in their current order.
+      const rest = db.prepare('SELECT name FROM departments ORDER BY sort_order, id').all().map((d) => d.name).filter((n) => !names.includes(n));
+      const setOrder = db.prepare('UPDATE departments SET sort_order = ? WHERE name = ?');
+      [...names, ...rest].forEach((n, i) => setOrder.run(i + 1, n));
+    }
     const orgIds = ({ department, team }) => {
       if (!department) return { department_id: null, team_id: null };
       const department_id = ensureDepartment(db, department);
       return { department_id, team_id: team ? ensureTeam(db, department_id, team) : null };
     };
 
-    // --- users: synced every run ---
+    // --- users: default = insert new emails only; force = overwrite existing from the CSV (with the guards below) ---
+    const inserted = new Set();
     const upsert = (u) => {
-      const existing = db.prepare('SELECT id, status FROM users WHERE email = ?').get(u.email);
-      if (existing) {
-        db.prepare(
-          `UPDATE users SET name = ?, department_id = ?, team_id = ?, slack_id = COALESCE(?, slack_id),
-             expires_on = CASE WHEN role IN ('MEMBER','GUEST') AND ? = 'GUEST' THEN COALESCE(?, expires_on) ELSE expires_on END,
-             role = CASE WHEN role IN ('MEMBER','GUEST') THEN ? ELSE role END,
-             status = CASE status WHEN 'PENDING' THEN 'APPROVED' ELSE status END,
-             approved_at = CASE status WHEN 'PENDING' THEN ? ELSE approved_at END, updated_at = ?
-           WHERE id = ?`,
-        ).run(u.name, u.department_id, u.team_id, u.slack_id ?? null, u.role, u.expires_on ?? null, u.role, now, now, existing.id);
-      } else {
+      const existing = db.prepare('SELECT id, slack_id FROM users WHERE email = ?').get(u.email);
+      if (!existing) {
         db.prepare(
           `INSERT INTO users (id, email, name, department_id, team_id, role, status, slack_id, expires_on, approved_at, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?)`,
         ).run(u.id ?? randomUUID(), u.email, u.name, u.department_id, u.team_id, u.role, u.slack_id ?? null, u.expires_on ?? null, now, u.created_at ?? now, now);
+        inserted.add(u.email);
+        users.inserted++;
+        return;
       }
+      if (!force || inserted.has(u.email)) { users.skipped++; return; }
+      // Guards: ADMIN+ keep their role (and end date), only PENDING is approved, a non-guest has no end date.
+      db.prepare(
+        `UPDATE users SET name = ?, department_id = ?, team_id = ?, slack_id = ?,
+           expires_on = CASE WHEN role IN ('MEMBER','GUEST') THEN (CASE WHEN ? = 'GUEST' THEN ? ELSE NULL END) ELSE expires_on END,
+           role = CASE WHEN role IN ('MEMBER','GUEST') THEN ? ELSE role END,
+           status = CASE status WHEN 'PENDING' THEN 'APPROVED' ELSE status END,
+           approved_at = CASE status WHEN 'PENDING' THEN ? ELSE approved_at END, updated_at = ?
+         WHERE id = ?`,
+      ).run(u.name, u.department_id, u.team_id, 'slack_id' in u ? u.slack_id : existing.slack_id, u.role, u.expires_on ?? null, u.role, now, now, existing.id);
+      users.overwritten++;
     };
     for (const { m, org } of members) {
       upsert({ email: normEmail(m.email), name: m.username.trim(), ...orgIds(org), slack_id: m.slack_id || null, role: 'MEMBER' });
@@ -124,12 +142,21 @@ export function seed(db, seedDir, departmentOrder = []) {
     for (const { g, org, expires_on } of guests) {
       upsert({ id: g.id, email: normEmail(g.email), name: g.name.trim(), ...orgIds(org), role: 'GUEST', expires_on, created_at: parseKstDate(g.created_at) });
     }
+    // admin.csv: default promotes only users created in this run; force promotes any MEMBER/GUEST listed (never demotes).
     for (const a of read(' - admin.csv')) {
-      const r = db.prepare(`UPDATE users SET role = 'ADMIN', expires_on = NULL, updated_at = ? WHERE email = ? AND role IN ('MEMBER','GUEST')`).run(now, normEmail(a.email));
-      if (r.changes === 0 && !db.prepare('SELECT 1 FROM users WHERE email = ?').get(normEmail(a.email))) {
+      const email = normEmail(a.email);
+      if (!db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
         console.warn(`[seed] admin.csv 이메일이 사용자 목록에 없음: ${a.email}`);
+        continue;
+      }
+      if (force || inserted.has(email)) {
+        db.prepare(`UPDATE users SET role = 'ADMIN', expires_on = NULL, updated_at = ? WHERE email = ? AND role IN ('MEMBER','GUEST')`).run(now, email);
       }
     }
+    // excluded: default adds missing emails; force replaces the list with the CSV.
+    if (force) db.prepare('DELETE FROM excluded').run();
+    const insExcluded = db.prepare(`INSERT OR IGNORE INTO excluded (id, email, created_at) VALUES (?, ?, ?)`);
+    for (const e of read(' - excluded.csv')) insExcluded.run(e.id, normEmail(e.email), parseKstDate(e.created_at));
 
     // --- legacy data: only into an empty DB ---
     if (db.prepare('SELECT COUNT(*) AS n FROM restaurant').get().n > 0) {
@@ -178,8 +205,6 @@ export function seed(db, seedDir, departmentOrder = []) {
     for (const t of read(' - tutorial.csv')) {
       insTutorial.run(t.id, normEmail(t.email), t.feature, parseBool(t.dismissed), parseKstDate(t.created_at), parseKstDate(t.updated_at));
     }
-    const insExcluded = db.prepare(`INSERT INTO excluded (id, email, created_at) VALUES (?, ?, ?)`);
-    for (const e of read(' - excluded.csv')) insExcluded.run(e.id, normEmail(e.email), parseKstDate(e.created_at));
   });
 
   const counts = {};
@@ -189,11 +214,37 @@ export function seed(db, seedDir, departmentOrder = []) {
   counts.admins = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role IN ('ADMIN','SUPER_ADMIN')`).get().n;
   counts.restaurantEnabled = db.prepare('SELECT COUNT(*) AS n FROM restaurant WHERE enabled = 1').get().n;
   counts.reviewEnabled = db.prepare('SELECT COUNT(*) AS n FROM review WHERE enabled = 1').get().n;
+  counts.userRows = users;
   return counts;
 }
 
+export const USAGE = 'Usage: node scripts/seed.js [-f|--force] [seedDir=./seed]   (npm run seed -- -f)';
+
+/** argv after the script name → { force, seedDir }; throws on an unknown option or extra argument. */
+export function parseArgs(argv) {
+  const out = { force: false, seedDir: './seed' };
+  const dirs = [];
+  for (const a of argv) {
+    if (a === '-f' || a === '--force') out.force = true;
+    else if (a.startsWith('-')) throw new Error(`알 수 없는 옵션: ${a}`);
+    else dirs.push(a);
+  }
+  if (dirs.length > 1) throw new Error(`인자가 너무 많습니다: ${dirs.join(' ')}`);
+  if (dirs.length) out.seedDir = dirs[0];
+  return out;
+}
+
 if (import.meta.main) {
+  let args;
+  try {
+    args = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    console.error(`${e.message}\n${USAGE}`);
+    process.exit(2);
+  }
   const db = openDb(process.env.DB_PATH || './data/app.db');
   const order = (process.env.DEPARTMENT_ORDER || '').split(',').map((s) => s.replace(/\s/g, '')).filter(Boolean);
-  console.log(seed(db, process.argv[2] || './seed', order));
+  const { userRows, ...counts } = seed(db, args.seedDir, order, { force: args.force });
+  console.log(counts);
+  console.log(`[seed] ${args.force ? '덮어쓰기(-f)' : '기본(없는 것만 추가)'}: 사용자 신규 ${userRows.inserted} / 건너뜀 ${userRows.skipped} / 덮어씀 ${userRows.overwritten}`);
 }

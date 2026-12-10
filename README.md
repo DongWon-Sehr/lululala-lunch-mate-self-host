@@ -14,9 +14,11 @@ npm test
 
 # 시드(선택): seed/ 에 Sheet 내보내기 CSV 와 slack-*-members.csv 를 둔다. 커밋 금지.
 # 스키마가 바뀌면 기존 로컬 DB 는 지우고 다시 시드한다(마이그레이션 없음).
-# guest.csv 의 expires_on(선택): 없는 날짜면 시드가 줄 번호와 함께 실패한다. 재실행 때 빈 값은 앱에서 지정한 종료일을 지우지 않고, 값이 있으면 덮어쓴다.
-# 주의: 재실행하면 앱에서 바꾼 사용자 정보(이름 — 본인이 바꾼 이름 포함 —·부서·팀·멤버/게스트 구분)와 관리자 강등이 CSV 값으로 되돌아간다.
-DB_PATH=./data/app.db node scripts/seed.js ./seed
+# guest.csv 의 expires_on(선택): 없는 날짜면 시드가 줄 번호와 함께 실패한다.
+# 재실행 기본은 없는 사용자·부서·제외 인원만 추가하고 기존 사용자는 건드리지 않는다.
+# -f(--force)는 기존 사용자를 CSV 로 덮어쓴다: 앱에서 바꾼 이름(본인이 바꾼 이름 포함)·부서·팀·게스트 종료일(CSV 가 비면 지움)·
+#   기본 제외 목록·부서 순서가 CSV 값으로 돌아간다. ADMIN 이상 역할과 비활성·거절·삭제 상태는 유지. 식당·리뷰 등은 어느 쪽이든 빈 DB 에만 넣는다.
+DB_PATH=./data/app.db node scripts/seed.js ./seed          # 또는 npm run seed -- -f
 
 # Fake 로그인으로 기동 (Fake 는 .env 에 넣지 말고 명령줄에서만 켠다)
 OAUTH_FAKE_ENABLED=true SUPER_ADMIN_EMAILS=you@example.com node server.js
@@ -62,8 +64,8 @@ curl -s http://127.0.0.1:3000/healthz        # ok (서버 안에서 앱 직접 �
 docker compose logs caddy | grep -i "certificate obtained successfully"   # 인증서 발급 확인
 curl -sI https://<HOST>/login | head -1       # HTTP/2 200
 
-# 최초 1회 시드 (seed/ 는 scp 로 올리고 끝나면 지운다)
-# 재실행하면 앱에서 바꾼 사용자 정보(본인이 바꾼 이름 포함, 부서·팀)·관리자 강등이 CSV 값으로 되돌아간다
+# 시드 (seed/ 는 scp 로 올리고 끝나면 지운다). 운영 중 재시드는 기본 실행이 안전하다(새 사람만 추가).
+# -f 는 관리자가 화면에서 바꾼 이름·부서·팀·종료일·기본 제외 목록을 CSV 값으로 되돌리므로 운영 중에는 쓰지 않는다.
 docker compose run --rm -v ./seed:/app/seed app node scripts/seed.js
 rm -rf seed
 ```

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseBool, parseCsv, parseKstDate, parsePrice, seed, splitDepartment, toDepartment, unescapeText } from '../scripts/seed.js';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { parseArgs, parseBool, parseCsv, parseKstDate, parsePrice, seed, splitDepartment, toDepartment, unescapeText } from '../scripts/seed.js';
 import { makeDb } from './helpers.js';
 
 test('parseKstDate: KST → UTC, 오전/오후 12시', () => {
@@ -73,40 +75,71 @@ test('seed: conversions, orphans skipped, idempotent', () => {
   assert.equal(db.prepare(`SELECT comment FROM review`).get().comment, '줄\n바꿈');
   assert.equal(db.prepare(`SELECT price FROM restaurant`).get().price, 9000);
 
-  // Operator decisions survive a re-run; legacy data is not inserted twice.
-  db.prepare(`UPDATE users SET status = 'DISABLED' WHERE email = 'a@example.com'`).run();
-  db.prepare(`UPDATE users SET status = 'PENDING' WHERE email = 'b@example.com'`).run();
+  assert.deepEqual({ ...counts.userRows }, { inserted: 3, skipped: 0, overwritten: 0 });
+
+  // Legacy data is not inserted twice (both modes).
   const again = seed(db, dir);
   assert.equal(again.restaurant, 1);
   assert.equal(again.menu, 1);
-  assert.equal(db.prepare(`SELECT status FROM users WHERE email = 'a@example.com'`).get().status, 'DISABLED');
-  assert.equal(db.prepare(`SELECT status FROM users WHERE email = 'b@example.com'`).get().status, 'APPROVED');
+  assert.equal(seed(db, dir, [], { force: true }).review, 1);
 });
 
-test('seed: guest expires_on column (optional, real dates only, blank never clears)', () => {
+test('seed: guest expires_on column (optional, real dates only)', () => {
   const db = makeDb();
   const dir = seedDir();
-  const guestCsv = (rows) => writeFileSync(join(dir, 'X - guest.csv'), `id,name,email,department,created_at,expires_on\n${rows}`);
   const d = '2026. 7. 29 오후 5:12:40';
+  writeFileSync(join(dir, 'X - guest.csv'), `id,name,email,department,created_at,expires_on\ng1,게스트,g@example.com,개발본부/웹,${d},2027-06-30\ng2,게스트2,g2@example.com,,${d},\n`);
+  seed(db, dir);
   const exp = (id) => db.prepare(`SELECT expires_on FROM users WHERE id = ?`).get(id).expires_on;
-  guestCsv(`g1,게스트,g@example.com,개발본부/웹,${d},2027-06-30\ng2,게스트2,g2@example.com,,${d},\n`);
-  seed(db, dir);
-  assert.equal(exp('g1'), '2027-06-30');
-  assert.equal(exp('g2'), null); // blank value
-  // Re-run with blank values: an end date set in the app is kept; a new value overwrites.
-  db.prepare(`UPDATE users SET expires_on = '2027-12-31' WHERE id = 'g2'`).run();
-  guestCsv(`g1,게스트,g@example.com,개발본부/웹,${d},\ng2,게스트2,g2@example.com,,${d},\n`);
-  seed(db, dir);
-  assert.deepEqual([exp('g1'), exp('g2')], ['2027-06-30', '2027-12-31']);
-  guestCsv(`g1,게스트,g@example.com,개발본부/웹,${d},2028-01-15\ng2,게스트2,g2@example.com,,${d},\n`);
-  seed(db, dir);
-  assert.equal(exp('g1'), '2028-01-15');
+  assert.deepEqual([exp('g1'), exp('g2')], ['2027-06-30', null]);
   // A non-existent date fails the whole seed and names the row, not the person.
-  guestCsv(`g1,게스트,g@example.com,개발본부/웹,${d},2028-01-15\ng2,게스트2,g2@example.com,,${d},2027-06-31\n`);
-  assert.throws(() => seed(db, dir), (e) => /guest\.csv 3행/.test(e.message) && !e.message.includes('example.com'));
-  assert.equal(exp('g1'), '2028-01-15');
-  // Missing column (seedDir default fixture) → NULL on a fresh DB.
+  writeFileSync(join(dir, 'X - guest.csv'), `id,name,email,department,created_at,expires_on\ng1,게스트,g@example.com,,${d},\ng2,게스트2,g2@example.com,,${d},2027-06-31\n`);
+  assert.throws(() => seed(db, dir, [], { force: true }), (e) => /guest\.csv 3행/.test(e.message) && !e.message.includes('example.com'));
+  assert.equal(exp('g1'), '2027-06-30'); // rolled back
+  // Missing column → NULL.
   const fresh = makeDb();
   seed(fresh, seedDir());
   assert.equal(fresh.prepare(`SELECT expires_on FROM users WHERE id = 'g1'`).get().expires_on, null);
+});
+
+test('seed re-run: default skips existing users; -f overwrites from the CSV with guards', () => {
+  const db = makeDb();
+  const dir = seedDir();
+  const d = '2026. 7. 29 오후 5:12:40';
+  writeFileSync(join(dir, 'X - guest.csv'), `id,name,email,department,created_at,expires_on\ng1,게스트,g@example.com,개발본부/웹,${d},2027-06-30\n`);
+  seed(db, dir);
+  const user = (email) => ({ ...db.prepare(`SELECT u.name, u.role, u.status, u.expires_on, d.name AS dept FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE email = ?`).get(email) });
+  // App-side changes: rename, move department, change end date, disable, promote, drop from excluded.
+  const other = db.prepare(`INSERT INTO departments (name, sort_order) VALUES ('앱부서', 9) RETURNING id`).get().id;
+  db.prepare(`UPDATE users SET name = '바뀜', department_id = ? WHERE email = 'a@example.com'`).run(other);
+  db.prepare(`UPDATE users SET expires_on = '2030-01-01' WHERE id = 'g1'`).run();
+  db.prepare(`UPDATE users SET status = 'DISABLED' WHERE email = 'a@example.com'`).run();
+  db.prepare(`DELETE FROM excluded`).run();
+  writeFileSync(join(dir, 'slack-x-members.csv'), `username,email,부서,팀,status,slack_id,fullname\n가나,A@Example.com,개발 본부,웹팀,MEMBER,U1,가나\n다라,b@example.com,개발 본부,,ADMIN,U2,다라\n신입,new@example.com,새 본부,,MEMBER,U3,신입\n`);
+  writeFileSync(join(dir, 'X - guest.csv'), `id,name,email,department,created_at,expires_on\ng1,게스트,g@example.com,개발본부/웹,${d},\n`);
+
+  const def = seed(db, dir);
+  assert.deepEqual({ ...def.userRows }, { inserted: 1, skipped: 3, overwritten: 0 });
+  assert.deepEqual(user('a@example.com'), { name: '바뀜', role: 'MEMBER', status: 'DISABLED', expires_on: null, dept: '앱부서' });
+  assert.equal(user('g@example.com').expires_on, '2030-01-01');
+  assert.equal(user('new@example.com').dept, '새본부');
+  assert.equal(def.excluded, 1); // missing CSV entry added back
+
+  const forced = seed(db, dir, [], { force: true });
+  assert.deepEqual({ ...forced.userRows }, { inserted: 0, skipped: 0, overwritten: 4 });
+  assert.deepEqual(user('a@example.com'), { name: '가나', role: 'MEMBER', status: 'DISABLED', expires_on: null, dept: '개발본부' }); // DISABLED kept
+  assert.equal(user('g@example.com').expires_on, null); // blank CSV value → NULL under -f
+  assert.equal(user('b@example.com').role, 'ADMIN'); // ADMIN kept
+  assert.deepEqual(db.prepare('SELECT name FROM departments ORDER BY sort_order').all().map((r) => r.name), ['개발본부', '새본부', '앱부서']);
+});
+
+test('seed CLI arguments', () => {
+  assert.deepEqual({ ...parseArgs([]) }, { force: false, seedDir: './seed' });
+  assert.deepEqual({ ...parseArgs(['-f', 'x']) }, { force: true, seedDir: 'x' });
+  assert.deepEqual({ ...parseArgs(['--force']) }, { force: true, seedDir: './seed' });
+  assert.throws(() => parseArgs(['--nope']), /알 수 없는 옵션/);
+  assert.throws(() => parseArgs(['a', 'b']), /인자가 너무 많습니다/);
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/seed.js', import.meta.url)), '--nope'], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /Usage: node scripts\/seed\.js \[-f\|--force\]/);
 });
