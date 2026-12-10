@@ -21,6 +21,38 @@
   };
   // #/list-range
 
+  // #admin-sort: 관리자 전체 사용자 표의 열 정렬 (pure; test/admin-sort.test.js loads this block).
+  // Empty values always go last whatever the direction; ties fall back to name (가나다순).
+  const ADMIN_ROLE_RANK = { GUEST: 0, MEMBER: 1, ADMIN: 2, SUPER_ADMIN: 3 };
+  const ADMIN_STATUS_RANK = { PENDING: 0, APPROVED: 1, DISABLED: 2, REJECTED: 3 };
+  const adminSortValue = (u, key, deptRank) => {
+    if (key === 'dept') return u.dept ? deptRank[u.dept] ?? Infinity : null;
+    if (key === 'team') return u.team ? [u.dept ? deptRank[u.dept] ?? Infinity : Infinity, u.team] : null;
+    if (key === 'role') return ADMIN_ROLE_RANK[u.role] ?? null;
+    if (key === 'status') return ADMIN_STATUS_RANK[u.status] ?? null;
+    const v = u[key];
+    return v == null || v === '' ? null : v;
+  };
+  const adminCompareValues = (a, b) => {
+    if (Array.isArray(a)) return adminCompareValues(a[0], b[0]) || adminCompareValues(a[1], b[1]);
+    if (typeof a === 'number') return a - b;
+    return String(a).localeCompare(String(b), 'ko');
+  };
+  /** users sorted by state { key, dir } (dir null = unchanged order); deptOrder = department names in display order. */
+  const sortAdminUsers = (users, state, deptOrder) => {
+    if (!state || !state.key || !state.dir) return users;
+    const deptRank = Object.fromEntries(deptOrder.map((n, i) => [n, i]));
+    const sign = state.dir === 'desc' ? -1 : 1;
+    return users
+      .map((u) => ({ u, v: adminSortValue(u, state.key, deptRank) }))
+      .sort((x, y) => {
+        if (x.v == null || y.v == null) return (x.v == null) - (y.v == null) || String(x.u.name).localeCompare(String(y.u.name), 'ko');
+        return sign * adminCompareValues(x.v, y.v) || String(x.u.name).localeCompare(String(y.u.name), 'ko');
+      })
+      .map((x) => x.u);
+  };
+  // #/admin-sort
+
   // #merge-selection: 누구랑 먹지? selection when the member list is reloaded (test/list-range.test.js).
   // Kept: current choices of people still listed. Dropped: people no longer listed. New people: selected unless default-excluded.
   const mergeSelectedEmails = (selected, prevEmails, nextEmails, excluded) => {
@@ -327,6 +359,9 @@
       const isAdminLoading = ref(false);
       const adminUsers = ref([]);
       const pendingAdminUsers = computed(() => adminUsers.value.filter(u => u.status === 'PENDING'));
+      // 전체 사용자 표 정렬 상태; survives tab switches, not put in the URL.
+      const adminUserSort = ref({ key: null, dir: null });
+      const sortedAdminUsers = computed(() => sortAdminUsers(adminUsers.value, adminUserSort.value, orgList.value.map((d) => d.name)));
       const USER_STATUS_BADGES = {
         PENDING: { label: '승인 대기', class: 'bg-yellow-100 text-yellow-700 rounded-full font-bold' },
         APPROVED: { label: '승인', class: 'bg-green-100 text-green-700 rounded-full font-bold' },
@@ -2004,16 +2039,12 @@
           .join(", ");
       };
 
-      const setSort = (field) => {
-        if (sort.value.field === field) {
-          if (sort.value.order === "desc") sort.value.order = "asc";
-          else if (sort.value.order === "asc") sort.value.order = null;
-          else sort.value.order = "desc";
-        } else {
-          sort.value.field = field;
-          sort.value.order = "desc";
-        }
-      };
+      // Header toggles (AppSortHeader) and the sort dropdown share one cycle (appNextSort); the list keeps its { field, order } state.
+      const listSort = computed({
+        get: () => ({ key: sort.value.field, dir: sort.value.order }),
+        set: (v) => { sort.value.field = v.key; sort.value.order = v.dir; },
+      });
+      const setSort = (field) => { listSort.value = appNextSort(listSort.value, field); };
       const setSortOrder = () => {
         if (!sort.value.field || sort.value.order === null) {
           sort.value.field = "name";
@@ -2024,13 +2055,7 @@
           sort.value.order = "desc";
         }
       };
-      const getSortIcon = (field) => {
-        if (sort.value.field !== field || !sort.value.order)
-          return "ph ph-arrows-down-up text-gray-400";
-        return sort.value.order === "desc"
-          ? "ph ph-caret-down"
-          : "ph ph-caret-up";
-      };
+      const getSortIcon = (field) => appSortIcon(listSort.value, field);
 
       const toggleSortDropdown = () => {
         sortDropdownOpen.value = !sortDropdownOpen.value;
@@ -2829,6 +2854,7 @@
         totalPages,
         sort,
         setSort,
+        listSort,
         setSortOrder,
         getSortIcon,
         modalOpen,
@@ -2979,6 +3005,9 @@
         isAdminLoading,
         USER_FORM_TITLES,
         orgList,
+        adminUserSort,
+        appAriaSort,
+        sortedAdminUsers,
         deptNameOptions,
         teamNameOptions,
         orgForm,
@@ -3002,5 +3031,5 @@
         deleteAdminUser,
       };
     },
-  }).component('AppSelect', AppSelect).component('AppMenu', AppMenu).component('AppCombobox', AppCombobox).mount("#app");
+  }).component('AppSelect', AppSelect).component('AppMenu', AppMenu).component('AppCombobox', AppCombobox).component('AppSortHeader', AppSortHeader).mount("#app");
 </script>

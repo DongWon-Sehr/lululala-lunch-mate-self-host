@@ -1,0 +1,35 @@
+<script>
+  // Column sort toggle shared by the restaurant list and the admin user table.
+  // State is { key, dir } with dir 'desc' | 'asc' | null (null = default order). Same cycle as the legacy list:
+  // another column → desc, then asc, then back to default.
+  window.appNextSort = (state, key) =>
+    state && state.key === key
+      ? { key, dir: state.dir === 'desc' ? 'asc' : state.dir === 'asc' ? null : 'desc' }
+      : { key, dir: 'desc' };
+  window.appSortIcon = (state, key) =>
+    !state || state.key !== key || !state.dir ? 'ph ph-arrows-down-up text-gray-400' : state.dir === 'desc' ? 'ph ph-caret-down' : 'ph ph-caret-up';
+  // aria-sort for the parent <th>.
+  window.appAriaSort = (state, key) =>
+    state && state.key === key && state.dir ? (state.dir === 'desc' ? 'descending' : 'ascending') : 'none';
+
+  // <app-sort-header v-model="sortState" sort-key="name" label="이름"> — renders the button only; the parent cell
+  // keeps its own layout classes (and on a <th>, :aria-sort="appAriaSort(sortState, 'name')"). The slot replaces the label.
+  window.AppSortHeader = {
+    props: {
+      modelValue: { type: Object, default: () => ({ key: null, dir: null }) },
+      sortKey: { type: String, required: true },
+      label: { type: String, default: '' },
+    },
+    emits: ['update:modelValue'],
+    setup(props, { emit }) {
+      const { computed } = Vue;
+      const icon = computed(() => appSortIcon(props.modelValue, props.sortKey));
+      const toggle = () => emit('update:modelValue', appNextSort(props.modelValue, props.sortKey));
+      return { icon, toggle };
+    },
+    template: `
+      <button type="button" @click="toggle" class="w-full h-full inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer">
+        <slot>{{ label }}</slot> <i :class="icon" aria-hidden="true"></i>
+      </button>`,
+  };
+</script>
