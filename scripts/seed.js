@@ -236,7 +236,8 @@ export function seed(db, seedDir, departmentOrder = [], { force = false, devOrgs
       if (orphan('like', l)) continue;
       insLike.run(l.id, l.restaurant_id, normEmail(l.user_email), parseBool(l.enabled), parseKstDate(l.created_at), parseKstDate(l.updated_at));
     }
-    const insTutorial = db.prepare(`INSERT INTO tutorial (id, email, feature, dismissed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`);
+    // Someone who logged in before the first seed may already have tutorial rows (no restaurant yet, so no menu/review/likes): keep theirs.
+    const insTutorial = db.prepare(`INSERT INTO tutorial (id, email, feature, dismissed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
     for (const t of read(' - tutorial.csv')) {
       insTutorial.run(t.id, normEmail(t.email), t.feature, parseBool(t.dismissed), parseKstDate(t.created_at), parseKstDate(t.updated_at));
     }
