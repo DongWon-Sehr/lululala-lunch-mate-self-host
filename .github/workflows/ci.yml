@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # web/ assembly failures surface here instead of as a 503 after deploy.
+      - run: npm run build
+      # Real runtime (workerd + local D1), no Cloudflare account: routing, node:crypto, D1 batch, fake login, RPC.
+      - run: npm run smoke

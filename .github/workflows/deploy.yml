@@ -1,0 +1,90 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+env:
+  D1_NAME: lululala-lunchmate
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: prod
+    permissions:
+      contents: read
+      deployments: write
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_PAGES_PROJECT: ${{ vars.CF_PAGES_PROJECT }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: Ensure Pages project exists
+        run: npx wrangler pages project create "$CF_PAGES_PROJECT" --production-branch=main || echo "project exists (or create failed; the deploy step will tell)"
+
+      # design-v3 6.5 A: the D1 id lives in wrangler.toml. First deploy creates the database and fills the placeholder for this
+      # run only (commit the printed id afterwards). A committed id that does not match the account's database stops the deploy.
+      - name: Ensure D1 database and check its id
+        run: |
+          find_id() { npx wrangler d1 list --json | jq -r --arg n "$D1_NAME" '.[] | select(.name == $n) | .uuid'; }
+          id="$(find_id)"
+          if [ -z "$id" ]; then
+            npx wrangler d1 create "$D1_NAME"
+            id="$(find_id)"
+          fi
+          [ -n "$id" ] || { echo "::error::D1 $D1_NAME 를 찾거나 만들지 못함"; exit 1; }
+          committed="$(sed -n 's/^database_id = "\(.*\)"/\1/p' wrangler.toml)"
+          if [ "$committed" = "00000000-0000-0000-0000-000000000000" ]; then
+            sed -i "s/^database_id = \".*\"/database_id = \"$id\"/" wrangler.toml
+            echo "::warning::wrangler.toml 의 database_id 를 $id 로 바꿔 커밋하세요(이번 실행에서만 치환함)"
+          elif [ "$committed" != "$id" ]; then
+            echo "::error::wrangler.toml 의 database_id($committed) 가 이 계정의 $D1_NAME($id) 와 다름. 계정·DB 를 확인하세요"
+            exit 1
+          fi
+
+      # Runs before the code deploy: migrations must stay compatible with the code still serving (design-v3 6.1).
+      - name: Apply D1 migrations
+        run: npx wrangler d1 migrations apply "$D1_NAME" --remote
+
+      # Secrets apply from the next deployment, so they go before the deploy. Values never reach the log (no set -x, no echo).
+      - name: Sync Pages secrets
+        env:
+          APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+          APP_SECRET: ${{ secrets.APP_SECRET }}
+          SUPER_ADMIN_EMAILS: ${{ secrets.SUPER_ADMIN_EMAILS }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          file="$RUNNER_TEMP/pages-secrets.json"
+          trap 'rm -f "$file"' EXIT
+          jq -n '{APP_ORIGIN: env.APP_ORIGIN, APP_SECRET: env.APP_SECRET, SUPER_ADMIN_EMAILS: env.SUPER_ADMIN_EMAILS,
+                  GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET}' > "$file"
+          npx wrangler pages secret bulk "$file" --project-name "$CF_PAGES_PROJECT"
+
+      - name: Deploy to Cloudflare Pages
+        run: npx wrangler pages deploy dist --project-name "$CF_PAGES_PROJECT" --branch=main --commit-dirty=true
+
+      # Catches a refused setting (every request 500) or a missing D1 binding.
+      - name: Health check
+        env:
+          APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+        run: curl -fsS --retry 6 --retry-delay 10 --retry-all-errors "$APP_ORIGIN/healthz"
