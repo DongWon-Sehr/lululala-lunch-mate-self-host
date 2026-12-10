@@ -1,0 +1,232 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { addRestaurant, addUser, startApp } from './helpers.js';
+
+async function setup(t) {
+  const app = await startApp();
+  t.after(app.close);
+  addUser(app.db, { email: 'admin@example.com', role: 'ADMIN' });
+  addUser(app.db, { email: 'member@example.com' });
+  addUser(app.db, { email: 'other@example.com' });
+  const s = {
+    admin: (await app.login('admin@example.com')).session,
+    member: (await app.login('member@example.com')).session,
+    other: (await app.login('other@example.com')).session,
+  };
+  const call = async (who, name, ...args) => (await app.rpc(name, args, s[who])).json();
+  return { app, s, call };
+}
+
+test('RPC without session → 401; wrong or missing Origin → 403; Referer fallback ok', async (t) => {
+  const { app, s } = await setup(t);
+  assert.equal((await app.rpc('apiGetCurrentUser', [], '')).status, 401);
+  assert.equal((await app.rpc('apiGetCurrentUser', [], s.member, 'https://evil.example.com')).status, 403);
+  assert.equal((await app.rpc('apiGetCurrentUser', [], s.member, null)).status, 403);
+  const viaReferer = await fetch(`${app.base}/api/rpc/apiGetCurrentUser`, {
+    method: 'POST',
+    headers: { cookie: s.member, referer: `${app.env.appOrigin}/somewhere`, 'Content-Type': 'application/json' },
+    body: '{"args":[]}',
+  });
+  assert.equal(viaReferer.status, 200);
+  assert.equal((await app.rpc('apiNope', [], s.member)).status, 404);
+  assert.equal((await app.rpc('constructor', [], s.member)).status, 404);
+});
+
+test('RPC body over 100KB → 413', async (t) => {
+  const { app, s } = await setup(t);
+  const res = await app.rpc('apiDismissTutorial', ['x'.repeat(110 * 1024)], s.member);
+  assert.equal(res.status, 413);
+});
+
+test('apiGetCurrentUser / isAdmin for ADMIN and MEMBER', async (t) => {
+  const { call } = await setup(t);
+  const me = (await call('member', 'apiGetCurrentUser')).data;
+  assert.deepEqual(me, { email: 'member@example.com', profileUrl: me.profileUrl, isAdmin: false, role: 'MEMBER', name: me.name, department: 'Not Assigned' });
+  assert.match(me.profileUrl, /^\/avatar\/[\w-]+\.svg$/);
+  assert.equal((await call('admin', 'apiGetCurrentUser')).data.isAdmin, true);
+});
+
+test('MEMBER is refused all admin RPCs (HTTP 200, success:false)', async (t) => {
+  const { app, call } = await setup(t);
+  const target = app.db.prepare(`SELECT id FROM users WHERE email = 'other@example.com'`).get().id;
+  for (const [name, args] of [
+    ['apiSaveExcludedEmails', [['other@example.com']]],
+    ['apiAdminListUsers', []],
+    ['apiAdminSetUserStatus', [target, 'DISABLED']],
+    ['apiAdminSetUserRole', [target, 'ADMIN']],
+    ['apiAdminDeleteUser', [target]],
+    ['apiAdminUpdateUser', [target, { name: 'x', department: 'y' }]],
+    ['apiAdminPreapproveUser', [{ email: 'new@example.com' }]],
+  ]) {
+    const res = await call('member', name, ...args);
+    assert.equal(res.success, false, name);
+    assert.match(res.message, /권한 없음/, name);
+  }
+  assert.equal(app.db.prepare(`SELECT role FROM users WHERE email = 'member@example.com'`).get().role, 'MEMBER');
+  assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM excluded').get().n, 0);
+});
+
+test('review permissions: nobody edits others (ADMIN included), ADMIN may delete', async (t) => {
+  const { app, call } = await setup(t);
+  const rid = addRestaurant(app.db);
+  const added = await call('member', 'apiAddReview', { restaurant_id: rid, rate: '4', user_name: '닉', comment: '맛있다', user_email: 'spoof@example.com' });
+  assert.equal(added.success, true);
+  assert.equal(added.data.user_email, 'member@example.com');
+  const id = added.data.id;
+  for (const who of ['admin', 'other']) {
+    const r = await call(who, 'apiUpdateReview', { id, rate: 1, comment: 'x' });
+    assert.equal(r.message, 'Error: 권한 없음: 본인이 작성한 리뷰만 수정할 수 있습니다.');
+  }
+  assert.equal((await call('other', 'apiDeleteReview', id)).message, 'Error: 권한 없음: 본인이 작성한 리뷰만 삭제할 수 있습니다.');
+  const own = await call('member', 'apiUpdateReview', { id, rate: 5, comment: '최고' });
+  assert.equal(own.success, true);
+  assert.equal(own.data.user_name, '닉');
+  assert.equal((await call('admin', 'apiDeleteReview', id)).success, true);
+  assert.equal((await call('member', 'apiGetAllReviews')).data.reviews.length, 0);
+  assert.equal((await call('member', 'apiAddReview', { restaurant_id: rid, rate: 6, user_name: 'a', comment: 'b' })).message, 'Error: 별점 오류');
+});
+
+test('admin: apiAdminSetUserStatus refuses SUPER_ADMIN and self', async (t) => {
+  const { app, call } = await setup(t);
+  const sup = addUser(app.db, { email: 'boss@example.com', role: 'SUPER_ADMIN' });
+  const self = app.db.prepare(`SELECT id FROM users WHERE email = 'admin@example.com'`).get().id;
+  assert.equal((await call('admin', 'apiAdminSetUserStatus', sup.id, 'DISABLED')).success, false);
+  assert.equal((await call('admin', 'apiAdminSetUserStatus', self, 'DISABLED')).success, false);
+  const list = (await call('admin', 'apiAdminListUsers')).data;
+  const row = list.find((u) => u.email === 'boss@example.com');
+  assert.equal(row.role, 'SUPER_ADMIN');
+  assert.equal(typeof row.id, 'string');
+  assert.equal(row.is_super_admin, undefined);
+});
+
+test('admin: excluded save', async (t) => {
+  const { call } = await setup(t);
+  const ex = await call('admin', 'apiSaveExcludedEmails', ['B@example.com', 'a@example.com', 'b@example.com']);
+  assert.deepEqual(ex.data, ['b@example.com', 'a@example.com']);
+  assert.deepEqual((await call('member', 'apiGetExcludedEmails')).data, ['b@example.com', 'a@example.com']);
+});
+
+test('restaurant + menu overwrite: reuse, soft delete, insert, created_by kept, average price', async (t) => {
+  const { app, call } = await setup(t);
+  const add = await call('member', 'apiAddRestaurant', {
+    name: '국밥집',
+    category: '',
+    tags: ['따뜻', '혼밥'],
+    created_by: 'spoof@example.com',
+    menus: [
+      { name: '국밥', price: '9000', is_signature: true },
+      { name: '수육', price: 20000, is_signature: false },
+      { name: '  ', price: 1 },
+    ],
+  });
+  assert.equal(add.success, true);
+  const r = add.data;
+  assert.deepEqual([r.category, r.tags, r.price, r.signature_menu, r.created_by, r.enabled], ['기타', ['따뜻', '혼밥'], 14500, '국밥', 'member@example.com', true]);
+  const firstIds = app.db.prepare('SELECT id FROM menu WHERE restaurant_id = ? ORDER BY rowid').all(r.id).map((m) => m.id);
+
+  // fewer menus: first row reused, second soft-deleted
+  const upd = await call('other', 'apiUpdateRestaurant', { id: r.id, name: '국밥집2', category: '한식', tags: [], menus: [{ name: '순대국', price: -5, is_signature: false }] });
+  assert.equal(upd.data.price, 0);
+  assert.equal(upd.data.signature_menu, '');
+  let rows = app.db.prepare('SELECT * FROM menu WHERE restaurant_id = ? ORDER BY rowid').all(r.id);
+  assert.deepEqual(rows.map((m) => [m.id, m.name, m.enabled, m.is_signature, m.created_by]), [
+    [firstIds[0], '순대국', 1, 0, 'member@example.com'],
+    [firstIds[1], '수육', 0, 0, 'member@example.com'],
+  ]);
+
+  // more menus: both rows reused, third inserted by the caller
+  await call('other', 'apiUpdateRestaurant', { id: r.id, name: '국밥집2', category: '한식', menus: [{ name: 'a', price: 1000 }, { name: 'b', price: 2000, is_signature: true }, { name: 'c', price: 0 }] });
+  rows = app.db.prepare('SELECT * FROM menu WHERE restaurant_id = ? ORDER BY rowid').all(r.id);
+  assert.deepEqual(rows.map((m) => [m.name, m.enabled, m.created_by]), [['a', 1, 'member@example.com'], ['b', 1, 'member@example.com'], ['c', 1, 'other@example.com']]);
+  const menus = (await call('member', 'apiGetAllMenus')).data;
+  assert.equal(menus.length, 3);
+  assert.strictEqual(menus[1].is_signature, true);
+  assert.strictEqual(menus[0].is_signature, false);
+
+  // no menus → price/signature kept
+  const keep = await call('member', 'apiUpdateRestaurant', { id: r.id, name: '국밥집3', category: '한식' });
+  assert.deepEqual([keep.data.price, keep.data.signature_menu, keep.data.created_by], [1500, 'b', 'member@example.com']);
+
+  assert.equal((await call('member', 'apiAddRestaurant', { name: '' })).message, 'Error: 상호명은 필수입니다.');
+  assert.equal((await call('member', 'apiDeleteRestaurant', 'nope')).message, 'Error: 식당을 찾을 수 없습니다.');
+  assert.equal((await call('member', 'apiDeleteRestaurant', r.id)).success, true);
+  assert.equal((await call('member', 'apiGetRestaurants')).data.length, 0);
+});
+
+test('restaurant aggregates: rate, like_count, review_count computed', async (t) => {
+  const { app, call } = await setup(t);
+  const rid = addRestaurant(app.db, { name: 'A' });
+  for (const [who, rate] of [['member', 4], ['other', 5], ['admin', 3]]) await call(who, 'apiAddReview', { restaurant_id: rid, rate, user_name: who, comment: 'c' });
+  const third = (await call('member', 'apiGetAllReviews')).data.reviews.find((v) => v.rate === 3);
+  await call('admin', 'apiDeleteReview', third.id);
+  await call('member', 'apiToggleLike', rid);
+  const [r] = (await call('member', 'apiGetRestaurants')).data;
+  assert.deepEqual([r.rate, r.like_count, r.review_count, r.mapUrl, typeof r.id], [4.5, 1, 2, '', 'string']);
+  assert.deepEqual((await call('member', 'apiGetAllReviews')).data.reviewCountMap, { [rid]: 2 });
+});
+
+test('like toggle and tutorial upsert', async (t) => {
+  const { app, call } = await setup(t);
+  const rid = addRestaurant(app.db);
+  assert.deepEqual(await call('member', 'apiToggleLike', rid), { success: true, data: { liked: true }, message: '찜했습니다.' });
+  assert.deepEqual((await call('member', 'apiGetUserLikes')).data, [rid]);
+  assert.deepEqual(await call('member', 'apiToggleLike', rid), { success: true, data: { liked: false }, message: '찜을 해제했습니다.' });
+  assert.deepEqual((await call('member', 'apiGetUserLikes')).data, []);
+  assert.equal((await call('member', 'apiToggleLike', rid)).data.liked, true);
+  assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM likes').get().n, 1);
+
+  assert.equal((await call('member', 'apiDismissTutorial', '')).message, 'Error: feature key가 없습니다.');
+  await call('member', 'apiDismissTutorial', 'halloffame_v140');
+  await call('member', 'apiDismissTutorial', 'halloffame_v140');
+  assert.deepEqual((await call('member', 'apiGetMyTutorials')).data, ['halloffame_v140']);
+  assert.deepEqual((await call('other', 'apiGetMyTutorials')).data, []);
+  assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM tutorial').get().n, 1);
+});
+
+test('hall of fame: score order and restaurant stats', async (t) => {
+  const { app, call } = await setup(t);
+  const a = addRestaurant(app.db, { name: 'A', created_by: 'member@example.com' });
+  const b = addRestaurant(app.db, { name: 'B', created_by: 'SYSTEM' });
+  for (const who of ['member', 'other', 'admin']) {
+    await call(who, 'apiAddReview', { restaurant_id: a, rate: 5, user_name: who, comment: 'c' });
+    await call(who, 'apiAddReview', { restaurant_id: b, rate: who === 'admin' ? 1 : 3, user_name: who, comment: 'c' });
+  }
+  await call('other', 'apiToggleLike', a);
+  const hof = (await call('member', 'apiGetHallOfFame')).data;
+  // member: 1 restaurant*10 + 2 reviews*5 = 20; other: 10 + 0.5; admin: 10 (email tiebreak not needed)
+  assert.deepEqual(hof.users.map((u) => [u.email, u.score]), [['member@example.com', 20], ['other@example.com', 10.5], ['admin@example.com', 10]]);
+  assert.equal(hof.users.some((u) => u.email === 'system'), false);
+  assert.equal(hof.topRated[0].id, a);
+  assert.equal(hof.controversial[0].id, b);
+  assert.equal(hof.trending.length, 2);
+  assert.deepEqual(hof.memories, []);
+  assert.ok(Math.abs(hof.globalMeanRate - 22 / 6) < 1e-9);
+});
+
+test('menu price: non-finite values are stored as 0', async (t) => {
+  const { app, call } = await setup(t);
+  const r = (await call('member', 'apiAddRestaurant', { name: 'inf', category: '한식', tags: [], menus: [{ name: 'a', price: '1e400' }, { name: 'b', price: 'Infinity' }] })).data;
+  assert.deepEqual(app.db.prepare('SELECT price FROM menu WHERE restaurant_id = ? ORDER BY rowid').all(r.id).map((m) => m.price), [0, 0]);
+  assert.equal(r.price, 0);
+});
+
+test('unexpected service exception → fixed message, no internals leaked', async (t) => {
+  const { call } = await setup(t);
+  const res = await call('member', 'apiToggleLike', 'no-such-restaurant');
+  assert.deepEqual(res, { success: false, data: null, message: '시스템 오류가 발생했습니다.' });
+});
+
+test('review author email goes out only to the author (admins included); edit/delete still work', async (t) => {
+  const { app, call } = await setup(t);
+  const rid = addRestaurant(app.db);
+  const mine = (await call('member', 'apiAddReview', { restaurant_id: rid, rate: 4, user_name: '닉', comment: 'a' })).data;
+  const theirs = (await call('other', 'apiAddReview', { restaurant_id: rid, rate: 2, user_name: '익명', comment: 'b' })).data;
+  const seen = async (who) => Object.fromEntries((await call(who, 'apiGetAllReviews')).data.reviews.map((r) => [r.id, r.user_email]));
+  assert.deepEqual(await seen('member'), { [mine.id]: 'member@example.com', [theirs.id]: '' });
+  assert.deepEqual(await seen('admin'), { [mine.id]: '', [theirs.id]: '' });
+  const body = JSON.stringify(await call('admin', 'apiGetAllReviews'));
+  assert.doesNotMatch(body, /member@example\.com|other@example\.com/);
+  assert.equal((await call('member', 'apiUpdateReview', { id: mine.id, rate: 5, comment: 'c' })).success, true);
+  assert.equal((await call('member', 'apiDeleteReview', mine.id)).success, true);
+  assert.equal((await call('admin', 'apiDeleteReview', theirs.id)).success, true);
+});

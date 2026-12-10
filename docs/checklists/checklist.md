@@ -1,0 +1,149 @@
+# 룰루랄라 뉴슐랭 가이드 Self-Host — 개발 체크리스트
+
+**프로젝트명:** `lululala-lunch-mate-self-host`  
+**문서 유형:** 개발 진행 체크리스트  
+**버전:** Draft 0.1  
+**최근작성일:** 2026.12.10 10:41:27
+**관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
+
+> 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
+
+---
+
+## 0. 문서
+
+- [x] 레거시 기능·RPC(26개 정의, 25개 호출)·GWS 의존 지점 조사
+- [x] seed CSV 형식 조사(날짜, 원화 가격, TRUE/FALSE, 집계 캐시, 고아 like 1건, 리뷰 개행)
+- [x] `docs/architecture/design.md`
+- [x] `docs/policies/policy.md`
+- [x] `docs/checklists/checklist.md`
+- [ ] 사용자 미결 사항 확인(아래 "미결" 절)
+
+## 1. 스캐폴드·DB·시드
+
+- [x] `package.json` (`"type":"module"`, `engines.node >=24`, scripts: `start`, `seed`, `test`), `.nvmrc` = 24
+- [x] `.env.example` (design 9.1 키 전부, 문서 단계에서 작성)
+- [x] `src/env.js`: env 로드·검증, 프로덕션 기동 거부 규칙(design 4.4)
+- [x] `src/schema.sql` + `src/db.js` (PRAGMA, `tx(fn)` 헬퍼)
+- [x] `scripts/seed.js`: CSV 파서(따옴표·개행), 날짜·가격·불리언 변환, 부서 변환
+- [x] 시드 멱등: 레거시 데이터는 빈 DB에서만, 사용자는 매번 upsert, 고아 행 건너뜀
+- [x] 시드 결과 건수 확인: users 41(ADMIN 5), restaurant 100, menu 181, review 116, likes 30, tutorial 11, excluded 4
+
+## 2. 인증
+
+- [x] `src/auth/cookies.js`, `src/auth/oauth-state.js` (wangbijib 파일 그대로 JS로 이식)
+- [x] `src/auth/oauth.js`: `HttpOAuthAdapter`(Google) + `FakeOAuthAdapter`, 활성 제공자 판정
+- [x] `src/auth/session.js`: 세션 생성(해시 저장)·조회(슬라이딩 7일/절대 30일, APPROVED 확인)·폐기, `hasRole`(GUEST < MEMBER < ADMIN < SUPER_ADMIN)·`isSuperAdmin`, 게스트 종료일 판정(`todayKst`·`isExpiredGuest`, 세션 조회·로그인에서 만료 취급)
+- [x] `src/auth/routes.js`: `/login`, `/auth/:provider`, `/auth/callback/:provider`(state 쿠키 대조, 이메일 검증, PENDING 생성, 슈퍼관리자 부트스트랩), `/auth/logout`, `/pending`
+- [x] 기동 시 `SUPER_ADMIN_EMAILS` 적용(부여만. 목록에 없는 SUPER_ADMIN 은 유지)
+- [x] 로그인 시 Google `picture` 를 `photo_url` 에 저장(https `*.googleusercontent.com` 만), DELETED 사용자는 같은 행을 PENDING·MEMBER 로 되돌림, 사전 등록 임시 이름은 첫 로그인 때 Google 이름으로 교체
+- [x] 일일 타이머(백업과 같은 자리): 종료일 지난 게스트 DISABLED·세션 폐기, 만료·폐기 세션 행 삭제(각자 try)
+- [x] Origin 검사(`POST` 전부), 401 시 HTML은 `/login` 리다이렉트, RPC는 401 JSON
+- [x] `/healthz`
+
+## 3. RPC (`src/services/*`)
+
+- [x] 디스패처: `POST /api/rpc/:name`, `{args}`, 100KB 제한, ADMIN 표시 함수 role 검사, 예외 → `{success:false}`, 호출 로그
+- [x] user: `apiGetCurrentUser`(+`role`·`name`·`department`, `profileUrl` 은 사진 또는 기본 아바타), `apiGetAllUsers`(`isGuest` = role GUEST, `thumbnailPhotoUrl`), `apiGetUserPhotoDataUri`(기본 아바타 data URI), `apiGetImageDataUri`(스텁), `apiUpdateMyProfile`(본인 이름)
+- [x] admin: `apiGetExcludedEmails`, `apiSaveExcludedEmails` (레거시 `apiGetAdminEmails`·`apiSaveAdminEmails`·`apiGetGuests`·`apiAddGuest`·`apiDeleteGuest` 는 사용자 관리 통합으로 삭제)
+- [x] admin(신규): `apiAdminListUsers`(`manageable`·`editable`), `apiAdminSetUserStatus`(승인 시 역할·종료일), `apiAdminSetUserRole`, `apiAdminUpdateUser`, `apiAdminDeleteUser`(소프트 삭제), `apiAdminPreapproveUser`(사전 계정 등록) — 등급·본인·env 보호 규칙(policy 2.1)
+- [x] restaurant: `apiGetRestaurants`(집계 계산), `apiAddRestaurant`, `apiUpdateRestaurant`, `apiDeleteRestaurant`
+- [x] menu: `apiGetAllMenus`, 덮어쓰기 전략·평균가(restaurant 트랜잭션 안에서)
+- [x] review: `apiGetAllReviews`(타인 리뷰 `user_email` 은 빈 문자열), `apiAddReview`, `apiUpdateReview`, `apiDeleteReview`
+- [x] like: `apiGetUserLikes`, `apiToggleLike`
+- [x] tutorial: `apiGetMyTutorials`, `apiDismissTutorial`
+- [x] hallOfFame: `apiGetHallOfFame`(서버가 이름·부서·사진·`isGuest`·`inactive` 를 상태 무관하게 붙임)
+- [x] `GET /avatar/<id>.svg` 기본 아바타(세션 필요, 키 정규식, 고정 SVG + 해시 색)
+
+## 4. 프론트 이식 (`web/`)
+
+- [x] 레거시 `src/*.html` 13개 복사, 서버 시작 시 include·`BASE_WEBAPP_URL`·`APP_VERSION`(package.json) 조립 (`server.js` `assembleIndex`, `test/e2e.test.js`)
+- [x] `gas-shim.html` 추가, `index.html` 에 include 한 줄 (`test/shim.test.js`)
+- [x] `login.html`: 활성 제공자만 노출. Google 옆 "멤버 로그인 (회사 Google 계정 사용)", Fake 옆 "로컬 개발 전용". 제공자별 차단 없음
+- [x] `pending.html`: `pending`·`rejected`·`disabled`·`no_email`·`expired` 문구 + 다른 계정으로 로그인
+- [x] `privacy.html`: 개인정보 처리방침(`GET /privacy`, 인증 없음, 보안 헤더·rate limit 적용), `login.html` 하단 링크 (`test/e2e.test.js`)
+- [ ] LayoutHeader: 탭·버전·프로필·티어 표시, 로고 링크 `/`, 로그아웃 버튼 추가 — 코드 이식 완료, 브라우저 확인 대기
+- [ ] ViewList(+Tooltip): 검색·필터·정렬·찜, 데스크톱 표/모바일 카드 — 코드 이식 완료, 브라우저 확인 대기
+- [ ] ViewList 추가: 검색 및 필터 기본 접힘·바 전체 클릭/Enter/Space 토글·접힌 상태 "N개 적용 중", 표 "No." 열·카드 번호(정렬·필터 기준 전체 순번), `1–30 / 88개` 범위(데스크톱 왼쪽·모바일 페이지 아래) — 번호 열로 인한 표 폭·모바일 카드 줄바꿈 확인(순번·범위 계산은 `test/list-range.test.js`), 브라우저 확인 대기
+- [ ] ModalRestaurant: 보기·추가·수정·삭제, 메뉴 편집, 중복 상호 경고, 리뷰 작성·수정·삭제 버튼 권한, 지도 임베드, "구글 시트" 문구 교체, `formatReviewComment` HTML 이스케이프 — 코드 이식 완료, 브라우저 확인 대기
+- [ ] ViewWheel: 후보 추가(필터 결과·카테고리·찜), 룰렛 애니메이션 — 코드 이식 완료, 브라우저 확인 대기
+- [ ] ViewLunchMate: 부서 그룹(조직 순서 `DEPARTMENT_ORDER`: 설정 본부 순·직속 먼저·미설정 본부 뒤·Not Assigned/Guest 맨 뒤, 정렬·주입은 `test/department-order.test.js`)·3단 체크박스·제외자 기본 해제·게스트/임시 참가자·Dev Mix·결과 이미지 복사(사진 없음 → 이니셜) — 코드 이식 완료, 브라우저 확인 대기
+- [ ] ViewHallOfFame: 포디움·부문별·리뷰 성향·식당 통계, 게스트 포함·탈퇴자 "(탈퇴)" 표시 — 코드 이식 완료, 브라우저 확인 대기
+- [ ] ViewMyPage: 내 정보(이름 표시·본인 이름 [수정])·나의 리뷰·찜 리스트. 관리자 설정 탭 제거 — 코드 완료, 브라우저 확인 대기
+- [ ] ViewAdmin(신규, 헤더 프로필 왼쪽 톱니바퀴 아이콘·`/admin`, 활성 표시·1440·1280·390 폭에서 헤더 한 줄 유지): 사용자 관리([사전 계정 등록], 승인 대기 [승인 폼]/[거절], 전체 목록 역할 드롭다운·[수정]·[비활성화]/[다시 승인]·[삭제], 종료일 표시(승인된 게스트는 종료일·"종료일 미지정" 버튼으로 [수정] 폼 열기), GUEST 종료일 date 입력, 전체 사용자 표 헤더 세로 스크롤 고정, 두 표 셀 가로·세로 가운데 정렬) + 기본 제외 인원. Optimistic + 롤백, 1440·1280·390 폭에서 버튼·배지 한 줄 — 코드 완료, 브라우저 확인 대기
+- [ ] 관리 열 케밥 메뉴 `AppMenu`: 행별 가능한 항목만(수정/비활성화·다시 승인·승인/삭제, 삭제는 구분선 아래 빨강), 할 수 없는 행은 케밥 없음, 표 안에서 잘리지 않음·오른쪽 끝에서 화면 밖으로 안 나감, 키보드(↑↓·Enter/Space·Esc 후 케밥 포커스), 390 폭 — 코드 완료(항목 구성·배치 계산은 `test/app-select.test.js`, 스크래치 서버 1440·390 스크린샷으로 열림 확인), 브라우저 확인 대기
+- [ ] 디자인 일관성 점검(design 5.1 UI 규칙): 게스트 배지(누구랑 먹지?·관리자 표·역할 드롭다운)·관리자 배지(헤더 팝업) 같은 모양, 관리자 설정 입력·제목·드롭다운, login·pending·privacy 글꼴·주황 링크 — 브라우저 확인 대기
+- [ ] 공통 드롭다운 `AppSelect`(역할 드롭다운·사용자 폼 역할 선택): 전체 사용자 표 안에서 잘리지 않음(아래 행·표 끝은 위로 열림), 편집 폼 모달 안에서 모달 위로 열림, 키보드(Enter/Space/↓ 열기·↑↓·Enter 선택·Esc 닫고 버튼 포커스·Tab 닫고 다음), 바깥 클릭·스크롤 시 닫힘, GUEST 선택 시 종료일 폼·취소하면 원래 역할, 390 폭에서 목록이 화면 안 — 코드 완료(키 처리·위치 계산은 `test/app-select.test.js`), 브라우저 확인 대기
+- [ ] 기본 제외 인원 관리: 이름 칩·x 해제·이름/이메일 검색 드롭다운(↑↓·Enter·Esc·바깥 클릭, 한글 조합 Enter), 칩 여러 줄 흐름, 390 폭에서 드롭다운이 화면 안 — 코드 완료, 브라우저 확인 대기
+- [ ] 메뉴별 주소(`/`, `/wheel`, `/lunch-mate`, `/hall-of-fame`, `/mypage`, `/admin`): 직접 진입·새로고침·뒤로/앞으로 가기, 비관리자 `/admin` 진입 시 `/` — 코드 완료(서버 라우트 테스트 통과), 브라우저 확인 대기
+- [ ] 파비콘(`web/assets/`, 헤더 로고 그릇 아이콘): 로그인·대기·처리방침·앱 화면 탭에 표시, 16px 에서 알아볼 수 있음, iOS 홈 화면 아이콘(`test/e2e.test.js` 에서 경로·인증 없음·경로 탐색 확인) — 코드 완료, 브라우저 확인 대기
+- [ ] 프로필 사진: 헤더·마이페이지·누구랑 먹지?·명예의 전당에 Google 사진 또는 기본 아바타(이니셜 없음), 깨진 사진 폴백, 결과 이미지 캡처의 아바타 — 코드 완료, 브라우저 확인 대기
+- [ ] ModalTutorial·ModalAlert·토스트, 로딩 문구 — 코드 이식 완료, 브라우저 확인 대기
+
+## 5. 테스트 (`node:test`, 임시 DB 파일)
+
+- [x] 시드 변환 단위: 날짜(오전/오후 12시 포함), 가격, 불리언, CSV 따옴표·개행, 부서 변환
+- [x] 인증: state 위조·만료 거부, 시드 사용자 즉시 승인, 미등록 이메일 PENDING(세션 없음), 이메일 미검증 거부, 슈퍼관리자 부트스트랩, 비활성화 시 세션 폐기
+- [x] 기동 거부: 프로덕션 + Fake / 제공자 0개 / 짧은 `APP_SECRET`
+- [x] Origin 불일치 RPC 403, 세션 없는 RPC 401
+- [x] 권한: 남의 리뷰 수정 거부(ADMIN 포함), ADMIN 리뷰 삭제 허용, MEMBER의 관리자 RPC 전부 거부
+- [x] 사용자 관리(`test/admin-users.test.js`): 등급 규칙(ADMIN→SUPER_ADMIN 3종 거부, ADMIN·MEMBER 허용, SUPER_ADMIN 부여 거부/허용), 본인·env 보호, `manageable`·`editable`, env 부여만(재적용 후 앱 부여 유지), 프로필 수정 검증, 소프트 삭제(세션 소멸·기록 보존·재로그인 PENDING), 사전 등록(즉시 세션·중복·역할 상한·MEMBER 거부·이름 규칙), GUEST 종료일(필수·과거 거부·당일 유효/다음 날 만료·세션·로그인 expired·일일 비활성화·연장 재승인·역할 변경 시 삭제·종료일 없는 시드 게스트 지정/연장/과거 거부·게스트 사전 등록 종료일), 재승인 강등, 명예의 전당 게스트·탈퇴자 이름, 프로필 사진 저장·아바타 라우트, 본인 이름 수정
+- [x] 리뷰 작성자 이메일 비공개(본인만, ADMIN 포함), 메뉴 경로 200/302/404·프론트 목록 일치, 조립된 index 의 버전 = package.json
+- [x] 메뉴 덮어쓰기(덮어쓰기·soft delete·삽입, `created_by` 보존)와 평균가
+- [x] 찜 토글, 튜토리얼 upsert, 명예의 전당 점수·정렬 스모크
+- [x] 서버 E2E: Fake 로그인 → `GET /` HTML에 GAS include 태그(`<?!=`)가 남지 않음 → RPC 왕복
+- [ ] 브라우저 수동 확인: 4단계 뷰 전부(데스크톱·모바일 폭)
+- [x] 로컬에서 실제 Google 로그인 왕복 확인(사용자, 2026-12-10)
+- [x] 보안 리뷰 반영: Fake 로그인 비로컬 origin 기동 거부·compose `NODE_ENV=production` 고정, 게스트 삭제에서 SUPER_ADMIN 제외, 재승인·게스트 되살리기 시 ADMIN→MEMBER, 가격 Infinity 차단, HTML 프레임 금지 헤더, RPC 예외 문구 고정, 백업 임시 파일 rename, OAuth fetch 10초 타임아웃, 시드 재실행 경고 문서화
+
+## 6. 도커·배포
+
+- [x] `Dockerfile`(`node:24-slim`, `USER node`), `docker-compose.yml`(`127.0.0.1:3000`, `./data:/data`, healthcheck)
+- [x] 백업 타이머(`VACUUM INTO`, 보관 개수) 동작 확인
+- [x] `README.md`: 로컬 실행, 시드, 배포, 복구 절차
+- [x] `Caddyfile`(`{$APP_ORIGIN}` → `app:3000`, encode, 보안 헤더), compose `caddy` 서비스(80·443, `caddy_data`·`caddy_config`, env 는 `APP_ORIGIN` 만). 로컬에서 `caddy validate` 통과, `APP_ORIGIN=http://localhost` 로 Caddy 80 경유 `/healthz`·`/login` 200, 세션 IP 가 Caddy 컨테이너가 아닌 클라이언트 IP 로 기록됨 확인
+- [x] 프록시 뒤 클라이언트 IP(사설 대역 상대일 때만 `X-Forwarded-For` 마지막 값), 로그인 경로 IP당 분당 30회 rate limit(429 + `Retry-After`)
+- [ ] 서버에서 `docker compose up -d`, `/healthz` 200 (로컬 Docker 에서는 빌드·기동·`/healthz` 200·컨테이너 안 시드 확인)
+- [ ] 서버에서 Caddy 인증서 발급 로그(`certificate obtained successfully`) 확인, `https://<HOST>/login` 200
+
+## 7. 사용자 준비 항목 (담당: 사용자)
+
+서비스 주소를 `https://<HOST>` 라 한다(예: `lunch.<회사 도메인>`).
+
+- [ ] 서버(AWS EC2): Elastic IP 연결, Docker·Compose 설치, 배포 디렉토리(EBS), `./data` 소유자 uid 1000, 서버 `.env` 작성(`APP_ORIGIN=https://<HOST>`, `APP_SECRET` = `openssl rand -base64 48`, `SUPER_ADMIN_EMAILS`)
+- [ ] 서버 방화벽 80·443 개방: EC2 Security Group 인바운드 TCP 80·443 `0.0.0.0/0`(선택 UDP 443). SSH 는 회사 IP 로 제한 또는 SSM. 기존 프록시가 80·443 을 쓰고 있으면 README 의 앱만 띄우는 절차를 따른다
+- [ ] DNSZi 에 `<HOST>` A 레코드 → 서버 공인 IP(Elastic IP) 등록, `dig +short <HOST>` 로 전파 확인(인증서 발급 전 필수)
+- [ ] Google Cloud Console
+  - [x] 프로젝트 생성 → OAuth 동의 화면: 사용자 유형 External(게스트 gmail 허용 시) 또는 Internal(회사 계정만), scope `openid`·`email`·`profile`, 게시 상태 "프로덕션" — External·프로덕션 게시 완료
+  - [x] 사용자 인증 정보 → OAuth 클라이언트 ID(웹 애플리케이션)
+  - [ ] 승인된 리디렉션 URI: `https://<HOST>/auth/callback/google` (로컬 테스트 시 `http://localhost:3000/auth/callback/google` 추가) — 로컬 `http://localhost:3300/auth/callback/google` 등록·로그인 확인 완료, 운영 URI 는 등록 여부 사용자 확인 필요
+  - [x] Branding: 홈페이지 `https://<HOST>`, 개인정보 처리방침 `https://<HOST>/privacy`, 승인된 도메인에 `<HOST>` 의 최상위 도메인 등록
+  - [ ] `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+- [ ] seed CSV 최신본을 서버로 `scp` (컷오버 직전 재내보내기)
+- [ ] 백업 파일 서버 밖 복사 방법 결정(예: S3 로 주기 복사)
+
+## 8. 전환(컷오버) 검증
+
+- [ ] 레거시 사용 중지 공지(쓰기 중단 시각)
+- [ ] `https://<HOST>` 가 유효한 인증서로 열리고 `http://<HOST>` 는 https 로 리다이렉트
+- [ ] Sheet 8개 탭 + members CSV 재내보내기 → 서버 `seed/` 교체
+- [ ] 빈 `data/` 로 시드 실행, 건수가 CSV와 맞는지 확인(고아 행 경고 확인)
+- [ ] 슈퍼관리자 Google 로그인 → 관리자 설정 화면 진입
+- [ ] 일반 구성원 1명 Google 로그인 → 기존 리뷰·찜·티어가 보임
+- [ ] 시드에 없는 Google 계정 로그인 → PENDING → 관리자 승인 → 재로그인
+- [ ] 사전 계정 등록한 이메일로 Google 로그인 → 승인 대기 없이 바로 진입
+- [ ] 시드 게스트("종료일 미지정" 버튼 또는 [수정])에 종료일 지정·연장 → 목록 반영
+- [ ] 레거시 대비 표본 비교: 식당 수(활성 88), 식당 5곳의 메뉴·평균가·리뷰 수·찜 수, 명예의 전당 Top 3(평점은 design 6장의 25곳 차이 감안)
+- [ ] 누구랑 먹지? 부서 그룹·제외자 기본 해제·조 편성·이미지 복사
+- [ ] 식당 추가·수정·리뷰·찜 한 번씩 → 재시작 후에도 유지
+- [ ] 백업 파일 생성 확인
+- [ ] 사내 링크(Slack 북마크 등) 교체, 레거시 웹앱 배포는 4주 보존 후 정리
+
+---
+
+## 미결 (사용자 확인)
+
+- [ ] 부서 표기 규칙: `부서/팀(팀 접미사 제거)` 로 할지. `사업개발본부` 는 이름에 "개발" 이 있어 Dev Mix에서 개발팀으로 분류된다
+- [ ] Google 동의 화면을 External로 할지(게스트 gmail 로그인 허용) Internal로 할지
+- [ ] 일반 구성원 역할 이름 `MEMBER` (wangbijib `VIEWER` 는 읽기 전용 의미라 바꿈) 그대로 둘지
+- [ ] 평점 캐시가 어긋난 25개 식당의 표시값이 전환 후 바뀌는 것 수용 여부

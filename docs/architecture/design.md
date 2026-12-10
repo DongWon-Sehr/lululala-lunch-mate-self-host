@@ -1,0 +1,559 @@
+# 룰루랄라 뉴슐랭 가이드 Self-Host — 설계
+
+**프로젝트명:** `lululala-lunch-mate-self-host`  
+**문서 유형:** 아키텍처 설계  
+**버전:** Draft 0.1  
+**최근작성일:** 2026.12.10 10:41:27
+**관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
+**레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
+
+---
+
+## 1. 개요
+
+레거시 GAS 웹앱을 기능 변경 없이 자체 호스팅으로 옮긴다. 사용자 40명 내외의 사내 서비스다.
+
+- 단일 저장소, 단일 Node 프로세스, 단일 컨테이너. Node 서버 1개가 RPC API와 프론트 HTML을 같이 서빙한다.
+- DB는 SQLite 파일 1개(`/data/app.db`, 볼륨 마운트).
+- 프론트는 레거시 HTML/JS를 그대로 복사하고, `google.script.run` 을 `fetch` 로 바꾸는 shim 하나만 추가한다. 로그아웃, 가입 승인 섹션, 리뷰 본문 XSS 수정 세 곳 외에는 고치지 않는다(5장).
+- 인증은 GWS 세션 대신 Google OAuth 간편로그인 + 관리자 승인제다(구성원은 회사 Google 계정, 게스트는 개인 Google 계정). 구조는 `wangbijib-rms-api` 의 인증 모듈을 축소해 재사용한다(4장).
+- 외부 노출은 회사 DNS(DNSZi)의 서브도메인 A 레코드 → 서버(AWS EC2) 공인 IP, 같은 compose 의 Caddy 컨테이너가 Let's Encrypt 인증서로 HTTPS 를 끝내고 앱으로 프록시한다(9장).
+
+기술 선택(가장 단순한 것):
+
+| 항목 | 선택 | 이유 |
+|---|---|---|
+| 런타임 | Node 24 LTS, ESM, 순수 JS(빌드 없음) | 레거시가 JS라 그대로 이식 |
+| HTTP | `node:http` | 라우트가 10개 미만이라 프레임워크 불필요 |
+| DB | `node:sqlite` (내장 `DatabaseSync`) | 네이티브 의존성 0. 동기 API라 단일 프로세스에서 경쟁 조건 없음 |
+| OAuth | 표준 `fetch` + `node:crypto` | wangbijib 어댑터가 이미 외부 라이브러리 없이 구현됨 |
+| 테스트 | `node:test` | 의존성 0 |
+
+런타임 npm 의존성은 0개를 목표로 한다. `node:sqlite` 가 문제를 일으키면 `better-sqlite3` 로만 바꾼다(API가 거의 같음). 로컬 Node가 20이면 `nvm install 24` 가 필요하다. Node 24.24.0 과 `node:24-slim` 이미지에서 `node:sqlite` 동작과 테스트 통과를 확인했다(런타임 의존성 0개 유지).
+
+---
+
+## 2. 레거시 대비 매핑
+
+### 2.1 GAS 함수 → RPC 엔드포인트
+
+모든 RPC는 `POST /api/rpc/<함수명>`, 요청 본문 `{"args":[...]}`(레거시 위치 인자 그대로), 응답은 레거시와 같은 `{success, data, message}` JSON(HTTP 200)이다. 업무 오류는 서비스가 `fail()`·`thrown()` 반환값으로 돌려주므로, 핸들러가 던진 예외는 모두 예기치 않은 오류로 보고 `{success:false, data:null, message:"시스템 오류가 발생했습니다."}` 로 바꾼다. 예외 원문(`FOREIGN KEY constraint failed` 등)은 서버 로그에만 남긴다("변경", 레거시는 `시스템 오류: <예외>` 를 그대로 보냄).
+
+레거시 `WebApi.js` 에는 `api*` 함수가 26개 있고, 프론트가 호출하는 것은 25개다(`apiAddRestaurant`·`apiUpdateRestaurant` 는 `javascript.html:1632` 에서 `[apiFunc](payload)` 로 동적 호출).
+
+| 레거시 함수 | 신규 | 권한 | 응답 `data` / 비고 |
+|---|---|---|---|
+| `apiGetCurrentUser` | 이식+보강 | 로그인 | `{email, profileUrl, isAdmin, role, name, department}`. 마이페이지·헤더는 `name` 을 표시("아이디" 표시 제거). `isAdmin` = role이 ADMIN 이상(ADMIN·SUPER_ADMIN). `profileUrl` = Google 사진 또는 `/avatar/<id>.svg`(2.3). `role` 은 관리자 화면의 역할 선택지용 |
+| `apiGetAllUsers` | 이식 | 로그인 | `[{name,email,thumbnailPhotoUrl,department,isGuest,reviewCount,likeCount}]`. APPROVED 사용자만. `isGuest` = `role='GUEST'`, `thumbnailPhotoUrl` 은 2.3 |
+| `apiGetUserPhotoDataUri(email)` | 변경 | 로그인 | 그 사용자의 기본 아바타 SVG 를 data URI 로 반환(결과 이미지 캡처용). Google 사진은 서버가 가져오지 않는다 |
+| `apiGetImageDataUri` | 스텁 | 로그인 | 항상 `{success:false,message:'No photo'}`. 외부 URL fetch(SSRF 위험) 제거 |
+| `apiGetAdminEmails`·`apiSaveAdminEmails`·`apiGetGuests`·`apiAddGuest`·`apiDeleteGuest` | 삭제 | — | 관리자 이메일 설정·게스트 관리 화면을 사용자 관리로 통합하며 제거(사전 계정 등록·역할 `GUEST` 가 대신함) |
+| (신규) `apiUpdateMyProfile({name})` | 추가 | 로그인 | 본인 이름만 변경(userId 인자 없음). 제어문자·줄바꿈 제거, trim, 빈 값 거부, 50자 이하. 부서·역할은 본인이 바꿀 수 없다. `{name}` |
+| `apiGetExcludedEmails` | 이식 | 로그인 | 이메일 배열. `loadData` 에서 전원이 호출하므로 읽기는 모두 허용 |
+| `apiSaveExcludedEmails(emails)` | 이식+보강 | ADMIN | 전체 교체(트랜잭션) |
+| `apiGetRestaurants` | 이식 | 로그인 | 8.1 참고. `rate`·`like_count`·`review_count` 는 조회 시 계산 |
+| `apiAddRestaurant(form)` | 이식 | 로그인 | 식당 + 메뉴를 한 트랜잭션으로 저장, `created_by` 는 세션 이메일 |
+| `apiUpdateRestaurant(form)` | 이식 | 로그인 | 메뉴 덮어쓰기 전략 유지(policy 3.2) |
+| `apiDeleteRestaurant(id)` | 이식 | 로그인 | `enabled=0` |
+| `apiGetRestaurantMenus` | 미이식 | — | 프론트 미사용 |
+| `apiGetAllMenus` | 이식 | 로그인 | `[{id,restaurant_id,name,price,is_signature}]` (enabled만, `rowid` 순) |
+| `apiGetAllReviews` | 이식+보강 | 로그인 | `{reviews, reviewCountMap}`. `created_at` 내림차순. 각 리뷰의 `user_email` 은 본인 리뷰만 채우고 나머지는 `''`(ADMIN 포함, policy 3.3) |
+| `apiAddReview(form)` | 이식 | 로그인 | `user_email` 은 세션 이메일 |
+| `apiUpdateReview(form)` | 이식 | 작성자 본인 | |
+| `apiDeleteReview(id)` | 이식 | 본인 또는 ADMIN | `enabled=0` |
+| `apiGetUserLikes` | 이식 | 로그인 | 내 찜 식당 id 배열 |
+| `apiToggleLike(id)` | 이식 | 로그인 | `{liked}` |
+| `apiGetMyTutorials` | 이식 | 로그인 | dismissed feature 키 배열 |
+| `apiDismissTutorial(feature)` | 이식 | 로그인 | upsert, `{feature}` |
+| `apiGetHallOfFame` | 이식+보강 | 로그인 | `HallOfFameService.js` 계산식 그대로. `users[]` 에 `users` 테이블(상태 무관, DELETED 포함)에서 `name`·`department`·`isGuest`·`inactive`(APPROVED 아님)·`thumbnailPhotoUrl` 을 붙인다. `users` 에 없는 이메일은 이 필드가 없다 |
+| (신규) `apiAdminListUsers` | 추가 | ADMIN | `[{id,email,name,department,status,role,provider,last_login_at,expires_on,created_at,manageable,editable}]`. DELETED 제외. `manageable` = 역할·상태 변경·삭제 가능, `editable` = 이름·부서 수정 가능(policy 2.1 규칙을 서버가 계산) |
+| (신규) `apiAdminSetUserStatus(userId, status, role?, expiresOn?)` | 추가 | ADMIN | `status` ∈ `APPROVED`·`REJECTED`·`DISABLED`. policy 2.1 관리 규칙. 승인 시 `role`·`expiresOn` 을 함께 지정할 수 있다(없으면 ADMIN 이상은 MEMBER 로, GUEST 는 그대로이며 기존 종료일 재검사). 승인 외 상태로 바꾸면 세션 전부 폐기 |
+| (신규) `apiAdminSetUserRole(userId, role, expiresOn?)` | 추가 | ADMIN | 관리 규칙 + 새 역할도 행위자 이하. GUEST 는 `expiresOn`(YYYY-MM-DD, 오늘 KST 이후) 필수, 다른 역할은 종료일을 지운다. APPROVED 사용자만. 세션 유지(요청마다 DB role 을 읽음) |
+| (신규) `apiAdminUpdateUser(userId, {name, department})` | 추가 | ADMIN | trim, 빈 값 거부, 각 50자 이하. 본인·환경 설정 최고 관리자도 허용, 대상 역할이 행위자 이하일 때만 |
+| (신규) `apiAdminDeleteUser(userId)` | 추가 | ADMIN | 관리 규칙. 소프트 삭제: `status='DELETED'`, 로그인 정보(`provider_user_id`·`slack_id`·`photo_url`·`approved_*`·`last_login_at`·`expires_on`) 비움, 세션 폐기, `excluded` 의 같은 이메일 삭제. id·이메일·이름·부서와 작성 데이터는 남는다 |
+| (신규) `apiAdminPreapproveUser({email, name?, department?, role?, expires_on?})` | 추가 | ADMIN | 사전 계정 등록. `status='APPROVED'` 행을 미리 만든다(시드 사용자와 같은 방식). 이미 있으면 "이미 등록된 사용자입니다.", DELETED 행이면 되살린다. 이름을 비우면 이메일 앞부분을 넣고 첫 로그인 때 Google 이름으로 바꾼다. 부서 기본 `Not Assigned`, 역할 기본 MEMBER(행위자 이하, GUEST 면 종료일 필수) |
+
+서버 쪽 권한 검사(관리자 RPC 전부)는 [policy.md](../policies/policy.md) 2장에 정리했다. "ADMIN" 권한 표시는 ADMIN 이상(ADMIN·SUPER_ADMIN)을 뜻한다.
+
+응답 규칙(프론트 shim 과의 계약):
+
+- 불리언은 JSON `true/false`, id 는 전부 문자열이다(프론트가 `===` 로 비교).
+- 업무 오류(검증 실패·권한 없음 포함, ADMIN 전용 RPC를 MEMBER가 호출한 경우도)는 HTTP 200 + `{success:false, message}` 다. 관리자 전용 거부 문구는 "권한 없음: 관리자만 사용할 수 있습니다.". 레거시 서비스가 `throw new Error(msg)` 후 `e.toString()` 을 돌려주던 곳은 메시지가 `Error: <msg>` 로 같다.
+- HTTP 401 은 세션 없음, 403 은 Origin 불일치, 404 는 미등록 RPC, 413 은 본문 100KB 초과에만 쓴다.
+
+### 2.2 Sheet 탭 → 테이블
+
+| Sheet 탭 (seed CSV) | 테이블 | 변환 |
+|---|---|---|
+| `restaurant` | `restaurant` | `rate`·`like_count`·`review_count` 캐시 컬럼은 버리고 조회 시 계산. `price`·`signature_menu` 는 레거시처럼 저장 시 갱신 |
+| `menu` | `menu` | 행 순서 = `rowid` (덮어쓰기 전략이 순서에 의존) |
+| `review` | `review` | 그대로 |
+| `like` | `likes` | `like` 는 SQL 예약어. `(restaurant_id, user_email)` 유일 |
+| `tutorial` | `tutorial` | `(email, feature)` 유일 |
+| `admin` | `users.role='ADMIN'` | 별도 테이블 없음 |
+| `guest` | `users` (`role='GUEST'`, `expires_on` NULL) | 레거시 id 유지. 종료일은 관리자가 나중에 지정(policy 1.3) |
+| `excluded` | `excluded` | 그대로 |
+| (GWS 디렉토리) `slack-*-members.csv` | `users` | 7장 시드 참고 |
+| — | `sessions` | 신규 |
+
+### 2.3 GWS 의존 지점 → 대체
+
+| 레거시 의존 | 위치 | 대체 |
+|---|---|---|
+| `Session.getActiveUser().getEmail()` | `UserService`·`ReviewService`(3)·`LikeService`(2)·`TutorialService`(2)·`RestaurantService`·`MenuService` | 세션의 `ctx.user.email` 을 핸들러 첫 인자로 전달 |
+| 웹앱 접근 제어 `access: DOMAIN` | `appsscript.json` | OAuth 로그인 + 승인제(4장) |
+| `AdminDirectory.Users.list` (부서, `suspended` 제외, `뉴 아이디/Common` 부서 제외) | `UserService.getAllUsers` | `users` 테이블(APPROVED만). 비활성 계정은 `status=DISABLED` |
+| `AdminDirectory.Users.get` (thumbnailPhotoUrl) | `UserService.getCurrentUser` | 로그인 때 Google userinfo `picture` 를 `users.photo_url` 에 저장(https `*.googleusercontent.com` 만). 없으면 서버가 만드는 기본 아바타 `/avatar/<사용자 id>.svg`(실루엣 + id 해시로 고른 8색 중 하나). `profileUrl`·`thumbnailPhotoUrl`·명예의 전당 사진이 항상 값을 가지므로 프론트의 이니셜 분기는 타지 않는다. Google 사진이 깨지면 `javascript.html` 의 전역 `error` 리스너가 no-referrer 로 한 번 재시도한 뒤 기본 아바타로 바꾼다 |
+| `AdminDirectory.Users.Photos.get`, `UrlFetchApp` 사진 프록시 | `WebApi.js` | `apiGetUserPhotoDataUri` 가 기본 아바타 SVG data URI 를 준다. 결과 캡처에서 CORS 로 못 읽은 Google 사진은 기본 아바타로 그려진다. 외부 URL fetch 는 하지 않는다 |
+| `SpreadsheetApp` (DB), 셀 RichText 링크(`location` → `mapUrl`) | 전 서비스 | SQLite. CSV 내보내기에는 링크가 없으므로 `mapUrl` 은 항상 `''` (프론트 지도 임베드는 `location`·`name` 텍스트만 씀) |
+| `HtmlService` 템플릿 `<?!= include('X'); ?>` | `WebApi.doGet` | 서버 시작 시 1회 조립(5장) |
+| `ScriptApp.getService().getUrl()` → `BASE_WEBAPP_URL` | `doGet`, `LayoutHeader` 로고 링크 | `/` 로 치환 |
+| `Utilities.getUuid` | `Util` | `crypto.randomUUID()` |
+| Sheet 셀 이스케이프 `\n`·`\t` | `Util.escapeTextForSheet` | 원문 그대로 저장. 시드에서만 되돌림 |
+
+트리거, `CacheService`, `LockService`, `PropertiesService`, Slack·메일 연동은 레거시에 없다.
+
+---
+
+## 3. 디렉토리 구조
+
+```
+lululala-lunch-mate-self-host/
+├── server.js                 # http 서버: 라우팅(메뉴 경로 VIEW_PATHS), 정적 HTML, RPC 디스패치, /avatar, 일일 타이머(백업·게스트 만료·세션 정리)
+├── src/
+│   ├── env.js                # env 로드·검증(프로덕션 기동 거부 규칙 포함)
+│   ├── db.js                 # node:sqlite 열기, PRAGMA, schema.sql 적용, tx() 헬퍼
+│   ├── schema.sql            # 6장 DDL (CREATE TABLE IF NOT EXISTS)
+│   ├── avatar.js             # 기본 아바타 SVG, Google 사진 URL 검증(2.3)
+│   ├── auth/
+│   │   ├── oauth.js          # HttpOAuthAdapter + FakeOAuthAdapter (wangbijib 이식)
+│   │   ├── oauth-state.js    # HMAC state (wangbijib 그대로)
+│   │   ├── cookies.js        # parseCookies/serializeCookie (wangbijib 그대로)
+│   │   ├── session.js        # 세션 생성·조회·폐기·만료 정리, 역할 비교, 게스트 종료일(KST)
+│   │   └── routes.js         # /login /auth/:provider /auth/callback/:provider /auth/logout /pending /privacy
+│   └── services/             # 레거시 *Service.js 와 1:1
+│       ├── index.js          # { apiXxx: handler } 맵 + 권한 표시
+│       ├── util.js           # 레거시 Util.response 형태(ok/fail), 이메일 정규화
+│       ├── admin.js  user.js  restaurant.js  menu.js
+│       ├── review.js  like.js  tutorial.js  hallOfFame.js
+├── web/                      # 레거시 src/*.html 복사본
+│   ├── index.html … ModalTutorial.html
+│   ├── gas-shim.html         # google.script.run shim (5장)
+│   ├── AppSelect.html        # 공통 드롭다운 + 팝업 공용 도구(useAppPopup, 5장), 신규
+│   ├── AppMenu.html          # 케밥 메뉴 컴포넌트(5장), 신규
+│   ├── department-order.html # 부서 정렬(조직 순서, 5장), 신규
+│   ├── ViewAdmin.html        # 관리자 설정 화면(사용자 관리·기본 제외 인원), 신규
+│   ├── assets/               # favicon.svg·favicon-32.png·apple-touch-icon.png (/assets/*, 인증 없음), 신규
+│   ├── login.html            # 제공자 버튼(설정된 것만)
+│   ├── pending.html          # 승인 대기 / 거절 / 비활성 / 이메일 미인증 / 게스트 기간 종료 안내
+│   └── privacy.html          # 개인정보 처리방침 (/privacy, 인증 없음)
+├── scripts/seed.js           # CSV → SQLite (멱등)
+├── test/*.test.js
+├── Dockerfile  docker-compose.yml  Caddyfile  .env.example  package.json  README.md
+└── seed/                     # gitignore 대상. 개인정보 포함 CSV
+```
+
+---
+
+## 4. 인증
+
+### 4.1 wangbijib 에서 재사용하는 파일
+
+경로 기준: `wangbijib-rms-api/src/`(형제 저장소). TS 타입을 걷어내고 JS로 옮긴다.
+
+| wangbijib 파일 | 신규 파일 | 가져올 것 / 축소할 것 |
+|---|---|---|
+| `adapters/oauth/oauth.adapter.ts` | `src/auth/oauth.js` | `HttpOAuthAdapter` 는 Google 인가 URL, code 교환, userinfo 정규화만 남긴다. redirect URI는 env 대신 `${APP_ORIGIN}/auth/callback/<provider>` 로 계산. `FakeOAuthAdapter` 는 code를 이메일로 보고 `{provider:'fake', providerUserId:email, email, emailVerified:true}` 반환하도록 단순화 |
+| `ports/oauth.port.ts` | (JSDoc 주석) | `OAuthUserProfile` 모양만 유지 |
+| `modules/auth/oauth-state.ts` | `src/auth/oauth-state.js` | 그대로(`APP_SECRET` 사용, TTL 10분) |
+| `infra/http/cookies.ts` | `src/auth/cookies.js` | 그대로 |
+| `infra/http/csrf.ts` | `server.js` 내 `assertSameOrigin(req)` | 같은 규칙(Origin, 없으면 Referer, 둘 다 없으면 거부). Fastify 대신 `node:http` req |
+| `modules/auth/session.ts` | `src/auth/session.js` | 토큰 32바이트 → SHA-256 해시 저장, 슬라이딩 7일 / 절대 30일, 폐기. 지점(branch)·provider 목록 조회는 제거 |
+| `modules/auth/guard.ts` | `src/auth/session.js` | `hasRole`(순서 비교 MEMBER < ADMIN < SUPER_ADMIN), `isSuperAdmin` 만. 지점 권한 제거 |
+| `modules/auth/service.ts` (`completeOAuthLogin`, L70~195) | `src/auth/routes.js` | 부트스트랩 관리자·PENDING 생성 흐름. `user_oauth_accounts` 테이블과 감사 로그는 제거 |
+| `modules/auth/routes.ts` (L50~240, L320~350) | `src/auth/routes.js` | 쿠키 속성, state 쿠키 발급·대조·삭제, 로그아웃. SPA용 JSON 왕복 대신 서버 302 리다이렉트 |
+| `infra/db/schema/admin.ts` | `src/schema.sql` | 역할·상태 값 이름과 CHECK 제약 |
+
+### 4.2 역할·상태
+
+wangbijib 와 같은 이름을 쓰되 필요한 단계만 둔다.
+
+- 상태 `status`: `PENDING` · `APPROVED` · `REJECTED` · `DISABLED` (wangbijib `approval_status` 와 같음) + `DELETED`(소프트 삭제, 신규). DELETED 행은 관리자 목록·`apiGetAllUsers` 에 나오지 않고 명예의 전당 이름 표시에만 쓰인다.
+- 역할 `role`: `SUPER_ADMIN` · `ADMIN` · `MEMBER` · `GUEST` 4단계. 권한 비교는 순서 하나(GUEST < MEMBER < ADMIN < SUPER_ADMIN)로 하고, "ADMIN 이상" 검사는 ADMIN·SUPER_ADMIN 모두 통과한다. GUEST 는 MEMBER 와 같은 기능을 쓰고 분류(게스트 표시)와 종료일(`expires_on`)만 다르다. 로그인 검사는 역할이 아니라 `status='APPROVED'` 로 하므로 GUEST 가 막히지 않는다. wangbijib 의 `VIEWER`·`MANAGER`·`is_super_admin` 은 두지 않는다.
+- 관리 규칙(역할·상태 변경·삭제): 행위자는 ADMIN 이상, 대상의 현재 역할과 새 역할이 행위자 이하, 본인 불가, `SUPER_ADMIN_EMAILS` 대상 불가(policy 2.1).
+- `SUPER_ADMIN`: `SUPER_ADMIN_EMAILS`(쉼표 구분)는 부여만 한다. 기동 시와 로그인 시 목록의 `PENDING`·`APPROVED` 사용자를 `APPROVED`·`SUPER_ADMIN` 으로 올린다(`REJECTED`·`DISABLED` 는 그대로). 목록에 없는 SUPER_ADMIN(앱에서 부여한 경우)은 건드리지 않는다. 앱에서는 SUPER_ADMIN 이 SUPER_ADMIN 을 부여·강등할 수 있다.
+- 게스트 종료일 `expires_on`(YYYY-MM-DD, KST): 그날 23:59:59 KST 까지 이용 가능. "오늘" 은 프로세스 TZ 와 무관하게 UTC+9 로 계산한다(`todayKst`). 지난 GUEST 는 세션 조회·로그인에서 승인되지 않은 것으로 취급하고(`/pending?reason=expired`), 기동 시와 일일 타이머가 `DISABLED` 로 바꾸며 세션을 폐기한다(`disableExpiredGuests`). NULL 은 만료 없음(시드 게스트).
+
+### 4.3 로그인 흐름
+
+```
+브라우저 GET /  ──(세션 없음)──▶ 302 /login
+/login: env 에 키가 있는 제공자 버튼과 안내 문구만 렌더 (4.5)
+GET /auth/:provider
+  → state 발급, Set-Cookie llm_oauth_state (HttpOnly, Lax, 10분)
+  → 302 제공자 인가 URL
+GET /auth/callback/:provider?code&state
+  1. state HMAC·만료 검증 + 쿠키 값과 일치 확인, state 쿠키 삭제
+  2. code 교환 → profile {provider, providerUserId, email, emailVerified, name}
+  3. email 이 없거나 emailVerified=false → 302 /pending?reason=no_email
+  4. users 에서 email 로 조회
+     - 없음: SUPER_ADMIN_EMAILS 에 있으면 APPROVED·SUPER_ADMIN 으로, 아니면 PENDING·MEMBER 로 생성
+             (name = profile.name, department = 'Not Assigned')
+     - 있음: provider, provider_user_id, photo_url, last_login_at 갱신. DELETED 면 PENDING·MEMBER 로 되돌림.
+             첫 로그인(last_login_at NULL)이고 이름이 이메일 앞부분(사전 등록 시 이름 비움)이면 Google 이름으로 교체
+  5. status != APPROVED → 302 /pending?reason=<status 소문자>, 종료일 지난 GUEST → reason=expired  (세션 발급 안 함)
+  6. 세션 생성, Set-Cookie llm_session → 302 /
+POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 → 302 /login
+```
+
+- state 검증 실패, 제공자 오류 응답, code 교환 실패는 모두 302 `/login` 이다(세션 없음).
+- Fake: 로그인 화면 폼이 `GET /auth/fake?email=<입력값>` 으로 보내고, 서버는 state 쿠키를 발급한 뒤 `/auth/callback/fake?code=<이메일>&state=...` 로 302 한다. 이후 흐름은 실제 제공자와 같다.
+
+- 사용자 식별 키는 검증된 이메일이다. 계정 연결(linking) 기능은 없다. 같은 이메일이면 제공자가 달라도 같은 사용자다.
+- 쿠키: `llm_session` = 원문 토큰. `HttpOnly; SameSite=Lax; Path=/; Max-Age=30일`, `APP_ORIGIN` 이 `https` 이면 `Secure`.
+- 요청마다 `sessions` 를 토큰 해시로 조회하고 사용자 `status=APPROVED` 를 확인한다. 하루 이상 지나면 `expires_at` 을 슬라이딩 연장한다.
+- 만료·폐기 세션 정리: 8.3 의 일일 백업 타이머가 백업 뒤 `expires_at`·`absolute_expires_at` 이 지났거나 `revoked_at` 이 있는 `sessions` 행을 삭제한다(`purgeExpiredSessions`, 백업 실패와 서로 독립).
+- 인증 실패 시: HTML 요청은 302 `/login`, RPC는 401 JSON(shim이 `/login` 으로 이동).
+- 상태 변경 요청(`POST /api/rpc/*` 전부, `POST /auth/logout`)은 Origin 검사를 한다. 허용 origin은 `APP_ORIGIN` 하나다. RPC는 읽기도 POST라 전부 검사한다.
+- 인증 없이 열리는 경로: `/login`, `/auth/*`, `/pending`, `/privacy`, `/healthz`, `/assets/*`, `/favicon.ico`.
+
+### 4.4 제공자 활성화 규칙
+
+| 제공자 | 활성 조건 | 요청 scope / 동의항목 |
+|---|---|---|
+| Google | `GOOGLE_CLIENT_ID` 와 `GOOGLE_CLIENT_SECRET` 모두 설정 | `openid email profile`, `prompt=select_account` |
+| Fake | `OAUTH_FAKE_ENABLED=true` 이고 `APP_ORIGIN` 이 `http://localhost` 또는 `http://127.0.0.1`(포트 선택) | 로그인 화면에 이메일 입력칸. 로컬 개발·테스트 전용 |
+
+### 4.5 로그인 화면 (`web/login.html`)
+
+| 버튼 | 옆 안내 문구 |
+|---|---|
+| Google로 로그인 | 멤버 로그인 (회사 Google 계정 사용) |
+| 개발용 로그인(Fake) | 로컬 개발 전용 (이메일 입력) |
+
+- 활성화된 제공자의 버튼과 문구만 렌더한다. 하나만 켜져 있으면 그 버튼 하나와 그 문구만 보인다. `login.html`·`pending.html` 은 각 블록을 `<!--google-->…<!--/google-->` 처럼 주석으로 감싸고, 서버가 남길 블록만 남긴다.
+- 문구는 안내일 뿐이다. 제공자별로 로그인을 막는 검증은 없다. 게스트가 개인 gmail로 Google 로그인해도 되고, 판단은 4.3 승인제 규칙(이메일 일치 → 승인, 불일치 → PENDING) 하나로만 한다.
+- `/pending?reason=...` 화면 문구: `pending` "관리자 승인 대기 중입니다", `rejected` "가입이 거절되었습니다", `disabled` "비활성화된 계정입니다", `no_email` "이메일 인증이 완료된 계정으로 다시 로그인해 주세요", `expired` "이용 기간이 종료되었습니다. 관리자에게 문의해 주세요."(종료일 지난 게스트). 모두 [다른 계정으로 로그인] 링크(`/login`)를 둔다.
+
+기동 거부 조건(`src/env.js`, `NODE_ENV=production` 일 때): `OAUTH_FAKE_ENABLED=true`, 활성 실제 제공자 0개, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 `https://` 가 아님, `SUPER_ADMIN_EMAILS` 비어 있음. 위반 항목을 한 줄로 모두 출력하고 exit 1 한다. `NODE_ENV` 와 무관하게 `OAUTH_FAKE_ENABLED=true` 인데 `APP_ORIGIN` 이 `http://localhost` 또는 `http://127.0.0.1`(포트 선택)이 아니어도 기동을 거부한다(`.env` 에 개발 값이 남은 채 공개 도메인으로 띄우는 사고 방지). 개발 환경에서 `APP_SECRET` 이 비어 있으면 프로세스마다 랜덤 값을 쓴다(재시작하면 진행 중인 OAuth state 만 무효).
+
+---
+
+## 5. 프론트 이식
+
+1. 레거시 `src/*.html` 13개를 `web/` 로 복사한다.
+2. 서버 시작 시 `web/index.html` 을 읽어 다음을 치환하고 결과 문자열을 메모리에 둔다(빌드 단계 없음).
+   - `/<\?!=\s*include\('([\w-]+)'\);?\s*\?>/g` → `web/$1.html` 내용
+   - `/<\?!=\s*BASE_WEBAPP_URL\s*\?>/g` → `/`
+   - `/<\?!=\s*APP_VERSION\s*\?>/g` → `package.json` 의 `version`(서버 시작 시 한 번 읽음). `javascript.html` 은 `const APP_VERSION = "v<?!= APP_VERSION ?>";` 로 받고 헤더·튜토리얼이 표시한다. 버전은 `package.json` 한 곳에서만 관리한다
+   - `/<\?!=\s*DEPARTMENT_ORDER\s*\?>/g` → env `DEPARTMENT_ORDER` 의 JSON 배열(`scriptJson`: `<` `>` `&` U+2028·2029 를 `\uXXXX` 로 바꿔 `</script>`·따옴표가 와도 스크립트가 깨지지 않음). `web/department-order.html`(include 한 줄)이 `window.DEPARTMENT_ORDER` 로 받아 `compareDepartments` 를 만든다. 규칙: 설정된 본부(`/` 앞) 순 → 미설정 본부 가나다순 → `Not Assigned`·`Guest` 맨 뒤, 같은 본부 안에서는 직속 먼저 그다음 팀 가나다순, 공백 무시. 누구랑 먹지? 부서 그룹(`usersByDepartment`)과 관리자 설정 부서 datalist 가 같이 쓴다(레거시는 `.sort()` 코드 단위 순). Dev Mix 의 개발 부서 판정(`includes`)과는 무관하다.
+   - `<head>` 바로 뒤에 `<meta charset>`, viewport meta, `<title>뉴슐랭 가이드</title>` 를 넣는다(레거시 `doGet` 의 `setTitle`·`addMetaTag` 대체).
+   - `web/index.html` 이 없으면 서버는 기동하되 `GET /` 가 503 과 안내 문구를 준다. `createApp({ webDir })` 로 경로를 바꿀 수 있다(테스트 픽스처용).
+3. `index.html` 의 `<?!= include('javascript'); ?>` 바로 앞에 `<?!= include('gas-shim'); ?>` 한 줄을 추가한다.
+4. `web/gas-shim.html`:
+
+```html
+<script>
+  // google.script.run 호환: 레거시 javascript.html 을 고치지 않고 RPC로 연결
+  (() => {
+    const call = (name, args, ok, fail) =>
+      fetch('/api/rpc/' + name, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ args }),
+      })
+        .then((r) => {
+          if (r.status === 401) location.href = '/login';
+          return r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status));
+        })
+        .then(ok, fail);
+    const runner = (ok = () => {}, fail = () => {}) =>
+      new Proxy({}, {
+        get: (_, name) =>
+          name === 'withSuccessHandler' ? (fn) => runner(fn, fail)
+          : name === 'withFailureHandler' ? (fn) => runner(ok, fn)
+          : (...args) => call(name, args, ok, fail),
+      });
+    window.google = { script: { get run() { return runner(); } } };
+  })();
+</script>
+```
+
+5. 레거시 HTML 수정 지점. 처음에는 아래 세 곳뿐이었고, 이후 사용자 관리·화면 경로 작업으로 8~10번이 늘었다. 세 번째는 `formatReviewComment` 가 출력 전체를 HTML 이스케이프하는 것이다(URL 은 원문에서 찾아 따로 이스케이프, 저장형 XSS 차단, policy 3.8).
+   - `LayoutHeader.html` 프로필 영역에 로그아웃 버튼(`<form method="post" action="/auth/logout">`).
+   - 관리자 설정은 마이페이지에서 분리했다(8번).
+6. `ModalRestaurant.html` 의 "구글 시트" 복구 안내 링크 2곳(L342, L415)은 문구를 "관리자에게 문의"로 바꾼다.
+7. CDN(Tailwind, Vue, Phosphor, snapdom)은 그대로 쓴다.
+8. 관리자 설정 화면 `web/ViewAdmin.html`(신규, `index.html` 에 include 한 줄). 진입은 헤더 프로필(아바타) 바로 왼쪽의 톱니바퀴 아이콘 버튼(`ph ph-gear`, ADMIN 이상만, `aria-label`·`title` "관리자 설정", 40px, 관리자 화면일 때 탭과 같은 주황 배경). 메뉴 탭은 4개 그대로이고, 기존 `currentTab` 값 `admin`(`/admin`)으로 전환. 마이페이지에는 내 정보·나의 리뷰·찜 리스트만 남는다. 섹션:
+   - 사용자 관리: [사전 계정 등록] 버튼, 승인 대기 목록([승인] → 승인 폼에서 역할·종료일 선택, [거절]), 전체 사용자 표(이름·이메일·부서·역할·상태·종료일·관리). `manageable` 행만 역할 드롭다운(`AppSelect`, 자기 역할 이하). 관리 열은 케밥(⋮) 버튼 하나(`AppMenu`)이고 메뉴에는 그 행에서 가능한 것만 나온다: [수정](`editable`, 이름·부서, 관리 가능하면 역할·종료일), [비활성화]/[다시 승인]/[승인](`manageable`, 상태에 따라), 구분선 아래 빨간 [삭제](`manageable`, 확인창 "작성한 리뷰는 남습니다"). 할 수 있는 것이 없는 행에는 케밥을 그리지 않는다(`adminUserActions`). 승인 대기 표의 [승인]/[거절] 은 버튼 그대로. 승인·수정·사전 등록은 `ModalAlert` 와 같은 틀의 작은 폼 하나를 모드만 바꿔 쓴다. 부서는 기존 부서 목록을 datalist 로 제안, GUEST 를 고르면 `<input type="date">` 종료일이 필수로 나온다. GUEST 종료일이 없으면 "종료일 미지정"(빨강), 7일 이내면 주황으로 표시.
+   - 기본 제외 인원 관리: 저장은 그대로 이메일 기준(`apiSaveExcludedEmails`, 추가·해제 즉시 저장 + 실패 시 롤백)이고 화면만 바꿨다. 이름 칩(`allUsers` 에서 이메일로 찾음, `title` 에 이메일, 동명이인은 이메일 앞부분 덧붙임, 목록에 없는 이메일은 흐린 칩) + x 버튼(`aria-label="<이름> 제외 해제"`), 이름·이메일 부분 일치 검색 드롭다운(↑↓·Enter·Esc, 한글 조합 중 Enter 무시, 사용자 목록에 있는 사람만 추가). 레거시의 이메일 직접 입력과 해제 확인창은 없앴다.
+   - 레거시 "관리자 이메일 설정"·"게스트 관리" 섹션과 그 상태·함수는 삭제했다. 데이터는 화면 진입 시(`currentTab === 'admin'`) `apiAdminListUsers` 로 불러온다.
+9. 명예의 전당: `hofUsers` 가 서버가 붙인 `name`·`department`·`thumbnailPhotoUrl` 을 우선 쓰고 `allUsers` 매칭은 폴백으로만 쓴다. 게스트 제외 필터를 없앴고, 이름을 알 수 없는 작성자만 빠진다. `inactive` 면 이름 옆에 작게 "(탈퇴)" (`ViewHallOfFame.html` 3곳).
+10. 메뉴 경로: `javascript.html` 의 `VIEW_PATHS`(`list` `/`, `wheel` `/wheel`, `lunchmate` `/lunch-mate`, `halloffame` `/hall-of-fame`, `mypage` `/mypage`, `admin` `/admin`). 최초 로드 시 `location.pathname` 으로 `currentTab` 을 정하고, `currentTab` 에 건 watch 하나가 `history.pushState`(같은 경로면 생략), `popstate` 가 복원한다. 관리자가 아닌 사용자가 `/admin` 으로 들어오면 사용자 정보를 받은 뒤 `/` 로 바꾼다. 로그인 후에는 원래 경로가 아니라 `/` 로 간다. 화면 안 상태(마이페이지 하위 탭, 모달)는 경로로 만들지 않는다.
+11. 프로필 사진: 템플릿은 고치지 않았다. 서버가 `profileUrl`·`thumbnailPhotoUrl` 을 항상 채우고(2.3), 깨진 Google 사진은 `javascript.html` 맨 앞의 전역 `error` 리스너가 처리한다.
+12. 공통 드롭다운 `web/AppSelect.html`(신규, `index.html` 의 `javascript` include 바로 앞에 include 한 줄, `createApp(...).component('AppSelect', AppSelect)`, 템플릿에서는 `<app-select>`). API: `v-model`, `options`(`[{value,label,class?}]` 또는 문자열 배열, `class` 는 라벨 배지 색), `disabled`, `placeholder`, `align`(`left`|`center`), `size`(`sm`|`md`). 목록은 `<Teleport to="body">` + `position: fixed`(z-index 10001, 모달 10000 위)로 버튼 아래(공간이 모자라면 위)에 띄우고 좌우는 뷰포트 안으로 맞춘다. 스크롤·리사이즈·바깥 클릭·Tab·Esc 로 닫는다. 키: Enter/Space/↓/↑ 열기, ↑↓·Home·End 이동, Enter/Space 선택. 포커스는 버튼에 두고 `aria-activedescendant` 로 항목을 가리킨다. 적용: 관리자 설정 표의 역할 드롭다운(가운데 정렬)과 사용자 폼의 역할 선택. 앱의 네이티브 `<select>` 는 이 둘뿐이었다.
+13. 케밥 메뉴 `web/AppMenu.html`(신규, include 한 줄, `.component('AppMenu', AppMenu)`, 템플릿에서는 `<app-menu>`). props: `items`(`[{label, icon?, danger?, onSelect}]`), `label`(버튼 `aria-label`). 띄우기·닫기·키 처리는 `AppSelect.html` 의 `useAppPopup`·`appPopupPlace`·`appPopupKey` 를 같이 쓴다(복사 없음). 버튼 오른쪽 가장자리에 맞춰 왼쪽으로 펼친다(`align='right'`). `role="menu"`/`menuitem`, `danger` 항목 앞에 구분선. 목록 안 스크롤만 직접 맞추고(`scrollIntoView` 는 바깥 표까지 스크롤해 팝업을 닫으므로 쓰지 않음), 연 직후 200ms 안의 바깥 스크롤(반쯤 가려진 버튼을 누를 때 브라우저가 맞추는 스크롤)은 무시한다.
+14. 식당 리스트: 검색 및 필터는 항상 접힌 채 시작한다(레거시는 데스크톱에서 로딩 후 펼침). 바 전체가 `<h3><button aria-expanded aria-controls="list-filter-panel">` 이고, 접혀 있을 때 적용 중인 조건 수(`activeFilterCount`: 카테고리·태그·최소 별점·최대 가격·검색어·찜·내 리뷰·리뷰 대기)를 "N개 적용 중" 배지로 보인다. 결과 번호는 정렬·필터 결과 기준 전체 순번(`listRowNumber`), 범위는 `listRangeLabel` → `1–30 / 1,124개`(0개면 `0개`), 둘 다 `javascript.html` 맨 앞 `#list-range` 블록의 순수 함수. 데스크톱 표는 맨 앞 "No." 열(`grid-cols-[2.5rem_repeat(12,minmax(0,1fr))]`), 모바일 카드는 상호명 앞에 작게. 범위는 상단 페이지 바(데스크톱 왼쪽, 모바일 페이지 번호 아래). 필터 패널 안 "총 N개의 매장이 검색되었습니다" 는 레거시 그대로 둔다.
+
+### 5.1 UI 규칙
+
+새 UI 는 아래 레거시 값을 쓴다(`ViewList`·`ModalRestaurant`·`ViewLunchMate`·`ViewHallOfFame`·`ViewMyPage`·`ModalAlert`·`stylesheet.html` 에서 뽑음). 역할·상태 배지는 `javascript.html` 의 `USER_ROLE_BADGES`·`USER_STATUS_BADGES` 에서만 정의하고(라벨 + 색·테두리·모양·굵기), 쓰는 곳은 글자 크기·패딩만 붙인다.
+
+| 항목 | 값 |
+|---|---|
+| 글꼴 | Noto Sans KR(300·400·500·700, Google Fonts). 독립 페이지(login·pending·privacy)도 같은 글꼴 |
+| 주 색 | 주 버튼 `bg-orange-500 hover:bg-orange-600 text-white font-bold`, 강조 글자 `text-orange-600`, 선택·활성 배경 `bg-orange-50`/`bg-orange-100 text-orange-700`, hover 행 `hover:bg-orange-50` |
+| 회색 | 페이지 배경 `bg-gray-50`, 본문 `text-gray-800`, 보조 `text-gray-500`, 흐린 `text-gray-400`, 테두리 `border`(= gray-200) |
+| 위험 | 글자 `text-red-500`(hover `text-red-700`), 메뉴 항목 `text-red-600` |
+| 텍스트 버튼 | `text-orange-600 hover:underline`(주), `text-orange-600 font-bold hover:underline`(확정), `text-gray-500 hover:underline`(취소) |
+| 아이콘 버튼 | `w-10 h-10 rounded-full text-gray-500 hover:text-gray-700 hover:bg-gray-100`, 활성 `bg-orange-100 text-orange-700` |
+| 모달 버튼 | `ModalAlert` 그대로(`rounded-md shadow-sm px-4 py-2`, 확인 `bg-orange-500`, 취소 `border-gray-300 bg-white`) |
+| 입력 | `border rounded p-2 text-sm focus:outline-none focus:border-orange-500` |
+| 드롭다운 목록 | `bg-white border rounded shadow-lg max-h-60`, 항목 hover `bg-orange-50` |
+| 섹션 컨테이너 | `bg-white p-6 rounded-2xl shadow-sm border border-gray-200`, 섹션 제목 `text-xl font-bold text-gray-800` |
+| 칩 | `px-2 py-1 rounded-lg text-xs border shadow-sm` + 색(누구랑 먹지? 임시 참가자 칩과 같은 틀) |
+| 모달 틀 | `fixed inset-0 bg-black bg-opacity-50 z-[10000] backdrop-blur-sm`, 상자 `bg-white rounded-lg shadow-xl max-w-sm` |
+| 배지 | GUEST `bg-gray-100 text-gray-400 border border-gray-200 rounded leading-none font-bold uppercase`(라벨 `guest`), ADMIN `bg-red-500 text-white rounded-full font-bold`, SUPER_ADMIN `bg-red-700 …`, MEMBER `bg-gray-100 text-gray-600 …`. 관리자 표·헤더 팝업·`AppSelect` 는 `text-[10px] px-2 py-0.5` |
+
+---
+
+## 6. 데이터 모델 (DDL)
+
+시각은 모두 ISO 8601 UTC 문자열(`new Date().toISOString()`)로 저장한다. 레거시 API가 내보내던 형식과 같다. 불리언은 `0/1`, API 응답에서는 `true/false` 로 바꾼다. 이메일은 항상 소문자로 저장·비교한다.
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+
+CREATE TABLE IF NOT EXISTS users (
+  id               TEXT PRIMARY KEY,                 -- 게스트는 레거시 id, 그 외 randomUUID
+  email            TEXT NOT NULL UNIQUE,             -- 소문자
+  name             TEXT NOT NULL,
+  department       TEXT NOT NULL DEFAULT 'Not Assigned',
+  status           TEXT NOT NULL DEFAULT 'PENDING'
+                   CHECK (status IN ('PENDING','APPROVED','REJECTED','DISABLED','DELETED')),  -- DELETED = 소프트 삭제
+  role             TEXT NOT NULL DEFAULT 'MEMBER' CHECK (role IN ('SUPER_ADMIN','ADMIN','MEMBER','GUEST')),
+  provider         TEXT CHECK (provider IN ('google','fake')),  -- 마지막 로그인 제공자
+  provider_user_id TEXT,
+  slack_id         TEXT,
+  approved_by      TEXT REFERENCES users(id),
+  approved_at      TEXT,
+  last_login_at    TEXT,
+  expires_on       TEXT,                             -- GUEST 만: 마지막 이용일 YYYY-MM-DD(KST). NULL = 만료 없음(시드 게스트)
+  photo_url        TEXT,                             -- Google 프로필 사진(https *.googleusercontent.com 만)
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id                  TEXT PRIMARY KEY,
+  user_id             TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash          TEXT NOT NULL UNIQUE,          -- sha256(raw token) hex
+  expires_at          TEXT NOT NULL,                 -- 슬라이딩 7일
+  absolute_expires_at TEXT NOT NULL,                 -- 30일
+  revoked_at          TEXT,
+  ip                  TEXT,
+  user_agent          TEXT,
+  created_at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS excluded (
+  id         TEXT PRIMARY KEY,
+  email      TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS restaurant (
+  id             TEXT PRIMARY KEY,
+  name           TEXT NOT NULL,
+  category       TEXT NOT NULL DEFAULT '기타',
+  tag            TEXT NOT NULL DEFAULT '',           -- 쉼표 구분, 응답에서 tags[] 로 분리
+  signature_menu TEXT NOT NULL DEFAULT '',
+  price          INTEGER NOT NULL DEFAULT 0,         -- 가격>0 메뉴 평균(반올림)
+  location       TEXT NOT NULL DEFAULT '',
+  enabled        INTEGER NOT NULL DEFAULT 1,
+  created_by     TEXT NOT NULL DEFAULT 'SYSTEM',
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS menu (
+  id            TEXT PRIMARY KEY,
+  restaurant_id TEXT NOT NULL REFERENCES restaurant(id),
+  name          TEXT NOT NULL,
+  price         INTEGER NOT NULL DEFAULT 0 CHECK (price >= 0),
+  is_signature  INTEGER NOT NULL DEFAULT 0,
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  created_by    TEXT NOT NULL DEFAULT 'SYSTEM',
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_menu_restaurant ON menu(restaurant_id);
+
+CREATE TABLE IF NOT EXISTS review (
+  id            TEXT PRIMARY KEY,
+  restaurant_id TEXT NOT NULL REFERENCES restaurant(id),
+  rate          INTEGER NOT NULL CHECK (rate BETWEEN 1 AND 5),
+  comment       TEXT NOT NULL,
+  user_name     TEXT NOT NULL,                       -- 작성 시 입력한 닉네임
+  user_email    TEXT NOT NULL DEFAULT '',            -- 레거시 4건은 빈 값
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_review_restaurant ON review(restaurant_id);
+
+CREATE TABLE IF NOT EXISTS likes (
+  id            TEXT PRIMARY KEY,
+  restaurant_id TEXT NOT NULL REFERENCES restaurant(id),
+  user_email    TEXT NOT NULL,
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  UNIQUE (restaurant_id, user_email)
+);
+
+CREATE TABLE IF NOT EXISTS tutorial (
+  id         TEXT PRIMARY KEY,
+  email      TEXT NOT NULL,
+  feature    TEXT NOT NULL,
+  dismissed  INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (email, feature)
+);
+```
+
+`review.user_email`·`likes.user_email`·`created_by` 는 `users` 를 참조하지 않는다(퇴사자 데이터, `SYSTEM` 보존).
+
+조회 시 계산하는 식당 집계(`apiGetRestaurants`):
+
+```sql
+SELECT r.*,
+  (SELECT COUNT(*) FROM likes l WHERE l.restaurant_id = r.id AND l.enabled = 1)  AS like_count,
+  (SELECT COUNT(*) FROM review v WHERE v.restaurant_id = r.id AND v.enabled = 1) AS review_count,
+  COALESCE((SELECT ROUND(AVG(v.rate), 1) FROM review v
+            WHERE v.restaurant_id = r.id AND v.enabled = 1), 0)                  AS rate
+FROM restaurant r WHERE r.enabled = 1;
+```
+
+레거시 `recalculateRestaurantRate` 와 같은 규칙(활성 리뷰 평균, 소수 1자리)이다. 레거시 시트의 `rate` 캐시는 25개 식당에서 이 값과 달라(시트 수동 수정 등으로 어긋난 것으로 추정) 전환 후 이 25곳의 표시 평점이 바뀐다.
+
+---
+
+## 7. 시드 (`node scripts/seed.js [seedDir=./seed]`)
+
+- 파일은 이름 끝으로 찾는다: `* - restaurant.csv`, `* - menu.csv`, `* - review.csv`, `* - like.csv`, `* - tutorial.csv`, `* - admin.csv`, `* - guest.csv`, `* - excluded.csv`, `slack-*-members.csv`.
+- CSV 파서는 따옴표 안 쉼표와 줄바꿈을 처리하는 30줄짜리 자체 구현을 쓴다(리뷰 6건에 실제 줄바꿈이 있음). 단위 테스트를 둔다.
+- 멱등 규칙
+  - 레거시 데이터(restaurant, menu, review, likes, tutorial, excluded)는 `restaurant` 테이블이 비어 있을 때만 한 트랜잭션으로 넣는다. 이미 있으면 건너뛰고 로그만 남긴다(운영 데이터 덮어쓰기 방지).
+  - 사용자(members, guest, admin)는 매번 동기화한다. email 기준 upsert로 name·department·slack_id 를 갱신하고, members 는 role `MEMBER`, guest 는 role `GUEST`(종료일 NULL)로 맞춘다(이미 ADMIN 이상이면 역할을 바꾸지 않는다). 없으면 `APPROVED` 로 넣는다. 기존 `PENDING` 은 `APPROVED` 로 올리고, `REJECTED`·`DISABLED` 는 그대로 둔다. `admin.csv` 이메일은 `MEMBER`·`GUEST` 인 경우에만 role을 `ADMIN` 으로 올린다(강등하지 않고, 이미 SUPER_ADMIN 이면 그대로).
+  - 경고: 재실행하면 앱에서 바꾼 사용자 정보(name — 본인이 바꾼 이름 포함 —·department·MEMBER/GUEST 구분)와 관리자 강등이 CSV 값으로 되돌아간다(`admin.csv` 사람은 다시 ADMIN). 운영 중 재실행 전 CSV 를 앱 상태에 맞춰 고친다.
+  - 끝에 테이블별 건수를 출력한다.
+- 값 변환
+
+| 원본 | 변환 |
+|---|---|
+| `2026. 7. 29 오후 5:12:40` | 정규식 `^(\d{4})\. (\d{1,2})\. (\d{1,2}) (오전\|오후) (\d{1,2}):(\d{2}):(\d{2})$`, KST(+09:00) → UTC ISO. `오후 12시` = 12시, `오전 12시` = 0시 |
+| `"₩11,000.00"`, `₩0.00` | `₩`·`,` 제거 → `Math.round(Number())` |
+| `TRUE`/`FALSE` | `1`/`0` |
+| restaurant `rate`·`like_count`·`review_count` | 버림 |
+| 텍스트에 남은 `\n`·`\t` 문자열(리뷰 3건) | 실제 개행·탭으로 복원(레거시 `unescapeTextFromSheet`) |
+| restaurant `tag` | 그대로(쉼표 구분 문자열) |
+| 이메일 | trim + 소문자 |
+| 존재하지 않는 식당을 가리키는 like/review/menu | 건너뛰고 경고(현재 like 1건) |
+| members `부서`·`팀` → `department` | `부서` 의 공백 제거 + (`팀` 이 있으면 `/` + 끝의 "팀" 을 뺀 팀명). 예: `콘텐츠 운영본부`·`FAST팀` → `콘텐츠운영본부/FAST`(레거시 게스트 표기와 같음) |
+| members `username` | `name` (`fullname` 과 전부 같음) |
+| members `status`(MEMBER/ADMIN/SUPER_ADMIN) | 쓰지 않음. Slack 워크스페이스 역할이라 앱 권한과 무관 |
+
+현재 seed 기대 건수: users 39 + 게스트 2 = 41(ADMIN 5), restaurant 100(활성 88), menu 181, review 116(활성 113), likes 30(고아 1건 제외), tutorial 11, excluded 4. 2026.12.10 로컬 시드 실행 결과가 이 값과 모두 일치했다.
+
+---
+
+## 8. 서버 동작 요약
+
+### 8.1 라우트
+
+| 메서드·경로 | 인증 | 설명 |
+|---|---|---|
+| `GET /healthz` | 없음 | `SELECT 1` 성공 시 200 `ok` |
+| `GET /login`, `GET /pending` | 없음 | 정적 HTML (`/login` 은 활성 제공자 목록을 치환해 렌더) |
+| `GET /privacy` | 없음 | 개인정보 처리방침 정적 HTML (Google OAuth 앱 게시용 URL) |
+| `GET /auth/:provider`, `GET /auth/callback/:provider` | 없음 | 4.3 |
+| `POST /auth/logout` | 세션 + Origin | 4.3 |
+| `GET /`, `/wheel`, `/lunch-mate`, `/hall-of-fame`, `/mypage`, `/admin` | 세션(없으면 302 `/login`) | 조립된 index HTML. 목록은 `server.js` `VIEW_PATHS` 하나이고 프론트 `VIEW_PATHS` 와 같은지 테스트가 검사한다. 그 외 경로는 404 |
+| `GET /avatar/<key>.svg` | 세션(없으면 401) | 기본 아바타 SVG(2.3). key 는 `^[A-Za-z0-9_-]{1,64}$`(사용자 id), 아니면 404. `Cache-Control: private, max-age=31536000, immutable` |
+| `GET /assets/<file>` | 없음 | `web/assets/` 의 파일. 이름은 `^[\w.-]+$`·점으로 시작하지 않음, 확장자 `.svg`(`image/svg+xml`)·`.png`(`image/png`)만, 아니면 404. 경로를 해석하지 않고 이름만 붙이므로 상위 경로로 나갈 수 없다. `Cache-Control: public, max-age=2592000`, `nosniff`. rate limit 제외 |
+| `GET /favicon.ico` | 없음 | `favicon-32.png` 를 그대로 응답(브라우저 기본 요청의 404 방지) |
+| `POST /api/rpc/:name` | 세션 + Origin (+ ADMIN 표시된 함수는 role 검사) | 2.1. 본문 100KB 제한. 미등록 이름은 404 |
+
+HTML 응답(메뉴 경로, `/login`, `/pending`, `/privacy`)은 모두 `X-Frame-Options: DENY`·`Content-Security-Policy: frame-ancestors 'none'` 을 붙인다(클릭재킹 방지). 앱이 띄우는 지도 iframe 에는 영향이 없다. 같은 헬퍼(`sendHtml`)가 `</head>` 앞에 파비콘 링크 3줄(`/assets/favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`)을 넣는다.
+
+Rate limit: 인증 없이 열리는 `/login`, `/pending`, `/privacy`, `/auth/*` 는 클라이언트 IP당 분당 30회(메모리 고정 윈도, 코드 상수). 초과 시 429 + `Retry-After`. `/healthz` 와 RPC 는 제외한다(RPC 는 승인된 세션이 필요하고, 사무실 전체가 같은 공인 IP 로 나갈 수 있어서).
+
+클라이언트 IP(세션 `ip`, rate limit 키): 소켓 상대가 사설·루프백 대역(Caddy 컨테이너, 호스트 프록시가 들어오는 도커 브리지 게이트웨이, VPC 안의 ALB)이면 `X-Forwarded-For` 의 마지막 값을, 아니면 소켓 주소를 쓴다. 공인 주소에서 직접 온 연결의 `X-Forwarded-For` 는 믿지 않는다.
+
+RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 다(`env` 는 `SUPER_ADMIN_EMAILS` 보호 검사용). 레거시 `_executeApi` 처럼 함수명·소요시간·성공 여부를 한 줄씩 로그로 남긴다(인자 본문은 남기지 않음).
+
+### 8.2 `apiGetRestaurants` 응답 항목
+
+`id, name, category, tag, tags[], signature_menu, price, location, mapUrl:'', rate, like_count, review_count, enabled:true, created_by, created_at, updated_at`
+
+### 8.3 백업·일일 정리
+
+서버가 기동 시와 24시간마다 `VACUUM INTO '<BACKUP_DIR>/app-YYYYMMDD.db'` 를 실행하고 `BACKUP_KEEP` 개를 넘는 오래된 파일을 지운다. 같은 날 다시 기동하면 그날 파일을 덮어쓴다(`VACUUM INTO` 는 기존 파일에 쓰지 못하므로 `app-YYYYMMDD.db.tmp` 에 만든 뒤 rename 한다. 실패하면 그날 기존 백업이 그대로 남는다). 서버 밖으로 복사하는 것은 사용자 몫이다(policy 5장).
+
+같은 타이머가 백업 뒤에 종료일 지난 게스트를 `DISABLED` 로 바꾸고 세션을 폐기한 다음(`disableExpiredGuests`), 만료(`expires_at`·`absolute_expires_at` 경과)·폐기된 세션 행을 지운다(`purgeExpiredSessions`). 세 단계는 각자 try 로 감싸 하나의 실패가 다른 단계를 막지 않는다.
+
+---
+
+## 9. 배포
+
+- `Dockerfile`: `node:24-slim`, `COPY . .`, `USER node`, `CMD ["node","server.js"]`. npm 의존성이 없으면 `npm ci` 단계도 생략한다.
+- 대상 서버: 회사 AWS EC2 1대(x86·ARM Graviton 모두 가능. 이미지는 서버에서 빌드하고 `node:24-slim`·`caddy:2` 는 amd64·arm64 멀티 아키텍처). 데이터는 인스턴스 EBS 볼륨 위 `./data`.
+- `docker-compose.yml`: 서비스 `app`·`caddy` 2개. `app` 은 `env_file: .env`, `environment` 로 `NODE_ENV=production`·`DB_PATH=/data/app.db`·`BACKUP_DIR=/data/backups` 고정(`env_file` 이 Dockerfile 의 `ENV` 를 덮으므로 `.env` 에 로컬 값이 남아 있어도 컨테이너는 프로덕션 검사와 볼륨을 쓰도록), `volumes: ./data:/data`, `ports: "127.0.0.1:3000:3000"`, `restart: unless-stopped`, healthcheck `node -e "fetch('http://localhost:3000/healthz').then(r=>process.exit(r.ok?0:1))"`.
+  호스트 포트 `127.0.0.1:3000` 은 서버 안에서 `curl` 점검용이다.
+- `caddy`: 공식 `caddy:2` 이미지, 포트 `80`·`443`·`443/udp`, `./Caddyfile:/etc/caddy/Caddyfile:ro`, 인증서 보존용 named volume `caddy_data`·`caddy_config`, `restart: unless-stopped`, `depends_on: app`. env 는 `APP_ORIGIN` 하나만 받는다(`.env` 의 시크릿을 넘기지 않음. compose 가 `.env` 에서 값을 치환).
+- `Caddyfile`: 사이트 주소 `{$APP_ORIGIN}`(`https://<HOST>`) → `reverse_proxy app:3000`, `encode zstd gzip`, 헤더 HSTS(`max-age=31536000`, `includeSubDomains` 없음)·`X-Content-Type-Options: nosniff`·`X-Robots-Tag: noindex, nofollow`·`Server` 제거. `X-Frame-Options`·CSP `frame-ancestors` 는 앱이 HTML 에 붙이므로 Caddy 에서 다시 넣지 않는다. Caddy 는 신뢰하지 않는 클라이언트의 `X-Forwarded-For` 를 버리고 실제 접속 IP 로 다시 쓴다.
+- 외부 노출: DNSZi 에 `<HOST>` A 레코드 → 서버 공인 IP(EC2 Elastic IP. 고정하지 않으면 인스턴스 재시작 시 IP 가 바뀌어 A 레코드가 깨진다). 필요한 인바운드는 TCP `80`(ACME HTTP 인증·HTTPS 리다이렉트)·`443`(HTTPS), 선택 UDP `443`(HTTP/3). EC2 Security Group 에서 연다. SSH 는 회사 IP 로 제한하거나 SSM Session Manager 를 쓴다.
+- 인증서 자동 발급 조건: A 레코드가 먼저 전파돼 `<HOST>` 가 이 서버로 풀리고 80·443 이 열려 있어야 한다. 그 전에 띄우면 Caddy 가 발급을 재시도하므로, 전파 후 `docker compose logs caddy` 에서 발급 성공을 확인한다.
+- 서버에 이미 80·443 을 쓰는 리버스 프록시(nginx, ALB 등)가 있으면 `docker compose up -d app` 으로 앱만 띄우고(`depends_on` 은 `caddy → app` 방향이라 `app` 만 시작된다), 기존 프록시가 HTTPS 를 끝낸 뒤 `http://127.0.0.1:3000` 으로 전달하며 `X-Forwarded-For` 를 넘긴다. 컨테이너에서 이 연결은 도커 브리지 게이트웨이(사설 IP)로 보이므로 8.1 규칙대로 `X-Forwarded-For` 를 쓴다. ALB 는 인스턴스 밖에서 오므로 `127.0.0.1` 바인딩으로는 닿지 않는다(그 경우 바인딩 변경이 필요하며 이 저장소 범위 밖).
+- 시드는 컨테이너 안에서 한 번 실행한다: `docker compose run --rm -v ./seed:/app/seed app node scripts/seed.js`.
+
+### 9.1 환경변수 (`.env.example`)
+
+| 키 | 예시 | 설명 |
+|---|---|---|
+| `NODE_ENV` | `production` | `production` 이면 4.4 기동 거부 규칙 적용 |
+| `PORT` | `3000` | |
+| `TZ` | `Asia/Seoul` | 로그·백업 파일명 기준 |
+| `DB_PATH` | `/data/app.db` | |
+| `APP_ORIGIN` | `https://lunch.example.com` | Origin 검사, OAuth redirect URI, 쿠키 Secure 판단 |
+| `APP_SECRET` | (32자 이상 랜덤) | OAuth state HMAC |
+| `SUPER_ADMIN_EMAILS` | `someone@example.com` | 쉼표 구분, role `SUPER_ADMIN` |
+| `GOOGLE_CLIENT_ID` | | 비우면 Google 버튼 숨김 |
+| `GOOGLE_CLIENT_SECRET` | | |
+| `OAUTH_FAKE_ENABLED` | `false` | 로컬 전용(명령줄에서 켬). 프로덕션이거나 `APP_ORIGIN` 이 localhost·127.0.0.1 이 아니면 `true` 일 때 기동 거부 |
+| `BACKUP_DIR` | `/data/backups` | |
+| `BACKUP_KEEP` | `14` | |
+| `DEPARTMENT_ORDER` | `임원,경영지원본부,사업개발본부` | 쉼표 구분 본부 표시 순서(공백 무시). 비우면 가나다순 |
+
+로컬 개발: `NODE_ENV=development`, `APP_ORIGIN=http://localhost:3000`, `SUPER_ADMIN_EMAILS=<본인 회사 이메일>`, 그 뒤 `node scripts/seed.js && OAUTH_FAKE_ENABLED=true node server.js`. Fake 는 `.env` 에 넣지 않고 명령줄에서만 켠다(`.env.example` 기본값 `false`). 서버는 `.env` 를 직접 읽지 않으므로 로컬에서는 `node --env-file=.env server.js` 또는 명령줄 env 로 넘긴다. 테스트는 `npm test`(`node --test test/*.test.js`).
+
+---
+
+## 10. 범위 밖
+
+- 별도 관리자 콘솔 앱(승인 화면은 기존 마이페이지 관리자 탭에 섹션으로만 추가)
+- 마이크로서비스·API/프론트 분리 배포
+- ORM, 마이그레이션 프레임워크(스키마는 `CREATE TABLE IF NOT EXISTS` 한 파일)
+- CI 파이프라인
+- 다국어
+- OAuth 계정 연결(linking), 이메일 없는 계정 로그인
+- Google 외 OAuth 제공자
+- GWS 디렉토리 사진(Google 로그인 사진과 기본 아바타로 대체, 2.3). 서버가 외부 사진을 가져오는 프록시
+- 프론트 빌드 도구·Tailwind 로컬 빌드(CDN 유지)
+- 감사 로그 테이블(`created_by` 컬럼만 유지)
+- 레거시 Sheet로의 역동기화

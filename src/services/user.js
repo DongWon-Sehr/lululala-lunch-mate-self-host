@@ -1,0 +1,51 @@
+import { avatarSvg, photoUrlOf } from '../avatar.js';
+import { hasRole } from '../auth/session.js';
+import { fail, ok } from './util.js';
+
+export function apiGetCurrentUser({ user }) {
+  return ok(
+    { email: user.email, profileUrl: photoUrlOf(user), isAdmin: hasRole(user, 'ADMIN'), role: user.role, name: user.name, department: user.department },
+    null,
+  );
+}
+
+/** The signed-in user renames themselves (no userId argument, so nobody else's row can be reached). */
+export function apiUpdateMyProfile({ db, user }, input) {
+  // Control characters (incl. newlines) are dropped before trimming.
+  const name = String(input?.name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!name) return fail('이름을 입력해주세요.');
+  if (name.length > 50) return fail('이름은 50자 이하로 입력해주세요.');
+  db.prepare('UPDATE users SET name = ?, updated_at = ? WHERE id = ?').run(name, new Date().toISOString(), user.id);
+  return ok({ name }, '이름이 변경되었습니다.');
+}
+
+export function apiGetAllUsers({ db }) {
+  const count = (table) =>
+    Object.fromEntries(
+      db.prepare(`SELECT user_email AS e, COUNT(*) AS n FROM ${table} WHERE enabled = 1 GROUP BY user_email`).all().map((r) => [r.e, r.n]),
+    );
+  const reviews = count('review');
+  const likes = count('likes');
+  const users = db
+    .prepare(`SELECT id, name, email, department, role, photo_url FROM users WHERE status = 'APPROVED' ORDER BY role = 'GUEST', email`)
+    .all()
+    .map((u) => ({
+      name: u.name,
+      email: u.email,
+      thumbnailPhotoUrl: photoUrlOf(u),
+      department: u.department || (u.role === 'GUEST' ? 'Guest' : 'Not Assigned'),
+      isGuest: u.role === 'GUEST',
+      reviewCount: reviews[u.email] || 0,
+      likeCount: likes[u.email] || 0,
+    }));
+  return ok(users, `총 ${users.length}명의 사용자 조회 완료`);
+}
+
+// Result-image capture inlines photos as data URIs. Google photos are not fetched server-side (no outbound
+// fetch of user-supplied URLs), so the capture uses the user's default avatar instead.
+export function apiGetUserPhotoDataUri({ db }, email) {
+  const u = db.prepare('SELECT id FROM users WHERE email = ?').get(String(email ?? '').trim().toLowerCase());
+  if (!u) return fail('No photo');
+  return ok(`data:image/svg+xml;base64,${Buffer.from(avatarSvg(u.id)).toString('base64')}`, null);
+}
+export const apiGetImageDataUri = () => fail('No photo');

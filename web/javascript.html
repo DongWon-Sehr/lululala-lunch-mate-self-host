@@ -1,0 +1,2925 @@
+<script>
+  // Broken Google profile photos (expired URL, referrer block): retry once without a referrer, then show the
+  // default avatar. One capture-phase listener instead of @error on every template img.
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !/^https:\/\/[^/]+\.googleusercontent\.com\//.test(img.src)) return;
+    if (img.referrerPolicy !== "no-referrer") {
+      img.referrerPolicy = "no-referrer";
+      img.src = img.src;
+    } else {
+      img.src = "/avatar/fallback.svg";
+    }
+  }, true);
+
+  // #list-range: restaurant list numbering and the Gmail-style range label (pure; test/list-range.test.js loads this block).
+  const listRowNumber = (page, size, index) => (page - 1) * size + index + 1;
+  const listRangeLabel = (page, size, total) => {
+    if (!total) return '0개';
+    const n = (v) => v.toLocaleString('ko-KR');
+    return `${n((page - 1) * size + 1)}–${n(Math.min(page * size, total))} / ${n(total)}개`;
+  };
+  // #/list-range
+
+  const {
+    createApp,
+    ref,
+    computed,
+    onMounted,
+    onUnmounted,
+    watch,
+    watchEffect,
+    nextTick,
+  } = Vue;
+
+  createApp({
+    setup() {
+      const kebabButton = ref(null);
+
+      // --- Constants ---
+      // App version (kept in sync with the version in the 기능명세서.md title)
+      const APP_VERSION = "v<?!= APP_VERSION ?>"; // injected from package.json by server.js
+      const GOOGLE_SHEET_URL =
+        "https://docs.google.com/spreadsheets/d/1Zs610z6VE5AxeaJblNM8zRDu8fbGgn82F3nR7OId3ok/";
+      const appElement = document.getElementById("app");
+      const BASE_WEBAPP_URL = appElement ? appElement.dataset.appUrl : "";
+
+      // --- State ---
+      const restaurants = ref([]);
+      const allReviews = ref([]);
+      // Menu ↔ URL path. server.js VIEW_PATHS serves the same paths (test/e2e.test.js keeps them in sync).
+      const VIEW_PATHS = { list: "/", wheel: "/wheel", lunchmate: "/lunch-mate", halloffame: "/hall-of-fame", mypage: "/mypage", admin: "/admin" };
+      const viewFromPath = (path) => Object.keys(VIEW_PATHS).find((k) => VIEW_PATHS[k] === path) || "list";
+      const currentTab = ref(viewFromPath(location.pathname));
+      // One watch covers every place that assigns currentTab; popstate only restores, so no duplicate push.
+      watch(currentTab, (tab) => {
+        const path = VIEW_PATHS[tab] || "/";
+        if (location.pathname !== path) history.pushState(null, "", path);
+      });
+      window.addEventListener("popstate", () => { currentTab.value = viewFromPath(location.pathname); });
+      const pageSize = ref(30);
+      const currentPage = ref(1);
+
+      const windowWidth = ref(window.innerWidth);
+      const currentUser = ref({ email: "", profileUrl: "", isAdmin: false });
+      const allUsers = ref([]);
+      const lunchMateConfig = ref({ mode: "size", value: 4, mixMode: "dev" });
+      const selectedUserEmails = ref(new Set());
+      const customUsersMap = ref({}); // Custom per-department users: { deptName: [name1, name2] }
+      const lunchMateTeams = ref([]); // Final team assignment (shown in full after the animation completes)
+      const displayTeams = ref([]); // Teams rendered on screen (filled one by one during the animation)
+      const isTeamAnimating = ref(false);
+      const isCapturingResult = ref(false);
+      const capturePhotoCache = new Map(); // photo src -> data URI, or null when CORS-blocked
+
+      const toast = ref({ visible: false, message: "" });
+      let toastTimer = null;
+      const showToast = (message, duration = 1600) => {
+        toast.value = { visible: true, message };
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => (toast.value.visible = false), duration);
+      };
+
+      const findPhotoEmail = (src) => {
+        if (currentUser.value && currentUser.value.profileUrl === src)
+          return currentUser.value.email;
+        const hit = allUsers.value.find((u) => u.thumbnailPhotoUrl === src);
+        return hit ? hit.email : null;
+      };
+
+      // Server-side fetch bypasses CORS for photos the browser cannot embed
+      // itself: directory Photos.get by email first (real bytes even for private
+      // photos), then a plain URL fetch
+      const fetchPhotoViaServer = (src) =>
+        new Promise((resolve) => {
+          const fetchByUrl = () => {
+            google.script.run
+              .withSuccessHandler((res) =>
+                resolve(res && res.success ? res.data : null)
+              )
+              .withFailureHandler(() => resolve(null))
+              .apiGetImageDataUri(src);
+          };
+          const email = findPhotoEmail(src);
+          if (!email) return fetchByUrl();
+          google.script.run
+            .withSuccessHandler((res) => {
+              if (res && res.success) resolve(res.data);
+              else fetchByUrl();
+            })
+            .withFailureHandler(fetchByUrl)
+            .apiGetUserPhotoDataUri(email);
+        });
+
+      // Fetch each photo once and inline it as a data URI so capture never hits
+      // the network: CORS probe first, then the server proxy; photos that fail
+      // both cache null and are drawn with the initial-letter fallback.
+      const warmCapturePhotoCache = (srcs) =>
+        Promise.all(
+          [...new Set(srcs)]
+            .filter((src) => src && !capturePhotoCache.has(src))
+            .map(
+              (src) =>
+                new Promise((resolve) => {
+                  let settled = false;
+                  const done = async (probe) => {
+                    if (settled) return;
+                    settled = true;
+                    let dataUrl = null;
+                    if (probe) {
+                      try {
+                        const c = document.createElement("canvas");
+                        c.width = probe.naturalWidth;
+                        c.height = probe.naturalHeight;
+                        c.getContext("2d").drawImage(probe, 0, 0);
+                        dataUrl = c.toDataURL("image/png");
+                      } catch (e) {
+                        dataUrl = null;
+                      }
+                    }
+                    if (!dataUrl) dataUrl = await fetchPhotoViaServer(src);
+                    capturePhotoCache.set(src, dataUrl);
+                    resolve();
+                  };
+                  const probe = new Image();
+                  probe.crossOrigin = "anonymous";
+                  probe.onload = () => done(probe);
+                  probe.onerror = () => done(null);
+                  setTimeout(() => done(null), 3000);
+                  probe.src = src;
+                })
+            )
+        );
+      const currentAnimatingUser = ref(null);
+      const isLoading = ref(true);
+      const loadingText = ref(
+        "사무실 근처 맛집 정보와 솔직 리뷰 불러오는 중... 🚀"
+      );
+      const loadingInterval = ref(null);
+      const currentPhraseIndex = ref(0);
+
+      const LOADING_PHRASES = [
+        "사무실 근처 맛집 정보와 솔직 리뷰 불러오는 중... 🚀",
+        "룰루랄라 빅데이터 속을 헤엄치는 중...🐟",
+        "새로운 꿀팁 리뷰를 수집하고 있습니다. 🍯",
+        "지도 데이터를 동기화하고 있습니다. 🗺️",
+        "찜 목록과 리뷰 기록을 확인 중입니다. ❤️",
+        "리뷰 평점 통계를 계산하고 있습니다. ✨",
+        "데이터를 최적화하고 있습니다. 잠시만 기다려주세요. 📊",
+        "오늘의 메뉴 추천을 준비 중... 🍜",
+      ];
+
+      const RANK_TIERS = [
+        {
+          name: "아이언",
+          min: 0,
+          max: 0,
+          nextMin: 1,
+          icon: "ph ph-crown-simple",
+          color: "text-gray-500",
+        },
+        {
+          name: "브론즈",
+          min: 1,
+          max: 9,
+          nextMin: 10,
+          icon: "ph-fill ph-crown-simple",
+          color: "text-amber-700",
+        },
+        {
+          name: "실버",
+          min: 10,
+          max: 29,
+          nextMin: 30,
+          icon: "ph-fill ph-crown-simple",
+          color: "text-gray-400",
+        },
+        {
+          name: "골드",
+          min: 30,
+          max: 49,
+          nextMin: 50,
+          icon: "ph-fill ph-crown-simple",
+          color: "text-yellow-500",
+        },
+        {
+          name: "플래티넘",
+          min: 50,
+          max: 69,
+          nextMin: 70,
+          icon: "ph-fill ph-crown",
+          color: "text-sky-400",
+        },
+        {
+          name: "다이아몬드",
+          min: 70,
+          max: 99,
+          nextMin: 100,
+          icon: "ph-fill ph-diamond",
+          color: "text-blue-500",
+        },
+        {
+          name: "블랙 다이아몬드",
+          min: 100,
+          max: Infinity,
+          nextMin: 100,
+          icon: "ph-fill ph-diamond",
+          color: "text-gray-900 bg-gray-100",
+        },
+      ];
+
+      const showUserModal = ref(false);
+
+      const isFilterOpen = ref(false);
+      const filters = ref({
+        categories: [],
+        tags: [],
+        minRate: 0,
+        maxPrice: 0,
+      });
+      const showLikeFilter = ref(false);
+      const showMyReviewsFilter = ref(false);
+      const showPendingReviewsFilter = ref(false);
+      const searchQuery = ref("");
+
+      const sort = ref({ field: "like_count", order: "desc" });
+
+      const sortDropdownOpen = ref(false);
+      const pageSizeDropdownOpen = ref(false);
+
+      const userLikes = ref(new Set());
+
+      const myReviewedRestaurantIds = ref(new Set());
+      const menuMap = ref({});
+
+      const modalOpen = ref(false);
+      const modalMode = ref("view");
+      const selectedRestaurant = ref({});
+
+      const restaurantForm = ref({
+        id: "",
+        name: "",
+        category: "",
+        tags: [],
+        signature_menu: "",
+        price: "",
+        tagInput: "",
+        menus: [],
+      });
+
+      const duplicateList = ref([]);
+
+      const showCategoryDropdown = ref(false);
+      const focusedCategoryIndex = ref(-1);
+
+      // Reviews State
+      const reviews = ref([]);
+      const isSubmitting = ref(false);
+      const highlightReviewId = ref(null);
+      const reviewForm = ref({ rate: 0, user_name: "", comment: "" });
+      const hoverRate = ref(0);
+      const editingReviewId = ref(null);
+      const editForm = ref({ id: "", rate: 0, comment: "" });
+      const isReviewSubmitting = ref(false);
+
+      const alertState = ref({
+        visible: false,
+        type: "alert",
+        title: "",
+        message: "",
+        resolve: null,
+      });
+
+      const showKebabMenu = ref(false);
+
+      // Tooltip & Wheel State
+      const tooltipVisible = ref(false);
+      const tooltipData = ref({});
+      const tooltipPos = ref({ x: 0, y: 0 });
+      const wheelItems = ref([]);
+      const wheelSearch = ref("");
+      const isSpinning = ref(false);
+      const winner = ref(null);
+      const isWheelListExpanded = ref(true);
+      const isComposing = ref(false);
+
+      const myPageTab = ref("info");
+      
+      // Admin settings (self-host): user management + default excluded members
+      const excludedEmailsList = ref([]);
+      const isAdminLoading = ref(false);
+      const adminUsers = ref([]);
+      const pendingAdminUsers = computed(() => adminUsers.value.filter(u => u.status === 'PENDING'));
+      const USER_STATUS_BADGES = {
+        PENDING: { label: '승인 대기', class: 'bg-yellow-100 text-yellow-700 rounded-full font-bold' },
+        APPROVED: { label: '승인', class: 'bg-green-100 text-green-700 rounded-full font-bold' },
+        REJECTED: { label: '거절', class: 'bg-red-100 text-red-600 rounded-full font-bold' },
+        DISABLED: { label: '비활성', class: 'bg-gray-200 text-gray-600 rounded-full font-bold' },
+      };
+      const USER_ROLE_BADGES = {
+        // The only place role/status badges are defined (design 5장 UI 규칙). class = colour·border·shape·weight;
+        // each site adds its own text size and padding. GUEST and ADMIN keep the legacy look (누구랑 먹지?, header popup).
+        SUPER_ADMIN: { label: '슈퍼관리자', class: 'bg-red-700 text-white rounded-full font-bold' },
+        ADMIN: { label: '관리자', class: 'bg-red-500 text-white rounded-full font-bold' },
+        MEMBER: { label: '멤버', class: 'bg-gray-100 text-gray-600 rounded-full font-bold' },
+        GUEST: { label: 'guest', class: 'bg-gray-100 text-gray-400 border border-gray-200 rounded leading-none font-bold uppercase' },
+      };
+      const USER_FORM_TITLES = { edit: '사용자 수정', approve: '가입 승인', preapprove: '사전 계정 등록' };
+      const ROLE_ORDER = ['GUEST', 'MEMBER', 'ADMIN', 'SUPER_ADMIN'];
+      // Roles at or below my own (the server enforces the same rule)
+      const assignableRoles = computed(() => ROLE_ORDER.slice(0, ROLE_ORDER.indexOf(currentUser.value.role) + 1));
+      const roleOptions = computed(() => assignableRoles.value.map(r => ({ value: r, label: USER_ROLE_BADGES[r].label, class: USER_ROLE_BADGES[r].class })));
+      const adminDepartments = computed(() => [...new Set(adminUsers.value.map(u => u.department).filter(Boolean))].sort(compareDepartments));
+      // KST date (YYYY-MM-DD) regardless of the browser time zone
+      const todayKst = (offsetDays = 0) => new Date(Date.now() + 9 * 3600000 + offsetDays * 86400000).toISOString().slice(0, 10);
+      const guestExpiryClass = (user) =>
+        !user.expires_on ? 'text-red-600 font-bold' : user.expires_on <= todayKst(7) ? 'text-orange-600 font-bold' : 'text-gray-500';
+
+      // google.script.run as a promise; resolves null on transport failure
+      const runAdmin = (name, ...args) => new Promise((resolve) => {
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(() => resolve(null))[name](...args);
+      });
+      const failMessage = (res) => (res && res.message ? res.message : "서버 에러");
+      const replaceAdminUser = (row) => {
+        adminUsers.value = adminUsers.value.map(u => u.id === row.id ? row : u);
+      };
+
+      const loadAdminData = () => {
+        isAdminLoading.value = true;
+        runAdmin('apiAdminListUsers').then((res) => {
+          if (res && res.success) adminUsers.value = res.data;
+          isAdminLoading.value = false;
+        });
+      };
+      // Loaded when the admin screen opens, not with My Page
+      watch([currentTab, () => currentUser.value.isAdmin], ([tab, isAdmin]) => {
+        if (tab === 'admin' && isAdmin) loadAdminData();
+      });
+
+      const userForm = ref({ visible: false });
+      const openUserForm = (mode, user = null, presetRole = null) => {
+        userForm.value = {
+          visible: true,
+          mode,
+          user,
+          email: user ? user.email : "",
+          name: user && mode === 'edit' ? user.name : "",
+          department: user && mode === 'edit' ? user.department : "",
+          roleEditable: mode !== 'edit' || user.manageable,
+          role: presetRole || (mode === 'preapprove' || !user ? 'MEMBER' : mode === 'approve' && ['ADMIN', 'SUPER_ADMIN'].includes(user.role) && user.status !== 'APPROVED' ? 'MEMBER' : user.role),
+          expires_on: user && user.expires_on ? user.expires_on : "",
+          saving: false,
+        };
+      };
+
+      const submitUserForm = async () => {
+        const f = userForm.value;
+        const expires = f.roleEditable && f.role === 'GUEST' ? f.expires_on : undefined;
+        if (f.roleEditable && f.role === 'GUEST' && !expires) {
+          showAlert("게스트는 종료일을 지정해야 합니다.", "입력 오류");
+          return;
+        }
+        f.saving = true;
+        if (f.mode === 'preapprove') {
+          const res = await runAdmin('apiAdminPreapproveUser', { email: f.email, name: f.name, department: f.department, role: f.role, expires_on: expires });
+          f.saving = false;
+          if (!res || !res.success) return showAlert("등록 실패: " + failMessage(res), "오류");
+          adminUsers.value = [res.data, ...adminUsers.value.filter(u => u.id !== res.data.id)];
+          f.visible = false;
+          return;
+        }
+        if (f.mode === 'approve') {
+          const res = await runAdmin('apiAdminSetUserStatus', f.user.id, 'APPROVED', f.role, expires);
+          f.saving = false;
+          if (!res || !res.success) return showAlert("승인 실패: " + failMessage(res), "오류");
+          replaceAdminUser(res.data);
+          f.visible = false;
+          return;
+        }
+        // edit: profile and role go through separate RPCs (different permission rules)
+        const u = f.user;
+        const calls = [];
+        if (f.name !== u.name || f.department !== u.department) calls.push(['apiAdminUpdateUser', u.id, { name: f.name, department: f.department }]);
+        if (f.roleEditable && (f.role !== u.role || (expires || null) !== (u.expires_on || null))) calls.push(['apiAdminSetUserRole', u.id, f.role, expires]);
+        // Optimistic UI; on failure reload the list because one of two calls may already have applied
+        replaceAdminUser({ ...u, name: f.name.trim(), department: f.department.trim(), role: f.roleEditable ? f.role : u.role, expires_on: f.roleEditable && f.role === 'GUEST' ? expires : null });
+        f.visible = false;
+        for (const [name, ...args] of calls) {
+          const res = await runAdmin(name, ...args);
+          if (!res || !res.success) {
+            showAlert("수정 실패: " + failMessage(res), "오류");
+            loadAdminData();
+            return;
+          }
+          replaceAdminUser(res.data);
+        }
+      };
+
+      const changeAdminUserRole = (user, role) => {
+        if (role === user.role) return;
+        if (role === 'GUEST') return openUserForm('edit', user, 'GUEST'); // needs an end date
+        const previousList = adminUsers.value.map(u => ({ ...u }));
+        replaceAdminUser({ ...user, role, expires_on: null });
+        runAdmin('apiAdminSetUserRole', user.id, role).then((res) => {
+          if (res && res.success) return replaceAdminUser(res.data);
+          adminUsers.value = previousList;
+          showAlert("역할 변경 실패: " + failMessage(res), "오류");
+        });
+      };
+
+      // Kebab menu entries for a user row: only what the actor may do (manageable / editable from the server).
+      const adminUserActions = (user) => {
+        const actions = [];
+        if (user.editable) actions.push({ key: 'edit', label: '수정', icon: 'ph-pencil-simple' });
+        if (!user.manageable) return actions;
+        if (user.status === 'APPROVED') actions.push({ key: 'disable', label: '비활성화', icon: 'ph-prohibit' });
+        else actions.push({ key: 'approve', label: user.status === 'PENDING' ? '승인' : '다시 승인', icon: 'ph-check-circle' });
+        actions.push({ key: 'delete', label: '삭제', icon: 'ph-trash', danger: true });
+        return actions;
+      };
+      const adminUserMenu = (user) => adminUserActions(user).map((a) => ({
+        ...a,
+        onSelect: {
+          edit: () => openUserForm('edit', user),
+          disable: () => setAdminUserStatus(user, 'DISABLED'),
+          approve: () => openUserForm('approve', user),
+          delete: () => deleteAdminUser(user),
+        }[a.key],
+      }));
+
+      const deleteAdminUser = async (user) => {
+        const confirmed = await showConfirm(`${user.email} 사용자를 삭제하시겠습니까?\n작성한 리뷰는 남습니다.`, "사용자 삭제");
+        if (!confirmed) return;
+        const previousList = adminUsers.value.map(u => ({ ...u }));
+        adminUsers.value = adminUsers.value.filter(u => u.id !== user.id);
+        const res = await runAdmin('apiAdminDeleteUser', user.id);
+        if (!res || !res.success) {
+          adminUsers.value = previousList;
+          showAlert("삭제 실패: " + failMessage(res), "오류");
+        }
+      };
+
+      // Default-excluded members: chips show names (looked up in allUsers), added via a name/email picker.
+      // Saved on every add/remove like before (apiSaveExcludedEmails, optimistic + rollback); storage stays email-based.
+      const excludedQuery = ref("");
+      const excludedPickerOpen = ref(false);
+      const excludedActive = ref(0);
+      const userByEmail = computed(() => Object.fromEntries(allUsers.value.map((u) => [String(u.email).toLowerCase(), u])));
+      const excludedChips = computed(() => {
+        const nameCount = {};
+        excludedEmailsList.value.forEach((e) => { const u = userByEmail.value[e]; if (u) nameCount[u.name] = (nameCount[u.name] || 0) + 1; });
+        return excludedEmailsList.value.map((email) => {
+          const u = userByEmail.value[email];
+          if (!u) return { email, label: email, hint: "", known: false }; // deleted/disabled: not in allUsers
+          return { email, label: u.name, hint: nameCount[u.name] > 1 ? email.split("@")[0] : "", known: true };
+        });
+      });
+      const excludedCandidates = computed(() => {
+        const q = excludedQuery.value.trim().toLowerCase();
+        if (!q) return [];
+        const excluded = new Set(excludedEmailsList.value);
+        return allUsers.value
+          .filter((u) => {
+            const email = String(u.email).toLowerCase();
+            return !excluded.has(email) && (String(u.name).toLowerCase().includes(q) || email.includes(q));
+          })
+          .slice(0, 20);
+      });
+      watch(excludedQuery, () => {
+        excludedActive.value = 0;
+        excludedPickerOpen.value = true;
+      });
+
+      const saveExcluded = (newList, onRollback) => {
+        const previousList = [...excludedEmailsList.value];
+        excludedEmailsList.value = newList;
+        const rollback = (label) => {
+          excludedEmailsList.value = previousList;
+          if (onRollback) onRollback();
+          showAlert(`${label}에 실패했습니다.`, "오류");
+        };
+        const label = newList.length > previousList.length ? "추가" : "삭제";
+        google.script.run
+          .withSuccessHandler((res) => { if (!res || !res.success) rollback(label); })
+          .withFailureHandler(() => rollback(label))
+          .apiSaveExcludedEmails(newList);
+      };
+
+      const addExcludedUser = (user) => {
+        const email = String(user.email).toLowerCase();
+        if (excludedEmailsList.value.includes(email)) return;
+        excludedQuery.value = "";
+        excludedPickerOpen.value = false;
+        // Same as before: a newly excluded member is unchecked in "누구랑 먹지?"
+        const wasSelected = selectedUserEmails.value.delete(email);
+        saveExcluded([...excludedEmailsList.value, email], () => { if (wasSelected) selectedUserEmails.value.add(email); });
+      };
+
+      const removeExcludedEmail = (email) => saveExcluded(excludedEmailsList.value.filter((e) => e !== email));
+
+      const onExcludedKeydown = (e) => {
+        const list = excludedCandidates.value;
+        if (e.key === "Escape") {
+          excludedPickerOpen.value = false;
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          excludedPickerOpen.value = true;
+          if (list.length) excludedActive.value = (excludedActive.value + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
+        } else if (e.key === "Enter") {
+          if (e.isComposing || e.keyCode === 229) return; // Korean IME: this Enter only commits the syllable
+          e.preventDefault();
+          if (excludedPickerOpen.value && list[excludedActive.value]) addExcludedUser(list[excludedActive.value]);
+        }
+      };
+
+
+      const setAdminUserStatus = async (user, status) => {
+        if (status === 'REJECTED' || status === 'DISABLED') {
+          const label = status === 'REJECTED' ? '거절' : '비활성화';
+          const confirmed = await showConfirm(`${user.email} 사용자를 ${label}하시겠습니까?`);
+          if (!confirmed) return;
+        }
+
+        // Optimistic UI
+        const previousList = adminUsers.value.map(u => ({ ...u }));
+        adminUsers.value = adminUsers.value.map(u => u.id === user.id ? { ...u, status } : u);
+
+        const rollback = (res) => {
+          adminUsers.value = previousList;
+          showAlert("상태 변경 실패: " + (res && res.message ? res.message : "서버 에러"), "오류");
+        };
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (!res || !res.success) rollback(res);
+            else replaceAdminUser(res.data);
+          })
+          .withFailureHandler(() => rollback())
+          .apiAdminSetUserStatus(user.id, status);
+      };
+
+      let wheelRotation = 0;
+      let wheelVelocity = 0;
+      let animationId = null;
+      let prevIndex = 0;
+      let pinAngle = 0;
+      let pinVelocity = 0;
+      let pinSpring = 0.2;
+      let pinDamping = 0.94;
+      let pinKick = 0.15;
+      let pinDrag = 0.8;
+
+      // --- Computed ---
+      const uniqueCategories = computed(() => {
+        const cats = new Set(restaurants.value.map((r) => r.category));
+        return Array.from(cats).sort();
+      });
+      const uniqueTags = computed(() => {
+        const tags = new Set();
+        restaurants.value.forEach((r) => r.tags.forEach((t) => tags.add(t)));
+        return Array.from(tags).sort();
+      });
+
+      const isNewCategory = computed(() => {
+        const cat = restaurantForm.value.category;
+        return cat && !uniqueCategories.value.includes(cat);
+      });
+
+      const filteredCategoryOptions = computed(() => {
+        const input = (restaurantForm.value.category || "")
+          .replace(/\s/g, "")
+          .toLowerCase();
+        if (!input) return uniqueCategories.value;
+        return uniqueCategories.value.filter((cat) =>
+          cat.replace(/\s/g, "").toLowerCase().includes(input)
+        );
+      });
+
+      const filteredRestaurants = computed(() => {
+        let result = restaurants.value.filter((r) => {
+          if (Number(r.rate) < filters.value.minRate) return false;
+          if (
+            filters.value.categories.length > 0 &&
+            !filters.value.categories.includes(r.category)
+          )
+            return false;
+          if (
+            filters.value.tags.length > 0 &&
+            !r.tags.some((t) => filters.value.tags.includes(t))
+          )
+            return false;
+
+          const priceValue = Number(r.price || 0);
+          if (
+            filters.value.maxPrice > 0 &&
+            priceValue > 0 &&
+            priceValue > filters.value.maxPrice
+          ) {
+            return false;
+          }
+
+          if (showLikeFilter.value) {
+            if (!userLikes.value.has(r.id)) return false;
+          }
+
+          if (showMyReviewsFilter.value) {
+            if (!myReviewedRestaurantIds.value.has(r.id)) return false;
+          }
+
+          if (showPendingReviewsFilter.value) {
+            if (myReviewedRestaurantIds.value.has(r.id)) return false;
+          }
+
+          if (searchQuery.value) {
+            const query = searchQuery.value.replace(/\s/g, "").toLowerCase();
+            const targetName = r.name.replace(/\s/g, "").toLowerCase();
+            if (!targetName.includes(query)) return false;
+          }
+
+          return true;
+        });
+
+        if (sort.value.order) {
+          result.sort((a, b) => {
+            let valA = a[sort.value.field];
+            let valB = b[sort.value.field];
+            if (typeof valA === "string") valA = valA.toLowerCase();
+            if (typeof valB === "string") valB = valB.toLowerCase();
+
+            if (sort.value.field === "rate") {
+              valA = Number(a.rate || 0);
+              valB = Number(b.rate || 0);
+            } else if (sort.value.field === "review_count") {
+              valA = Number(a.review_count || 0);
+              valB = Number(b.review_count || 0);
+            } else if (sort.value.field === "like_count") {
+              valA = Number(a.like_count || 0);
+              valB = Number(b.like_count || 0);
+            } else if (sort.value.field === "price") {
+              valA = Number(a.price || 0);
+              valB = Number(b.price || 0);
+            }
+
+            if (valA < valB) return sort.value.order === "asc" ? -1 : 1;
+            if (valA > valB) return sort.value.order === "asc" ? 1 : -1;
+            return 0;
+          });
+        }
+        return result;
+      });
+      const totalPages = computed(() =>
+        Math.ceil(filteredRestaurants.value.length / pageSize.value)
+      );
+      const listRangeText = computed(() => listRangeLabel(currentPage.value, pageSize.value, filteredRestaurants.value.length));
+      const rowNumber = (index) => listRowNumber(currentPage.value, pageSize.value, index);
+      // Conditions set inside the (possibly collapsed) filter panel, shown on its bar.
+      const activeFilterCount = computed(() =>
+        [filters.value.categories.length, filters.value.tags.length, filters.value.minRate > 0, filters.value.maxPrice > 0,
+         searchQuery.value.trim(), showLikeFilter.value, showMyReviewsFilter.value, showPendingReviewsFilter.value].filter(Boolean).length);
+      const paginatedRestaurants = computed(() => {
+        const start = (currentPage.value - 1) * pageSize.value;
+        const end = start + pageSize.value;
+        return filteredRestaurants.value.slice(start, end);
+      });
+      const filteredWheelCandidates = computed(() => {
+        if (!wheelSearch.value) return [];
+        const term = wheelSearch.value.replace(/\s/g, "").toLowerCase();
+        return restaurants.value.filter((r) =>
+          r.name.replace(/\s/g, "").toLowerCase().includes(term)
+        );
+      });
+
+      const selectedUsers = computed(() => {
+        return allUsers.value.filter((u) => selectedUserEmails.value.has(u.email));
+      });
+
+      const usersByDepartment = computed(() => {
+        const groups = {};
+        
+        allUsers.value.forEach(u => {
+          // Backend already filters and assigns "Not Assigned", so use as-is
+          const deptName = u.department || 'Not Assigned';
+          
+          if (!groups[deptName]) groups[deptName] = { users: [], custom: [] };
+          groups[deptName].users.push(u);
+        });
+
+        Object.keys(customUsersMap.value).forEach(dept => {
+           if (!groups[dept]) groups[dept] = { users: [], custom: [] };
+           groups[dept].custom = customUsersMap.value[dept];
+        });
+
+        return Object.keys(groups).sort(compareDepartments).reduce((acc, key) => {
+          acc[key] = groups[key];
+          return acc;
+        }, {});
+      });
+
+      // Shown as the user's display name (header greeting, My Page); falls back to the email local part
+      const userId = computed(() => {
+        if (!currentUser.value.email) return "";
+        if (currentUser.value.name) return currentUser.value.name;
+        const atIndex = currentUser.value.email.indexOf("@");
+        return atIndex > 0
+          ? currentUser.value.email.substring(0, atIndex)
+          : currentUser.value.email;
+      });
+
+      const userInitial = computed(() => {
+        return currentUser.value && currentUser.value.email
+          ? currentUser.value.email.charAt(0).toUpperCase()
+          : "?";
+      });
+
+      // My Page: rename myself (apiUpdateMyProfile). Optimistic; mirrors the new name into allUsers / Hall of Fame.
+      const myNameDraft = ref(null);
+      const applyMyName = (name) => {
+        const email = String(currentUser.value.email || "").toLowerCase();
+        currentUser.value = { ...currentUser.value, name };
+        allUsers.value = allUsers.value.map((u) => (String(u.email).toLowerCase() === email ? { ...u, name } : u));
+        if (hallOfFame.value) hallOfFame.value.users.forEach((u) => { if (u.email === email && u.name) u.name = name; });
+      };
+      const saveMyName = () => {
+        const name = String(myNameDraft.value || "").trim();
+        if (!name) return showAlert("이름을 입력해주세요.", "입력 오류");
+        const previous = currentUser.value.name;
+        myNameDraft.value = null;
+        applyMyName(name);
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res && res.success) {
+              applyMyName(res.data.name);
+              showToast("이름이 변경되었습니다.");
+            } else {
+              applyMyName(previous);
+              showAlert("이름 변경 실패: " + (res && res.message ? res.message : "서버 에러"), "오류");
+            }
+          })
+          .withFailureHandler(() => {
+            applyMyName(previous);
+            showAlert("이름 변경 실패: 서버 에러", "오류");
+          })
+          .apiUpdateMyProfile({ name });
+      };
+
+      // Restaurant info/menu editing is open to all signed-in users
+      const canEditRestaurant = computed(() => !!currentUser.value.email);
+
+      const userReviewCount = computed(() => {
+        if (!currentUser.value.email || allReviews.value.length === 0) return 0;
+        return allReviews.value.filter(
+          (review) =>
+            String(review.user_email) === String(currentUser.value.email)
+        ).length;
+      });
+
+      const userRankInfo = computed(() => {
+        if (isLoading.value) return null;
+        const count = userReviewCount.value;
+
+        const currentRank = RANK_TIERS.slice()
+          .reverse()
+          .find((tier) => count >= tier.min);
+
+        if (!currentRank) {
+          return RANK_TIERS[0];
+        }
+
+        const isMaxRank = currentRank.max === Infinity;
+
+        let percentageValue = 0;
+        let targetCount = currentRank.nextMin;
+        let nextRankName = "";
+        let nextRankIcon = "";
+        let nextRankColor = "";
+
+        if (!isMaxRank) {
+          const currentMin = currentRank.min;
+          const totalReviewsNeeded = targetCount - currentMin;
+          const reviewsDoneInTier = count - currentMin;
+
+          if (totalReviewsNeeded > 0) {
+            percentageValue = (reviewsDoneInTier / totalReviewsNeeded) * 100;
+          }
+          percentageValue = Math.min(99, Math.floor(percentageValue));
+
+          const nextRankIndex = RANK_TIERS.findIndex(
+            (tier) => tier.min === currentRank.nextMin
+          );
+          if (nextRankIndex !== -1) {
+            nextRankName = RANK_TIERS[nextRankIndex].name;
+            nextRankIcon = RANK_TIERS[nextRankIndex].icon;
+            nextRankColor = RANK_TIERS[nextRankIndex].color;
+          }
+        } else {
+          targetCount = count;
+          percentageValue = 100;
+        }
+
+        return {
+          name: currentRank.name,
+          icon: currentRank.icon,
+          color: currentRank.color,
+
+          reviewCount: count,
+          targetCount: targetCount,
+          percentage: percentageValue,
+          isMaxRank: isMaxRank,
+
+          nextRankName: nextRankName,
+          nextRankIcon: nextRankIcon,
+          nextRankColor: nextRankColor,
+        };
+      });
+
+      const currentRestaurantMenus = computed(() => {
+        const restaurantId = selectedRestaurant.value?.id;
+        if (restaurantId && menuMap.value[String(restaurantId)]) {
+          return menuMap.value[String(restaurantId)];
+        }
+        return [];
+      });
+
+      const sortedMenus = computed(() => {
+        const menus = currentRestaurantMenus.value;
+        if (!menus || menus.length === 0) return [];
+
+        // Signature menus first (boolean subtraction sorts true before false)
+        return [...menus].sort((a, b) => {
+          return b.is_signature - a.is_signature;
+        });
+      });
+
+      const calculatedPriceDisplay = computed(() => {
+        return calculateAvgPrice(restaurantForm.value.menus);
+      });
+
+      const myLikedRestaurants = computed(() => {
+        const liked = restaurants.value.filter((r) =>
+          userLikes.value.has(r.id)
+        );
+
+        // NOTE: restaurant objects lack the user's liked-at timestamp (likes are stored
+        // as an ID Set), so sorting by like time would need an API change; list order for now.
+        return liked;
+      });
+
+      const myReviews = computed(() => {
+        if (!currentUser.value.email) return [];
+
+        const reviewsByUser = allReviews.value
+          .filter(
+            (r) => String(r.user_email) === String(currentUser.value.email)
+          )
+          .sort((a, b) => {
+            const timeA = new Date(b.updated_at || b.created_at).getTime();
+            const timeB = new Date(a.updated_at || a.created_at).getTime();
+            return timeA - timeB;
+          });
+
+        return reviewsByUser.map((review) => {
+          const restaurant = restaurants.value.find(
+            (r) => r.id === review.restaurant_id
+          );
+
+          const restInfo = restaurant || {
+            name: "삭제된 식당",
+            category: "N/A",
+            rate: 0,
+            like_count: 0,
+            price: 0,
+          };
+
+          return {
+            restaurant_id: restInfo.id,
+            name: restInfo.name,
+            category: restInfo.category,
+            like_count: restInfo.like_count,
+            rate: restInfo.rate, // restaurant average rating
+
+            id: review.id,
+            review_rate: review.rate, // my own rating for this restaurant
+            comment: review.comment,
+            updated_at: review.updated_at || review.created_at,
+          };
+        });
+      });
+
+      const isMobile = computed(() => {
+        return windowWidth.value < 768;
+      });
+
+      // --- Internal Helpers (Data Sync) ---
+      const updateReviewAndRestaurantState = (
+        restId,
+        newReview = null,
+        deletedReviewId = null
+      ) => {
+        const rest = restaurants.value.find((r) => r.id === restId);
+        if (!rest) return;
+
+        if (newReview) {
+          const index = allReviews.value.findIndex(
+            (r) => r.id === newReview.id
+          );
+          if (index !== -1) {
+            allReviews.value.splice(index, 1, newReview);
+          } else {
+            allReviews.value.unshift(newReview);
+          }
+        } else if (deletedReviewId) {
+          const index = allReviews.value.findIndex(
+            (r) => r.id === deletedReviewId
+          );
+          if (index !== -1) {
+            allReviews.value.splice(index, 1);
+          }
+        }
+
+        const filteredReviews = allReviews.value.filter(
+          (r) => String(r.restaurant_id) === String(restId)
+        );
+        const count = filteredReviews.length;
+        const sum = filteredReviews.reduce(
+          (acc, curr) => acc + Number(curr.rate),
+          0
+        );
+        const avg = count > 0 ? parseFloat((sum / count).toFixed(1)) : 0;
+
+        rest.review_count = count;
+        rest.rate = avg;
+        rest.latestReview = filteredReviews[0]?.comment || null;
+        rest.latestReviewRate = filteredReviews[0]?.rate || null;
+
+        updateCurrentModalReviews(restId);
+        updateReviewFilterCache(
+          restId,
+          newReview ? newReview.user_email : currentUser.value.email,
+          deletedReviewId
+        );
+      };
+
+      const updateReviewFilterCache = (restId, userEmail, deletedReviewId) => {
+        if (userEmail === currentUser.value.email) {
+          if (!deletedReviewId) {
+            myReviewedRestaurantIds.value.add(restId);
+          } else {
+            const remaining = allReviews.value.some(
+              (r) =>
+                String(r.restaurant_id) === String(restId) &&
+                String(r.user_email) === String(userEmail)
+            );
+            if (!remaining) {
+              myReviewedRestaurantIds.value.delete(restId);
+            }
+          }
+        }
+      };
+
+      const updateRestaurantLocalState = (serverData, isEdit) => {
+        const existingRest = isEdit
+          ? restaurants.value.find((r) => r.id === serverData.id)
+          : null;
+
+        const newRestaurant = {
+          id: serverData.id,
+          name: restaurantForm.value.name,
+          category: restaurantForm.value.category,
+          tags: restaurantForm.value.tags,
+          signature_menu: serverData.signature_menu, // use the signature menu name computed by the server
+          price: serverData.price, // use the average price computed by the server
+          rate: existingRest ? existingRest.rate : 0,
+          like_count: existingRest ? existingRest.like_count : 0,
+          review_count: existingRest ? existingRest.review_count : 0,
+          // enabled, created_at, updated_at are managed by the server
+        };
+
+        if (isEdit) {
+          const index = restaurants.value.findIndex(
+            (r) => r.id === serverData.id
+          );
+          if (index !== -1) {
+            const currentRest = restaurants.value[index];
+            restaurants.value.splice(index, 1, {
+              ...currentRest,
+              ...newRestaurant,
+            });
+            selectedRestaurant.value = restaurants.value[index];
+          }
+        } else {
+          restaurants.value.unshift(newRestaurant);
+          selectedRestaurant.value = newRestaurant;
+        }
+      };
+
+      // -------------------------------
+
+      // --- Methods ---
+      const showAlert = (message, title = "알림") => {
+        return new Promise((resolve) => {
+          alertState.value = {
+            visible: true,
+            type: "alert",
+            title,
+            message,
+            resolve,
+          };
+        });
+      };
+      const showConfirm = (message, title = "확인") => {
+        return new Promise((resolve) => {
+          alertState.value = {
+            visible: true,
+            type: "confirm",
+            title,
+            message,
+            resolve,
+          };
+        });
+      };
+      const onAlertConfirm = () => {
+        if (alertState.value.resolve) alertState.value.resolve(true);
+        alertState.value.visible = false;
+      };
+      const onAlertCancel = () => {
+        if (alertState.value.resolve) alertState.value.resolve(false);
+        alertState.value.visible = false;
+      };
+
+      const startLoadingAnimation = (intervalTime = 5000) => {
+        if (loadingInterval.value) return;
+
+        const phraseLength = LOADING_PHRASES.length;
+
+        loadingText.value = LOADING_PHRASES[0];
+
+        loadingInterval.value = setInterval(() => {
+          let newIndex;
+          do {
+            newIndex = Math.floor(Math.random() * phraseLength);
+          } while (newIndex === currentPhraseIndex.value);
+
+          currentPhraseIndex.value = newIndex;
+          loadingText.value = LOADING_PHRASES[newIndex];
+        }, intervalTime);
+      };
+
+      const stopLoadingAnimation = () => {
+        if (loadingInterval.value) {
+          clearInterval(loadingInterval.value);
+          loadingInterval.value = null;
+        }
+      };
+
+      const loadData = (callback) => {
+        isLoading.value = true;
+        startLoadingAnimation(3000);
+
+        const userPromise = new Promise((resolve) => {
+          google.script.run
+            .withSuccessHandler((res) => {
+              console.log("API Response [apiGetCurrentUser]:", res);
+              if (res && res.success) {
+                currentUser.value = res.data.email
+                  ? res.data
+                  : { email: "", profileUrl: "", isAdmin: false };
+                // /admin opened directly by a non-admin: back to the default view
+                if (currentTab.value === "admin" && !currentUser.value.isAdmin) {
+                  history.replaceState(null, "", "/");
+                  currentTab.value = "list";
+                }
+              } else {
+                currentUser.value = {
+                  email: "",
+                  profileUrl: "",
+                  isAdmin: false,
+                };
+              }
+              resolve();
+            })
+            .apiGetCurrentUser();
+        });
+
+        const mainDataPromise = new Promise((resolve) => {
+          google.script.run
+            .withSuccessHandler((res) => {
+              console.log("API Response [apiGetRestaurants]:", res);
+              if (res && res.success) {
+                restaurants.value = res.data;
+                resolve(true);
+              } else {
+                showAlert(
+                  "식당 리스트 로드 실패: " +
+                    (res?.message || "알 수 없는 오류")
+                );
+                resolve(false);
+              }
+            })
+            .apiGetRestaurants();
+        });
+
+        const reviewDataPromise = new Promise((resolve) => {
+          google.script.run
+            .withSuccessHandler((res) => {
+              console.log("API Response [apiGetAllReviews]:", res);
+              if (res && res.success) {
+                allReviews.value = res.data.reviews;
+                resolve(true);
+              } else {
+                resolve(false);
+              }
+            })
+            .apiGetAllReviews();
+        });
+
+        const likesPromise = new Promise((resolve) => {
+          google.script.run
+            .withSuccessHandler((res) => {
+              console.log("API Response [apiGetUserLikes]:", res);
+              if (res && res.success) {
+                userLikes.value = new Set(res.data);
+              }
+              resolve();
+            })
+            .apiGetUserLikes();
+        });
+
+        const menuDataPromise = new Promise((resolve) => {
+          google.script.run
+            .withSuccessHandler((res) => {
+              console.log("API Response [apiGetAllMenus]:", res);
+              if (res && res.success) {
+                const map = {};
+                res.data.forEach((m) => {
+                  if (!map[m.restaurant_id]) map[m.restaurant_id] = [];
+                  map[m.restaurant_id].push(m);
+                });
+                menuMap.value = map;
+              }
+              resolve();
+            })
+            .apiGetAllMenus();
+        });
+
+        const allUsersPromise = new Promise((resolve) => {
+          google.script.run
+            .withSuccessHandler((res) => {
+              console.log("API Response [apiGetAllUsers]:", res);
+              if (res && res.success) {
+                allUsers.value = res.data;
+              } else {
+                console.warn(
+                  "사용자 전체 목록 로드 실패 (권한 문제일 수 있음):",
+                  res?.message
+                );
+              }
+              resolve();
+            })
+            .apiGetAllUsers();
+        });
+
+        const excludedEmailsPromise = new Promise((resolve) => {
+          google.script.run
+            .withSuccessHandler((res) => {
+              if (res && res.success) {
+                excludedEmailsList.value = res.data;
+              }
+              resolve();
+            })
+            .apiGetExcludedEmails();
+        });
+
+        const tutorialPromise = new Promise((resolve) => {
+          google.script.run
+            .withSuccessHandler((res) => resolve(res && res.success ? res.data : []))
+            .withFailureHandler(() => resolve([]))
+            .apiGetMyTutorials();
+        });
+
+        Promise.all([
+          userPromise,
+          mainDataPromise,
+          reviewDataPromise,
+          likesPromise,
+          menuDataPromise,
+          allUsersPromise,
+          excludedEmailsPromise,
+          tutorialPromise
+        ]).then(([u, m, r, l, mu, au, ex, dismissedTutorials]) => {
+          if (currentUser.value.email && !dismissedTutorials.includes(TUTORIAL_KEY)) {
+            tutorialVisible.value = true;
+          }
+          // Must run after BOTH user and review responses; computing it inside the
+          // review handler races with apiGetCurrentUser and can produce an empty set
+          const userEmail = currentUser.value.email;
+          const reviewedIds = new Set();
+          if (userEmail) {
+            allReviews.value.forEach((review) => {
+              if (String(review.user_email) === String(userEmail)) {
+                reviewedIds.add(review.restaurant_id);
+              }
+            });
+          }
+          myReviewedRestaurantIds.value = reviewedIds;
+
+          if (allUsers.value.length > 0) {
+            const initialSelected = allUsers.value
+              .filter(u => !excludedEmailsList.value.includes(u.email))
+              .map(u => u.email);
+            selectedUserEmails.value = new Set(initialSelected);
+          }
+
+          stopLoadingAnimation();
+          isLoading.value = false;
+
+          if (m && r) {
+            mergeReviewsToRestaurants();
+            if (modalOpen.value && selectedRestaurant.value.id) {
+              const updated = restaurants.value.find(
+                (r) => r.id === selectedRestaurant.value.id
+              );
+              if (
+                updated &&
+                (modalMode.value === "view" || modalMode.value === "readonly")
+              )
+                selectedRestaurant.value = updated;
+            }
+            if (callback && typeof callback === "function") callback();
+          }
+        });
+      };
+
+      const mergeReviewsToRestaurants = () => {
+        if (restaurants.value.length === 0) return;
+
+        restaurants.value.forEach((rest) => {
+          const myReviews = allReviews.value.filter(
+            (r) => String(r.restaurant_id) === String(rest.id)
+          );
+          rest.review_count = myReviews.length;
+          if (myReviews.length > 0) {
+            // Reviews are assumed pre-sorted by created_at, so [0] is the latest
+            rest.latestReview = myReviews[0].comment;
+            rest.latestReviewRate = myReviews[0].rate;
+          } else {
+            rest.latestReview = null;
+            rest.latestReviewRate = null;
+          }
+        });
+      };
+
+      // Like Logic
+      const isLiked = (restId) => userLikes.value.has(restId);
+      const toggleLikeFilter = () =>
+        (showLikeFilter.value = !showLikeFilter.value);
+      const toggleLike = (rest) => {
+        if (!currentUser.value.email) {
+          showAlert("로그인이 필요합니다.");
+          return;
+        }
+
+        const wasLiked = userLikes.value.has(rest.id);
+        if (wasLiked) {
+          userLikes.value.delete(rest.id);
+          rest.like_count = Math.max(0, (rest.like_count || 0) - 1);
+        } else {
+          userLikes.value.add(rest.id);
+          rest.like_count = (rest.like_count || 0) + 1;
+        }
+        bumpMyHofStats({ like: wasLiked ? -1 : 1 });
+
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (!res.success) {
+              if (wasLiked) {
+                userLikes.value.add(rest.id);
+                rest.like_count++;
+              } else {
+                userLikes.value.delete(rest.id);
+                rest.like_count--;
+              }
+              bumpMyHofStats({ like: wasLiked ? 1 : -1 });
+              showAlert("찜하기 실패", "처리 실패");
+            }
+          })
+          .apiToggleLike(rest.id);
+      };
+
+      const addLikedToWheel = () => {
+        const likedRests = restaurants.value.filter((r) =>
+          userLikes.value.has(r.id)
+        );
+        likedRests.forEach((t) => addToWheel(t));
+      };
+
+      // Modal Methods
+
+      const formatPrice = (price) => {
+        if (price === null || price === undefined || price === "")
+          return "가격 정보 없음";
+
+        const numPrice = Number(price);
+        if (isNaN(numPrice) || numPrice === 0) return "가격 정보 없음";
+
+        return `${numPrice.toLocaleString()}원`;
+      };
+
+      const addMenuInput = () => {
+        restaurantForm.value.menus.push({
+          name: "",
+          price: "",
+          is_signature: false,
+        });
+      };
+
+      const removeMenuInput = (index) => {
+        restaurantForm.value.menus.splice(index, 1);
+      };
+
+      const toggleMenuSignature = (index) => {
+        const menu = restaurantForm.value.menus[index];
+        if (menu) {
+          menu.is_signature = !menu.is_signature;
+        }
+      };
+
+      const cleanNumber = (value) => {
+        if (typeof value === "string") {
+          return value.replace(/[^0-9]/g, "");
+        }
+        return String(value);
+      };
+
+      const formatNumberWithCommas = (value) => {
+        const cleaned = cleanNumber(value);
+        if (!cleaned) return "";
+        return Number(cleaned).toLocaleString("ko-KR");
+      };
+
+      const calculateAvgPrice = (menus) => {
+        if (!menus || menus.length === 0) return 0;
+
+        const validPrices = menus
+          .map((m) => Number(m.price) || 0)
+          .filter((p) => p > 0);
+
+        if (validPrices.length === 0) return 0;
+
+        const sum = validPrices.reduce((total, price) => total + price, 0);
+        const avg = Math.round(sum / validPrices.length);
+
+        return avg;
+      };
+
+      const openModal = (restId) => {
+        modalMode.value = "view";
+
+        const rest = restaurants.value.find((r) => r.id === restId);
+
+        if (!rest) {
+          showAlert("식당 정보를 찾을 수 없습니다.");
+          return;
+        }
+
+        selectedRestaurant.value = rest;
+
+        const cachedMenus = menuMap.value[rest.id] || [];
+        cachedMenus.sort(
+          (a, b) => (b.is_signature === true) - (a.is_signature === true)
+        );
+        selectedRestaurant.value.menus = cachedMenus;
+
+        reviewForm.value = {
+          rate: 0,
+          user_name: "",
+          comment: "",
+          restaurant_id: rest.id,
+        };
+        modalOpen.value = true;
+        updateCurrentModalReviews(rest.id);
+        showKebabMenu.value = false;
+      };
+      const openReadOnlyModal = (restId) => {
+        modalMode.value = "readonly";
+
+        const rest = restaurants.value.find((r) => r.id === restId);
+
+        if (!rest) {
+          showAlert("식당 정보를 찾을 수 없습니다.");
+          return;
+        }
+
+        selectedRestaurant.value = rest;
+
+        const cachedMenus = menuMap.value[rest.id] || [];
+        cachedMenus.sort(
+          (a, b) => (b.is_signature === true) - (a.is_signature === true)
+        );
+        selectedRestaurant.value.menus = cachedMenus;
+
+        reviewForm.value = {
+          rate: 0,
+          user_name: "",
+          comment: "",
+          restaurant_id: rest.id,
+        };
+        modalOpen.value = true;
+        updateCurrentModalReviews(rest.id);
+        showKebabMenu.value = false;
+      };
+
+      const openAddRestaurantModal = () => {
+        modalMode.value = "create";
+        restaurantForm.value = {
+          id: "",
+          name: "",
+          category: "",
+          tags: [],
+          signature_menu: "",
+          price: "",
+          tagInput: "",
+          menus: [{ name: "", price: "", is_signature: false }],
+        };
+        duplicateList.value = [];
+        modalOpen.value = true;
+        showKebabMenu.value = false;
+      };
+
+      const startEditRestaurant = () => {
+        modalMode.value = "edit";
+        const r = selectedRestaurant.value;
+        const cachedMenus = menuMap.value[r.id] || [];
+
+        restaurantForm.value = {
+          id: r.id,
+          name: r.name,
+          category: r.category,
+          tags: JSON.parse(JSON.stringify(r.tags)),
+          signature_menu: r.signature_menu,
+          price: r.price,
+          tagInput: "",
+          menus: JSON.parse(JSON.stringify(cachedMenus)),
+        };
+
+        duplicateList.value = [];
+        showKebabMenu.value = false;
+      };
+
+      const closeModal = () => {
+        if (isSubmitting.value) return;
+        modalOpen.value = false;
+        cancelEditReview();
+        showCategoryDropdown.value = false;
+        showKebabMenu.value = false;
+      };
+      const handleCancel = () => {
+        if (isSubmitting.value) return;
+        if (modalMode.value === "edit") {
+          modalMode.value = "view";
+          duplicateList.value = [];
+        } else {
+          closeModal();
+        }
+      };
+      const openUserModal = () => {
+        showUserModal.value = true;
+      };
+      const closeUserModal = () => {
+        showUserModal.value = false;
+      };
+
+      const formatReviewComment = (comment) => {
+        if (!comment) return "";
+        // The result goes into v-html (stored XSS): escape every piece. URLs are matched on the
+        // raw text so an escaped quote (&quot;) never becomes part of a link.
+        const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+        const urlRegex =
+          /(\b(https?|ftp|file):\/\/[-A-Z0-9+&@#\/%?=~_|!:,.;]*[-A-Z0-9+&@#\/%=~_|])/gi;
+        const formatted = String(comment).replace(
+          new RegExp(urlRegex.source + "|[^]", "gi"),
+          (m) => {
+            if (m.length === 1) return escapeHtml(m);
+            const url = escapeHtml(m);
+            return '<a href="' + url + '" target="_blank" class="text-blue-500 hover:text-blue-700 hover:underline">' + url + "</a>";
+          }
+        );
+        return formatted.replace(/\n/g, "<br>");
+      };
+
+      const processTagInput = (e) => {
+        if (isComposing.value || !restaurantForm.value.tagInput.trim()) return;
+        if (e.key === "Enter" || e.key === " " || e.key === ",") {
+          e.preventDefault();
+          const val = restaurantForm.value.tagInput.trim();
+          if (val && !restaurantForm.value.tags.includes(val))
+            restaurantForm.value.tags.push(val);
+          restaurantForm.value.tagInput = "";
+        }
+      };
+      const handleCompositionStart = () => {
+        isComposing.value = true;
+      };
+      const handleCompositionEnd = () => {
+        isComposing.value = false;
+      };
+      const removeTag = (index) => {
+        restaurantForm.value.tags.splice(index, 1);
+      };
+      const openCategoryDropdown = () => {
+        showCategoryDropdown.value = true;
+        focusedCategoryIndex.value = -1;
+      };
+      const closeCategoryDropdown = () => {
+        setTimeout(() => {
+          showCategoryDropdown.value = false;
+          focusedCategoryIndex.value = -1;
+        }, 200);
+      };
+      const selectCategory = (cat) => {
+        restaurantForm.value.category = cat;
+        showCategoryDropdown.value = false;
+      };
+      const onCategoryKeydown = (e) => {
+        if (!showCategoryDropdown.value) {
+          if (e.key === "ArrowDown") openCategoryDropdown();
+          return;
+        }
+        const options = filteredCategoryOptions.value;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (focusedCategoryIndex.value < options.length - 1)
+            focusedCategoryIndex.value++;
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (focusedCategoryIndex.value > 0) focusedCategoryIndex.value--;
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          if (
+            focusedCategoryIndex.value >= 0 &&
+            focusedCategoryIndex.value < options.length
+          ) {
+            selectCategory(options[focusedCategoryIndex.value]);
+          } else if (options.length === 1) {
+            selectCategory(options[0]);
+          } else {
+            showCategoryDropdown.value = false;
+          }
+        } else if (e.key === "Escape") {
+          showCategoryDropdown.value = false;
+        }
+      };
+
+      watch(
+        () => restaurantForm.value.name,
+        (newName) => {
+          if (
+            !newName ||
+            (modalMode.value !== "create" && modalMode.value !== "edit")
+          ) {
+            duplicateList.value = [];
+            return;
+          }
+          const normalizedInput = newName.replace(/\s/g, "").toLowerCase();
+          const duplicates = restaurants.value.filter((r) => {
+            if (modalMode.value === "edit" && r.id === restaurantForm.value.id)
+              return false;
+            const normalizedTarget = r.name.replace(/\s/g, "").toLowerCase();
+            return normalizedTarget.includes(normalizedInput);
+          });
+          duplicateList.value = duplicates;
+        }
+      );
+
+      const saveRestaurant = async () => {
+        if (!restaurantForm.value.name) {
+          showAlert("상호명을 입력해주세요.");
+          return;
+        }
+        if (!restaurantForm.value.category) {
+          showAlert("카테고리를 입력하거나 선택해주세요.");
+          return;
+        }
+        if (duplicateList.value.length > 0) {
+          const confirmSave = await showConfirm(
+            `유사한 상호명이 ${duplicateList.value.length}개 존재합니다.\n그래도 저장하시겠습니까?`
+          );
+          if (!confirmSave) return;
+        }
+
+        isSubmitting.value = true;
+        const isEdit = modalMode.value === "edit";
+        const apiFunc = !isEdit ? "apiAddRestaurant" : "apiUpdateRestaurant";
+
+        console.log("DEBUG PAYLOAD [originMenus]:", restaurantForm.value.menus);
+
+        const cleanMenus = restaurantForm.value.menus
+          .filter((m) => m.name && m.name.trim() !== "")
+          .map((m) => ({
+            name: m.name.trim(),
+            price: Number(m.price) || 0,
+            is_signature: m.is_signature || false,
+          }));
+        console.log("DEBUG PAYLOAD [cleanMenus]:", cleanMenus);
+
+        const payload = { ...restaurantForm.value, menus: cleanMenus };
+
+        if (Object.prototype.hasOwnProperty.call(payload, "signature_menu")) {
+          delete payload.signature_menu;
+        }
+
+        console.log("DEBUG PAYLOAD [Full]:", payload);
+
+        // Optimistic HoF update: new restaurants count fully; edits only add newly inserted menu rows
+        const prevMenuCount = isEdit ? (menuMap.value[String(payload.id)] || []).length : 0;
+        const hofDelta = isEdit
+          ? { menu: Math.max(0, cleanMenus.length - prevMenuCount) }
+          : { restaurant: 1, menu: cleanMenus.length };
+        bumpMyHofStats(hofDelta);
+
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res.success && res.data) {
+              refreshHallOfFame();
+              const updatedMenus = cleanMenus.map((m) => ({
+                restaurant_id: String(res.data.id),
+                name: m.name,
+                price: m.price,
+                is_signature: m.is_signature,
+              }));
+              menuMap.value[String(res.data.id)] = updatedMenus;
+
+              updateRestaurantLocalState(res.data, isEdit);
+
+              isSubmitting.value = false;
+
+              if (isEdit) {
+                modalMode.value = "view";
+              } else {
+                modalMode.value = "view";
+                reviewForm.value = {
+                  rate: 0,
+                  user_name: "",
+                  comment: "",
+                  restaurant_id: selectedRestaurant.value.id,
+                };
+                updateCurrentModalReviews(selectedRestaurant.value.id);
+              }
+            } else {
+              bumpMyHofStats({ restaurant: -(hofDelta.restaurant || 0), menu: -(hofDelta.menu || 0) });
+              isSubmitting.value = false;
+              showAlert("식당 정보 저장에 실패했습니다.", "처리 실패");
+            }
+          })
+          [apiFunc](payload);
+      };
+
+      const deleteRestaurant = async () => {
+        const confirmed = await showConfirm(
+          "정말 이 식당 정보를 삭제하시겠습니까?"
+        );
+        if (!confirmed) return;
+
+        isSubmitting.value = true;
+        const idToDelete =
+          modalMode.value === "edit"
+            ? restaurantForm.value.id
+            : selectedRestaurant.value.id;
+
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res.success) {
+              const index = restaurants.value.findIndex(
+                (r) => r.id === idToDelete
+              );
+              if (index !== -1) {
+                restaurants.value.splice(index, 1);
+              }
+              delete menuMap.value[idToDelete];
+
+              // Creator is unknown client-side; let the server recompute
+              refreshHallOfFame();
+
+              isSubmitting.value = false;
+              closeModal();
+            } else {
+              isSubmitting.value = false;
+              showAlert("식당 삭제에 실패했습니다.", "처리 실패");
+            }
+          })
+          .apiDeleteRestaurant(idToDelete);
+      };
+
+      const updateCurrentModalReviews = (restId) => {
+        try {
+          let filtered = allReviews.value.filter(
+            (r) => String(r.restaurant_id) === String(restId)
+          );
+          filtered.sort((a, b) => {
+            const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
+            const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
+            if (timeA !== timeB) return timeB - timeA;
+            const idA = String(a.id || ""),
+              idB = String(b.id || "");
+            return idB.localeCompare(idA, undefined, { numeric: true });
+          });
+          reviews.value = filtered;
+        } catch (e) {
+          reviews.value = allReviews.value.filter(
+            (r) => String(r.restaurant_id) === String(restId)
+          );
+        }
+      };
+
+      const submitReview = async () => {
+        if (!reviewForm.value.rate || reviewForm.value.rate < 1) {
+          showAlert("별점을 선택해주세요.");
+          return;
+        }
+        if (!reviewForm.value.user_name) {
+          showAlert("작성자를 입력해주세요.");
+          return;
+        }
+        if (!reviewForm.value.comment) {
+          showAlert("내용을 입력해주세요.");
+          return;
+        }
+        isSubmitting.value = true;
+
+        bumpMyHofStats({ review: 1, rateDelta: reviewForm.value.rate });
+        const submittedRate = reviewForm.value.rate;
+
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res.success && res.data) {
+              refreshHallOfFame();
+              const newReviewData = {
+                id: res.data.id,
+                restaurant_id: selectedRestaurant.value.id,
+                rate: reviewForm.value.rate,
+                comment: reviewForm.value.comment,
+                user_name: reviewForm.value.user_name,
+                user_email: currentUser.value.email,
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              };
+
+              updateReviewAndRestaurantState(
+                selectedRestaurant.value.id,
+                newReviewData
+              );
+
+              reviewForm.value = {
+                rate: 0,
+                user_name: "",
+                comment: "",
+                restaurant_id: selectedRestaurant.value.id,
+              };
+              highlightReviewId.value = newReviewData.id;
+              setTimeout(() => {
+                highlightReviewId.value = null;
+              }, 2000);
+              isSubmitting.value = false;
+            } else {
+              bumpMyHofStats({ review: -1, rateDelta: -submittedRate });
+              isSubmitting.value = false;
+              showAlert("리뷰 등록에 실패했습니다.", "처리 실패");
+            }
+          })
+          .apiAddReview(reviewForm.value);
+      };
+
+      const deleteReview = async (reviewId) => {
+        const confirmed = await showConfirm("정말 이 리뷰를 삭제하시겠습니까?");
+        if (!confirmed) return;
+        isSubmitting.value = true;
+
+        // Admins can delete others' reviews; only patch HoF when it's my own
+        const targetReview = reviews.value.find((r) => r.id === reviewId);
+        const isMyReview = targetReview &&
+          String(targetReview.user_email) === String(currentUser.value.email);
+        if (isMyReview) {
+          bumpMyHofStats({ review: -1, rateDelta: -(Number(targetReview.rate) || 0) });
+        }
+
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res.success) {
+              refreshHallOfFame();
+              updateReviewAndRestaurantState(
+                selectedRestaurant.value.id,
+                null,
+                reviewId
+              );
+
+              isSubmitting.value = false;
+            } else {
+              if (isMyReview) {
+                bumpMyHofStats({ review: 1, rateDelta: Number(targetReview.rate) || 0 });
+              }
+              isSubmitting.value = false;
+              showAlert("리뷰 삭제에 실패했습니다.", "처리 실패");
+            }
+          })
+          .apiDeleteReview(reviewId);
+      };
+
+      const startEditReview = (review) => {
+        editingReviewId.value = review.id;
+        editForm.value = {
+          id: review.id,
+          rate: review.rate,
+          comment: review.comment,
+        };
+      };
+      const cancelEditReview = () => {
+        editingReviewId.value = null;
+        editForm.value = { id: "", rate: 0, comment: "" };
+      };
+      const saveEditReview = async () => {
+        if (!editForm.value.comment) {
+          showAlert("코멘트를 입력해주세요.");
+          return;
+        }
+        isReviewSubmitting.value = true;
+
+        const prevRate = Number(reviews.value.find((r) => r.id === editForm.value.id)?.rate) || 0;
+        const editRateDelta = (Number(editForm.value.rate) || 0) - prevRate;
+        bumpMyHofStats({ rateDelta: editRateDelta });
+
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res.success) {
+              refreshHallOfFame();
+              const editedReview = {
+                id: editForm.value.id,
+                restaurant_id: selectedRestaurant.value.id,
+                rate: editForm.value.rate,
+                comment: editForm.value.comment,
+                user_name:
+                  reviews.value.find((r) => r.id === editForm.value.id)
+                    ?.user_name || "",
+                user_email: currentUser.value.email,
+                created_at:
+                  reviews.value.find((r) => r.id === editForm.value.id)
+                    ?.created_at || new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              };
+
+              updateReviewAndRestaurantState(
+                selectedRestaurant.value.id,
+                editedReview
+              );
+
+              cancelEditReview();
+              highlightReviewId.value = editedReview.id;
+              setTimeout(() => {
+                highlightReviewId.value = null;
+              }, 2000);
+              isReviewSubmitting.value = false;
+            } else {
+              bumpMyHofStats({ rateDelta: -editRateDelta });
+              isReviewSubmitting.value = false;
+              showAlert("리뷰 수정에 실패했습니다.", "처리 실패");
+            }
+          })
+          .apiUpdateReview(editForm.value);
+      };
+
+      // Editing a review: only the author may edit, regardless of admin status
+      const canEditReview = (review) => {
+        return (
+          !!currentUser.value.email &&
+          String(review.user_email) === String(currentUser.value.email)
+        );
+      };
+
+      // Deleting a review: authors can delete their own; admins can delete any
+      const canDeleteReview = (review) => {
+        if (currentUser.value.isAdmin) return true;
+        return canEditReview(review);
+      };
+
+      const updateTooltip = (e, rest) => {
+        if (windowWidth.value < 768) return;
+        let x = e.clientX + 10;
+        let y = e.clientY + 10;
+        if (x + 250 > window.innerWidth) x = e.clientX - 250;
+        if (y + 150 > window.innerHeight) y = e.clientY - 150;
+        tooltipData.value = rest;
+        tooltipVisible.value = true;
+        tooltipPos.value = { x: x, y: y };
+      };
+      const hideTooltip = () => (tooltipVisible.value = false);
+      const toggleFilter = () => (isFilterOpen.value = !isFilterOpen.value);
+      const toggleFilterItem = (type, value) => {
+        const idx = filters.value[type].indexOf(value);
+        if (idx === -1) filters.value[type].push(value);
+        else filters.value[type].splice(idx, 1);
+        currentPage.value = 1;
+      };
+
+      const getFormattedMenuString = (menus) => {
+        if (!menus || menus.length === 0) return "메뉴 정보 없음";
+
+        const sorted = [...menus].sort(
+          (a, b) => b.is_signature - a.is_signature
+        );
+
+        return sorted
+          .slice(0, 3)
+          .map((m) => `${m.name} (${formatPrice(m.price)})`)
+          .join(", ");
+      };
+
+      const setSort = (field) => {
+        if (sort.value.field === field) {
+          if (sort.value.order === "desc") sort.value.order = "asc";
+          else if (sort.value.order === "asc") sort.value.order = null;
+          else sort.value.order = "desc";
+        } else {
+          sort.value.field = field;
+          sort.value.order = "desc";
+        }
+      };
+      const setSortOrder = () => {
+        if (!sort.value.field || sort.value.order === null) {
+          sort.value.field = "name";
+          sort.value.order = "desc";
+        } else if (sort.value.order === "desc") {
+          sort.value.order = "asc";
+        } else {
+          sort.value.order = "desc";
+        }
+      };
+      const getSortIcon = (field) => {
+        if (sort.value.field !== field || !sort.value.order)
+          return "ph ph-arrows-down-up text-gray-400";
+        return sort.value.order === "desc"
+          ? "ph ph-caret-down"
+          : "ph ph-caret-up";
+      };
+
+      const toggleSortDropdown = () => {
+        sortDropdownOpen.value = !sortDropdownOpen.value;
+      };
+      const togglePageSizeDropdown = () => {
+        pageSizeDropdownOpen.value = !pageSizeDropdownOpen.value;
+      };
+
+      const addCategoryToWheel = (val) => {
+        let toAdd = [];
+        if (val === "밖밥파") {
+          toAdd = restaurants.value.filter((rest) => {
+            const isDelivery =
+              (rest.category && rest.category === "배달") ||
+              (rest.tags && rest.tags.some((t) => t.includes("배달")));
+            return !isDelivery;
+          });
+        } else {
+          toAdd = restaurants.value.filter(
+            (r) => r.category === val || (r.tags && r.tags.includes(val))
+          );
+        }
+        toAdd.forEach((t) => addToWheel(t));
+      };
+      const addAllToWheel = () =>
+        restaurants.value.forEach((t) => addToWheel(t));
+      const addToWheel = (item) => {
+        if (!wheelItems.value.find((w) => w.id === item.id)) {
+          wheelItems.value.push(item);
+          wheelSearch.value = "";
+          drawWheel();
+        }
+      };
+      const removeFromWheel = (index) => {
+        wheelItems.value.splice(index, 1);
+        drawWheel();
+      };
+      const clearWheel = () => {
+        wheelItems.value = [];
+        drawWheel();
+      };
+      const resetWheel = () => {
+        winner.value = null;
+        wheelRotation = 0;
+        pinAngle = 0;
+        drawWheel();
+      };
+
+      const drawWheel = () => {
+        const canvas = document.getElementById("wheelCanvas");
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const width = canvas.width,
+          height = canvas.height;
+        const verticalOffset = 20;
+        const radius = width / 2 - 30;
+        const centerX = width / 2,
+          centerY = height / 2 + verticalOffset;
+        ctx.clearRect(0, 0, width, height);
+        if (wheelItems.value.length === 0) {
+          ctx.fillStyle = "#f3f4f6";
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.fillStyle = "#9ca3af";
+          ctx.font = "20px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("후보 리스트를 추가하세요", centerX, centerY);
+          return;
+        }
+        const step = (2 * Math.PI) / wheelItems.value.length;
+        const colors = [
+          "#fca5a5",
+          "#fdba74",
+          "#fcd34d",
+          "#86efac",
+          "#93c5fd",
+          "#c4b5fd",
+          "#f9a8d4",
+        ];
+        ctx.save();
+        ctx.translate(centerX, centerY);
+        ctx.rotate(wheelRotation);
+        for (let i = 0; i < wheelItems.value.length; i++) {
+          const angle = i * step;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, radius, angle, angle + step);
+          ctx.fillStyle = colors[i % colors.length];
+          ctx.fill();
+          ctx.stroke();
+          ctx.save();
+          ctx.rotate(angle);
+          ctx.beginPath();
+          ctx.arc(radius, 0, 3, 0, 2 * Math.PI);
+          ctx.fillStyle = "white";
+          ctx.fill();
+          ctx.strokeStyle = "#d1d5db";
+          ctx.stroke();
+          ctx.restore();
+          ctx.save();
+          ctx.rotate(angle + step / 2);
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#374151";
+          ctx.font = "bold 14px sans-serif";
+          ctx.fillText(wheelItems.value[i].name, radius - 20, 5);
+          ctx.restore();
+        }
+        ctx.restore();
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, 5, 0, 2 * Math.PI);
+        ctx.fillStyle = "#6b7280";
+        ctx.fill();
+        ctx.save();
+        ctx.translate(centerX, 5 + verticalOffset);
+        ctx.rotate(pinAngle);
+        ctx.beginPath();
+        ctx.arc(0, 0, 8, Math.PI, 0);
+        ctx.lineTo(0, 30);
+        ctx.lineTo(-8, 0);
+        ctx.closePath();
+        ctx.fillStyle = "#dc2626";
+        ctx.fill();
+        ctx.strokeStyle = "#991b1b";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, 2 * Math.PI);
+        ctx.fillStyle = "#fca5a5";
+        ctx.fill();
+        ctx.restore();
+      };
+
+      const spinWheel = () => {
+        if (isSpinning.value || wheelItems.value.length === 0) return;
+        isSpinning.value = true;
+        winner.value = null;
+        wheelVelocity = 0.4 + Math.random() * 0.1;
+        const segAngle = (2 * Math.PI) / wheelItems.value.length;
+        const pointerAngle = 1.5 * Math.PI;
+        prevIndex = 0;
+        const animate = () => {
+          wheelVelocity *= 0.99;
+          wheelRotation += wheelVelocity;
+          const normalizedRot = wheelRotation % (2 * Math.PI);
+          const currentRelativeAngle =
+            (pointerAngle - normalizedRot + 2 * Math.PI) % (2 * Math.PI);
+          const currentIndex = Math.floor(currentRelativeAngle / segAngle);
+          if (currentIndex !== prevIndex) {
+            pinVelocity -= pinKick;
+          }
+          prevIndex = currentIndex;
+          pinVelocity += (0 - pinAngle) * pinSpring;
+          pinVelocity *= pinDamping;
+          pinAngle += pinVelocity;
+          pinAngle = Math.max(-Math.PI / 18, Math.min(Math.PI / 3, pinAngle));
+          drawWheel();
+          if (wheelVelocity < 0.002) {
+            isSpinning.value = false;
+            cancelAnimationFrame(animationId);
+            calculateWinner();
+            pinAngle = 0;
+            drawWheel();
+          } else {
+            animationId = requestAnimationFrame(animate);
+          }
+        };
+        animate();
+      };
+      const calculateWinner = () => {
+        const normRot = wheelRotation % (2 * Math.PI);
+        const segAngle = (2 * Math.PI) / wheelItems.value.length;
+        let ptrAngle = 1.5 * Math.PI - normRot;
+        if (ptrAngle < 0) ptrAngle += 2 * Math.PI;
+        winner.value =
+          wheelItems.value[
+            Math.floor(ptrAngle / segAngle) % wheelItems.value.length
+          ];
+      };
+
+      const formatDate = (dateStr) => {
+        if (!dateStr) return "";
+        const d = new Date(dateStr);
+        return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`;
+      };
+      const updateWidth = () => (windowWidth.value = window.innerWidth);
+
+      const toggleKebabMenu = () => {
+        showKebabMenu.value = !showKebabMenu.value;
+      };
+
+      // --- Lunch Mate Methods ---
+      const toggleUserSelection = (user) => {
+        if (selectedUserEmails.value.has(user.email)) {
+          selectedUserEmails.value.delete(user.email);
+        } else {
+          selectedUserEmails.value.add(user.email);
+        }
+      };
+      
+      const toggleAllInDept = (deptName, userList) => {
+        const allSelected = userList.every(u => selectedUserEmails.value.has(u.email));
+        userList.forEach(u => {
+          if (allSelected) selectedUserEmails.value.delete(u.email);
+          else selectedUserEmails.value.add(u.email);
+        });
+      };
+
+      const deptSelectState = (userList) => {
+        if (!userList.length) return 'none';
+        const selectedCount = userList.filter(u => selectedUserEmails.value.has(u.email)).length;
+        if (selectedCount === 0) return 'none';
+        return selectedCount === userList.length ? 'all' : 'some';
+      };
+
+      const checkStateIcon = (state) =>
+        state === 'all' ? 'ph-fill ph-check-square text-orange-500 hover:text-orange-600'
+          : state === 'some' ? 'ph-fill ph-minus-square text-orange-500 hover:text-orange-600'
+          : 'ph ph-square text-gray-400 hover:text-gray-500';
+
+      const allSelectState = computed(() => deptSelectState(allUsers.value));
+
+      const toggleAllUsers = () => {
+        if (allSelectState.value === 'all') {
+          allUsers.value.forEach(u => selectedUserEmails.value.delete(u.email));
+        } else {
+          allUsers.value.forEach(u => selectedUserEmails.value.add(u.email));
+        }
+      };
+
+      // --- Hall of Fame ---
+      const hallOfFame = ref(null);
+      const isHofLoading = ref(false);
+
+      const loadHallOfFame = () => {
+        if (hallOfFame.value || isHofLoading.value) return;
+        isHofLoading.value = true;
+        // Prefetched at app entry; failures stay silent unless the tab is visible (tab entry retries)
+        const onFail = (message) => {
+          isHofLoading.value = false;
+          if (currentTab.value === "halloffame") {
+            showAlert("명예의 전당 데이터를 불러오지 못했습니다.", "오류");
+          } else {
+            console.warn("apiGetHallOfFame failed:", message);
+          }
+        };
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res && res.success) {
+              isHofLoading.value = false;
+              hallOfFame.value = res.data;
+            } else {
+              onFail(res?.message);
+            }
+          })
+          .withFailureHandler((err) => onFail(err))
+          .apiGetHallOfFame();
+      };
+
+      const getTierByReviewCount = (count) =>
+        RANK_TIERS.slice().reverse().find((t) => count >= t.min) || RANK_TIERS[0];
+
+      const hofUsers = computed(() => {
+        if (!hallOfFame.value) return [];
+        const userMap = {};
+        allUsers.value.forEach(u => { userMap[String(u.email).toLowerCase()] = u; });
+        const myEmail = currentUser.value.email ? String(currentUser.value.email).toLowerCase() : '';
+        // The server attaches name/department for anyone in users (any status, guests included);
+        // the user list is only a fallback, and authors unknown to both are left out.
+        return hallOfFame.value.users
+          .map(u => {
+            const info = userMap[u.email];
+            const name = u.name || (info && info.name);
+            if (!name) return null;
+            return {
+              ...u,
+              name,
+              department: u.department || (info && info.department),
+              thumbnailPhotoUrl: u.thumbnailPhotoUrl || (info && info.thumbnailPhotoUrl) || '',
+              isMe: myEmail !== '' && u.email === myEmail,
+              tier: getTierByReviewCount(u.reviewCount),
+            };
+          })
+          .filter(Boolean);
+      });
+
+      const hofPodium = computed(() => hofUsers.value.slice(0, 3));
+
+      const hofTopBy = (key) =>
+        hofUsers.value
+          .filter(u => u[key] > 0)
+          .sort((a, b) => (b[key] - a[key]) || (b.score - a.score))
+          .slice(0, 3);
+
+      const hofCategoryBoards = computed(() => [
+        { title: '식당왕', icon: 'ph-fill ph-storefront', color: 'text-orange-500', unit: '곳', key: 'restaurantCount', items: hofTopBy('restaurantCount') },
+        { title: '메뉴왕', icon: 'ph-fill ph-fork-knife', color: 'text-emerald-500', unit: '개', key: 'menuCount', items: hofTopBy('menuCount') },
+        { title: '리뷰왕', icon: 'ph-fill ph-chat-circle-text', color: 'text-blue-500', unit: '개', key: 'reviewCount', items: hofTopBy('reviewCount') },
+        { title: '찜꾸러기', icon: 'ph-fill ph-heart', color: 'text-rose-500', unit: '개', key: 'likeCount', items: hofTopBy('likeCount') },
+      ]);
+
+      const hofReviewerBoards = computed(() => {
+        const eligible = hofUsers.value.filter(u => u.reviewCount >= 3 && u.avgRateGiven !== null);
+        const harsh = [...eligible].sort((a, b) => (a.avgRateGiven - b.avgRateGiven) || (b.reviewCount - a.reviewCount)).slice(0, 3);
+        const generous = [...eligible].sort((a, b) => (b.avgRateGiven - a.avgRateGiven) || (b.reviewCount - a.reviewCount)).slice(0, 3);
+        return [
+          { title: '엄격 비평가', desc: '남긴 리뷰의 평균 별점이 가장 낮아요', emoji: '🧐', items: harsh },
+          { title: '천사 리뷰어', desc: '남긴 리뷰의 평균 별점이 가장 높아요', emoji: '👼🏻', items: generous },
+        ];
+      });
+
+      // Optimistic patch of my own contribution counters; exact stats reconcile via refreshHallOfFame
+      const bumpMyHofStats = (delta) => {
+        if (!hallOfFame.value || !currentUser.value.email) return;
+        const myEmail = String(currentUser.value.email).toLowerCase();
+        let u = hallOfFame.value.users.find(x => x.email === myEmail);
+        if (!u) {
+          u = { email: myEmail, restaurantCount: 0, menuCount: 0, reviewCount: 0, likeCount: 0, avgRateGiven: null, score: 0 };
+          hallOfFame.value.users.push(u);
+        }
+        const ratingSum = (u.avgRateGiven || 0) * u.reviewCount + (delta.rateDelta || 0);
+        u.restaurantCount = Math.max(0, u.restaurantCount + (delta.restaurant || 0));
+        u.menuCount = Math.max(0, u.menuCount + (delta.menu || 0));
+        u.reviewCount = Math.max(0, u.reviewCount + (delta.review || 0));
+        u.likeCount = Math.max(0, u.likeCount + (delta.like || 0));
+        u.avgRateGiven = u.reviewCount > 0 ? ratingSum / u.reviewCount : null;
+        u.score = u.restaurantCount * 10 + u.reviewCount * 5 + u.menuCount * 2 + u.likeCount * 0.5;
+        hallOfFame.value.users.sort((a, b) =>
+          (b.score - a.score) ||
+          (b.restaurantCount - a.restaurantCount) ||
+          (b.reviewCount - a.reviewCount) ||
+          a.email.localeCompare(b.email)
+        );
+      };
+
+      // --- New-feature tutorial ---
+      const TUTORIAL_KEY = "halloffame_v140";
+      const tutorialVisible = ref(false);
+      const tutorialDontShowAgain = ref(false);
+
+      const closeTutorial = () => {
+        tutorialVisible.value = false;
+        if (tutorialDontShowAgain.value) {
+          google.script.run.withFailureHandler(() => {}).apiDismissTutorial(TUTORIAL_KEY);
+        }
+      };
+
+      // Silent background refetch to reconcile restaurant stats and counts not patchable locally
+      const refreshHallOfFame = () => {
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res && res.success) hallOfFame.value = res.data;
+          })
+          .withFailureHandler(() => {})
+          .apiGetHallOfFame();
+      };
+
+      const addCustomUser = (deptName, e) => {
+        if (isComposing.value) return; // Prevent duplicate entry while IME composition is in progress
+        const val = e.target.value.trim();
+        if ((e.key === 'Enter' || e.key === ' ') && val) {
+          e.preventDefault();
+           if (!customUsersMap.value[deptName]) customUsersMap.value[deptName] = [];
+           if (!customUsersMap.value[deptName].includes(val)) {
+             customUsersMap.value[deptName].push(val);
+           }
+           e.target.value = '';
+        }
+      };
+
+      const removeCustomUser = (deptName, index) => {
+        if (customUsersMap.value[deptName]) {
+          customUsersMap.value[deptName].splice(index, 1);
+        }
+      };
+
+      const isUserSelected = (user) => {
+        return selectedUserEmails.value.has(user.email);
+      };
+
+      const shuffleArray = (array) => {
+        for (let i = array.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [array[i], array[j]] = [array[j], array[i]];
+        }
+        return array;
+      };
+
+      const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+      const generateTeams = async () => {
+        if (isTeamAnimating.value) return;
+
+        let pool = [...selectedUsers.value];
+        
+        Object.keys(customUsersMap.value).forEach(dept => {
+           customUsersMap.value[dept].forEach(name => {
+             pool.push({
+               name: name,
+               email: `custom-${Math.random().toString(36).substr(2, 9)}`, // temporary ID
+               department: dept,
+               isCustom: true
+             });
+           });
+        });
+
+        if (pool.length === 0) {
+          showAlert("참여 인원을 선택하거나 추가해주세요.");
+          return;
+        }
+
+        // Preload avatars to avoid image-load delays during the animation
+        pool.forEach(u => {
+          if (u.thumbnailPhotoUrl) {
+            const img = new Image();
+            img.src = u.thumbnailPhotoUrl;
+          }
+        });
+
+        let teams = [];
+        const config = lunchMateConfig.value;
+        const val = config.value; // team count or team size, depending on mode
+
+        // --- Mixing strategy ---
+        if (config.mixMode === 'dev') {
+          // Dev-mix mode: split devs and non-devs so developers are spread across teams
+          const devKeywords = ['Solution Development', 'Dev', '개발'];
+          const devs = [];
+          const others = [];
+
+          pool.forEach(u => {
+            const dept = u.department || '';
+            const isDev = devKeywords.some(k => dept.includes(k));
+            if (isDev) devs.push(u);
+            else others.push(u);
+          });
+          
+          shuffleArray(devs);
+          shuffleArray(others);
+
+          let teamCount = 0;
+          if (config.mode === 'count') {
+             teamCount = Math.max(1, Math.min(val, pool.length));
+          } else {
+             teamCount = Math.ceil(pool.length / Math.max(1, val));
+          }
+          
+          for(let i=0; i<teamCount; i++) teams.push([]);
+
+          // Zigzag assignment: devs first, then everyone else
+          let currentTeamIdx = 0;
+          
+          devs.forEach(u => {
+            teams[currentTeamIdx].push(u);
+            currentTeamIdx = (currentTeamIdx + 1) % teamCount;
+          });
+          
+          // Continue from the current index so team sizes stay balanced
+          others.forEach(u => {
+            teams[currentTeamIdx].push(u);
+            currentTeamIdx = (currentTeamIdx + 1) % teamCount;
+          });
+          
+          teams.forEach(t => shuffleArray(t));
+
+        } else {
+          // Full shuffle mode
+          shuffleArray(pool);
+          
+          if (config.mode === "count") {
+            const teamCount = Math.max(1, Math.min(val, pool.length));
+            for (let i = 0; i < teamCount; i++) teams.push([]);
+            pool.forEach((user, index) => {
+              teams[index % teamCount].push(user);
+            });
+          } else {
+            const teamSize = Math.max(1, val);
+            for (let i = 0; i < pool.length; i += teamSize) {
+              teams.push(pool.slice(i, i + teamSize));
+            }
+          }
+        }
+
+        // --- Animation ---
+        isTeamAnimating.value = true;
+        teamResultBlobPromise = null;
+        lunchMateTeams.value = teams;
+
+        // Prewarm the capture photo cache and snapdom's font/resource cache
+        // while the animation plays, so the first image copy is fast
+        warmCapturePhotoCache(
+          teams
+            .flat()
+            .map((u) => u.thumbnailPhotoUrl)
+            .concat(
+              Array.from(document.querySelectorAll("#gnbHeader img")).map(
+                (img) => img.src
+              )
+            )
+        );
+        if (window.snapdom && snapdom.preCache) {
+          snapdom.preCache(document.body, { embedFonts: true }).catch(() => {});
+        }
+        
+        displayTeams.value = teams.map(() => []);
+
+        const animationQueue = [];
+        teams.forEach((team, teamIndex) => {
+          team.forEach(user => {
+            animationQueue.push({ user, teamIndex });
+          });
+        });
+
+        // Shuffle the queue so members fly out in random order
+        shuffleArray(animationQueue);
+
+        nextTick(() => {
+           const resultSection = document.getElementById('lunchMateResult');
+           if(resultSection) resultSection.scrollIntoView({ behavior: 'smooth' });
+        });
+
+        for (const item of animationQueue) {
+          currentAnimatingUser.value = item.user;
+          
+          await delay(400); 
+
+          displayTeams.value[item.teamIndex].push(item.user);
+          
+          currentAnimatingUser.value = null;
+          
+          await delay(100); 
+        }
+
+        isTeamAnimating.value = false;
+        nextTick(() => precomputeTeamResultBlob());
+      };
+
+      const buildTeamResultBlob = async () => {
+        const target = document.getElementById("lunchMateResult");
+        if (!target) return null;
+
+        const headerEl = document.getElementById("gnbHeader");
+        const captureEls = [headerEl, target].filter(Boolean);
+        const capturePhotoRestores = [];
+
+        let tPhase = performance.now();
+        const logPhase = (name) => {
+          console.log(`[capture] ${name}: ${Math.round(performance.now() - tPhase)}ms`);
+          tPhase = performance.now();
+        };
+
+        try {
+          // Covers cache misses; normally already warmed during the team animation
+          await warmCapturePhotoCache(
+            captureEls.flatMap((el) =>
+              Array.from(el.querySelectorAll("img")).map((img) => img.src)
+            )
+          );
+          logPhase("photo-cache");
+
+          // Swap photos in place before the snapshot: cached ones become data URIs,
+          // blocked ones become the initial-letter fallback (restored afterwards)
+          captureEls.forEach((el) =>
+            el.querySelectorAll("img").forEach((img) => {
+              const dataUrl = capturePhotoCache.get(img.src);
+              if (dataUrl) {
+                const originalSrc = img.src;
+                img.src = dataUrl;
+                capturePhotoRestores.push(() => (img.src = originalSrc));
+              } else {
+                const fallback = document.createElement("div");
+                fallback.className =
+                  "w-full h-full flex items-center justify-center text-sm font-bold text-gray-400 bg-gray-50";
+                fallback.textContent = (img.alt || "?").charAt(0);
+                img.replaceWith(fallback);
+                capturePhotoRestores.push(() => fallback.replaceWith(img));
+              }
+            })
+          );
+
+          const canvases = await Promise.all(
+            captureEls.map(async (el) => {
+              const snap = await snapdom(el, {
+                backgroundColor: "#f9fafb",
+                scale: 2,
+                embedFonts: true,
+                iconFonts: [/phosphor/i],
+              });
+              return snap.toCanvas();
+            })
+          );
+          logPhase("snapshots");
+
+          // Stack the GNB above the result on one canvas, centered on a common width
+          const width = Math.max(...canvases.map((c) => c.width));
+          const composite = document.createElement("canvas");
+          composite.width = width;
+          composite.height = canvases.reduce((sum, c) => sum + c.height, 0);
+          const ctx = composite.getContext("2d");
+          ctx.fillStyle = "#f9fafb";
+          ctx.fillRect(0, 0, composite.width, composite.height);
+          let offsetY = 0;
+          canvases.forEach((c) => {
+            ctx.drawImage(c, Math.round((width - c.width) / 2), offsetY);
+            offsetY += c.height;
+          });
+
+          const blob = await new Promise((resolve) =>
+            composite.toBlob(resolve, "image/png")
+          );
+          logPhase("png-encode");
+          return blob;
+        } finally {
+          capturePhotoRestores.forEach((restore) => restore());
+        }
+      };
+
+      // Run the capture pipeline ahead of the click (invalidated by re-generation
+      // and layout width changes) so copying only has to write the prepared blob
+      let teamResultBlobPromise = null;
+      let teamResultBlobKey = null;
+      const precomputeTeamResultBlob = () => {
+        teamResultBlobKey = String(window.innerWidth);
+        teamResultBlobPromise = buildTeamResultBlob().catch(() => null);
+      };
+
+      const copyTeamResultImage = async () => {
+        if (lunchMateTeams.value.length === 0 || isCapturingResult.value) return;
+
+        isCapturingResult.value = true;
+        try {
+          let blob = null;
+          if (
+            teamResultBlobPromise &&
+            teamResultBlobKey === String(window.innerWidth)
+          ) {
+            blob = await teamResultBlobPromise;
+          }
+          if (!blob) blob = await buildTeamResultBlob();
+          if (!blob) throw new Error("Failed to render capture image.");
+
+          try {
+            await navigator.clipboard.write([
+              new ClipboardItem({ "image/png": blob }),
+            ]);
+            showToast("결과 이미지 클립보드 복사 완료");
+          } catch (clipboardError) {
+            // Clipboard image write can be blocked in sandboxed iframes; fall back to a file download
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = `lunch-mate-${new Date().toISOString().slice(0, 10)}.png`;
+            link.click();
+            URL.revokeObjectURL(link.href);
+            showAlert(
+              "클립보드 복사가 차단되어 이미지 파일로 다운로드했습니다.",
+              "이미지 다운로드"
+            );
+          }
+        } catch (e) {
+          showAlert("이미지 캡처에 실패했습니다. 잠시 후 다시 시도해주세요.", "오류");
+        } finally {
+          isCapturingResult.value = false;
+        }
+      };
+
+      const handleMenuPriceInput = (menuItem, newFormattedValue) => {
+        const cleanedValue = cleanNumber(newFormattedValue);
+        menuItem.price = parseInt(cleanedValue) || 0;
+      };
+
+      const formatDateTime = (dateStr) => {
+        if (!dateStr) return "";
+        try {
+          const d = new Date(dateStr);
+          const datePart = `${d.getFullYear()}-${(d.getMonth() + 1)
+            .toString()
+            .padStart(2, "0")}-${d.getDate().toString().padStart(2, "0")}`;
+          const timePart = `${d.getHours().toString().padStart(2, "0")}:${d
+            .getMinutes()
+            .toString()
+            .padStart(2, "0")}:${d.getSeconds().toString().padStart(2, "0")}`;
+          return `${datePart} ${timePart}`;
+        } catch (e) {
+          return "날짜 오류";
+        }
+      };
+
+      // --- Watchers ---
+      // The search/filter panel starts collapsed on every width (legacy opened it on desktop after loading).
+
+      onMounted(() => {
+        loadData();
+        loadHallOfFame();
+        window.addEventListener("resize", updateWidth);
+        watch(currentTab, (newVal) => {
+          if (newVal === "wheel") nextTick(() => drawWheel());
+          if (newVal === "halloffame") loadHallOfFame();
+        });
+
+        window.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") {
+            if (isSubmitting.value) return;
+
+            if (showKebabMenu.value) {
+              showKebabMenu.value = false;
+              return;
+            }
+
+            if (sortDropdownOpen.value) {
+              sortDropdownOpen.value = false;
+              return;
+            }
+            if (pageSizeDropdownOpen.value) {
+              pageSizeDropdownOpen.value = false;
+              return;
+            }
+
+            if (alertState.value.visible) onAlertCancel();
+            else if (showUserModal.value) closeUserModal();
+            else if (modalOpen.value) {
+              if (modalMode.value === "view" || modalMode.value === "readonly")
+                closeModal();
+            }
+          }
+        });
+
+        watch(modalOpen, (val) => {
+          document.body.style.overflow = val ? "hidden" : "auto";
+          showKebabMenu.value = false;
+        });
+
+        watchEffect(() => {
+          restaurantForm.value.price = calculatedPriceDisplay.value;
+        });
+
+        document.addEventListener("click", (e) => {
+          const button = kebabButton.value;
+          if (showKebabMenu.value && button && !button.contains(e.target)) {
+            let target = e.target;
+            let isKebabMenuClicked = false;
+            while (target) {
+              if (
+                target.classList &&
+                target.classList.contains("kebab-dropdown")
+              ) {
+                isKebabMenuClicked = true;
+                break;
+              }
+              target = target.parentNode;
+            }
+            if (!isKebabMenuClicked) {
+              showKebabMenu.value = false;
+            }
+          }
+
+          if (sortDropdownOpen.value) {
+            if (!e.target.closest(".js-sort-dropdown")) {
+              sortDropdownOpen.value = false;
+            }
+          }
+
+          if (pageSizeDropdownOpen.value) {
+            if (!e.target.closest(".js-pagesize-dropdown")) {
+              pageSizeDropdownOpen.value = false;
+            }
+          }
+        });
+      });
+
+      return {
+        restaurants,
+        currentTab,
+        pageSize,
+        currentPage,
+        isLoading,
+        currentUser,
+        userInitial,
+        userId,
+        myNameDraft,
+        saveMyName,
+        canEditRestaurant,
+        userReviewCount,
+        userRankInfo,
+        isFilterOpen,
+        listRangeText,
+        rowNumber,
+        activeFilterCount,
+        filters,
+        toggleFilter,
+        toggleFilterItem,
+        uniqueCategories,
+        uniqueTags,
+        filteredRestaurants,
+        paginatedRestaurants,
+        totalPages,
+        sort,
+        setSort,
+        setSortOrder,
+        getSortIcon,
+        modalOpen,
+        modalMode,
+        selectedRestaurant,
+        restaurantForm,
+        duplicateList,
+        isNewCategory,
+        filteredCategoryOptions,
+        showCategoryDropdown,
+        focusedCategoryIndex,
+        openModal,
+        openReadOnlyModal,
+        openAddRestaurantModal,
+        startEditRestaurant,
+        closeModal,
+        processTagInput,
+        handleCompositionStart,
+        handleCompositionEnd,
+        isComposing,
+        removeTag,
+        saveRestaurant,
+        deleteRestaurant,
+        openCategoryDropdown,
+        closeCategoryDropdown,
+        selectCategory,
+        onCategoryKeydown,
+        reviews,
+        reviewForm,
+        isSubmitting,
+        submitReview,
+        deleteReview,
+        canEditReview,
+        canDeleteReview,
+        startEditReview,
+        cancelEditReview,
+        saveEditReview,
+        highlightReviewId,
+        editingReviewId,
+        editForm,
+        isReviewSubmitting,
+        hoverRate,
+        formatDate,
+        wheelItems,
+        wheelSearch,
+        addToWheel,
+        removeFromWheel,
+        spinWheel,
+        isSpinning,
+        winner,
+        addCategoryToWheel,
+        addAllToWheel,
+        clearWheel,
+        filteredWheelCandidates,
+        resetWheel,
+        isWheelListExpanded,
+        tooltipVisible,
+        tooltipData,
+        tooltipPos,
+        updateTooltip,
+        hideTooltip,
+        alertState,
+        onAlertConfirm,
+        onAlertCancel,
+        windowWidth,
+        menuMap,
+        showUserModal,
+        openUserModal,
+        closeUserModal,
+        searchQuery,
+        APP_VERSION,
+        GOOGLE_SHEET_URL,
+        BASE_WEBAPP_URL,
+        handleCancel,
+        formatReviewComment,
+        userLikes,
+        isLiked,
+        toggleLike,
+        showLikeFilter,
+        toggleLikeFilter,
+        showMyReviewsFilter,
+        showPendingReviewsFilter,
+        addLikedToWheel,
+        myReviewedRestaurantIds,
+        showKebabMenu,
+        toggleKebabMenu,
+        kebabButton,
+        sortDropdownOpen,
+        pageSizeDropdownOpen,
+        toggleSortDropdown,
+        togglePageSizeDropdown,
+        toggleMenuSignature,
+        formatPrice,
+        addMenuInput,
+        removeMenuInput,
+        sortedMenus,
+        handleMenuPriceInput,
+        formatNumberWithCommas,
+        calculatedPriceDisplay,
+        getFormattedMenuString,
+        myPageTab,
+        myLikedRestaurants,
+        myReviews,
+        formatDateTime,
+        isMobile,
+        loadingText,
+        allUsers,
+        lunchMateConfig,
+        selectedUserEmails,
+        lunchMateTeams,
+        displayTeams,
+        isTeamAnimating,
+        currentAnimatingUser,
+        selectedUsers,
+        usersByDepartment,
+        customUsersMap,
+        toggleUserSelection,
+        toggleAllInDept,
+        deptSelectState,
+        checkStateIcon,
+        allSelectState,
+        toggleAllUsers,
+        hallOfFame,
+        isHofLoading,
+        hofPodium,
+        hofCategoryBoards,
+        hofReviewerBoards,
+        tutorialVisible,
+        tutorialDontShowAgain,
+        closeTutorial,
+        addCustomUser,
+        removeCustomUser,
+        isUserSelected,
+        generateTeams,
+        copyTeamResultImage,
+        isCapturingResult,
+        toast,
+        excludedEmailsList,
+        excludedQuery,
+        excludedPickerOpen,
+        excludedActive,
+        excludedChips,
+        excludedCandidates,
+        addExcludedUser,
+        removeExcludedEmail,
+        onExcludedKeydown,
+        adminUsers,
+        pendingAdminUsers,
+        USER_STATUS_BADGES,
+        USER_ROLE_BADGES,
+        setAdminUserStatus,
+        isAdminLoading,
+        USER_FORM_TITLES,
+        adminDepartments,
+        todayKst,
+        guestExpiryClass,
+        userForm,
+        openUserForm,
+        submitUserForm,
+        changeAdminUserRole,
+        adminUserActions,
+        adminUserMenu,
+        roleOptions,
+        deleteAdminUser,
+      };
+    },
+  }).component('AppSelect', AppSelect).component('AppMenu', AppMenu).mount("#app");
+</script>

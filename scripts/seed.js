@@ -1,0 +1,169 @@
+// CSV → SQLite (design 7). Usage: node scripts/seed.js [seedDir=./seed]
+import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openDb, tx } from '../src/db.js';
+
+/** RFC4180-ish: quoted fields may hold commas, quotes ("") and newlines. Returns array of row objects. */
+export function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  text = text.replace(/^﻿/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); rows.push(row); row = []; field = '';
+    } else field += c;
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  const [header, ...body] = rows.filter((r) => r.some((v) => v !== ''));
+  return body.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? ''])));
+}
+
+const KST_RE = /^(\d{4})\. (\d{1,2})\. (\d{1,2}) (오전|오후) (\d{1,2}):(\d{2}):(\d{2})$/;
+
+/** `2026. 7. 29 오후 5:12:40` (KST) → UTC ISO string. */
+export function parseKstDate(s) {
+  const m = String(s).trim().match(KST_RE);
+  if (!m) throw new Error(`날짜 형식 오류: "${s}"`);
+  let h = Number(m[5]) % 12;
+  if (m[4] === '오후') h += 12;
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], h - 9, +m[6], +m[7])).toISOString();
+}
+
+export const parsePrice = (s) => Math.round(Number(String(s).replace(/[₩,]/g, '')) || 0);
+export const parseBool = (s) => (String(s).trim().toUpperCase() === 'TRUE' ? 1 : 0);
+export const unescapeText = (s) => String(s).replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+export const normEmail = (s) => String(s ?? '').trim().toLowerCase();
+// created_by keeps the SYSTEM sentinel as-is; only email values are lowercased.
+const normActor = (s) => (String(s).includes('@') ? normEmail(s) : String(s).trim() || 'SYSTEM');
+
+/** members `부서`·`팀` → `콘텐츠운영본부/FAST`. */
+export function toDepartment(dept, team) {
+  const d = String(dept ?? '').replace(/\s/g, '');
+  const t = String(team ?? '').trim().replace(/팀$/, '');
+  if (!d) return t || 'Not Assigned';
+  return t ? `${d}/${t}` : d;
+}
+
+const findFile = (files, suffix) => files.find((f) => f.endsWith(suffix));
+
+export function seed(db, seedDir) {
+  const files = readdirSync(seedDir);
+  const read = (suffix, required = true) => {
+    const f = typeof suffix === 'string' ? findFile(files, suffix) : files.find((x) => suffix.test(x));
+    if (!f) {
+      if (required) throw new Error(`시드 파일 없음: ${suffix}`);
+      return [];
+    }
+    return parseCsv(readFileSync(join(seedDir, f), 'utf8'));
+  };
+  const now = new Date().toISOString();
+
+  tx(db, () => {
+    // --- users: synced every run ---
+    const upsert = (u) => {
+      const existing = db.prepare('SELECT id, status FROM users WHERE email = ?').get(u.email);
+      if (existing) {
+        db.prepare(
+          `UPDATE users SET name = ?, department = ?, slack_id = COALESCE(?, slack_id),
+             role = CASE WHEN role IN ('MEMBER','GUEST') THEN ? ELSE role END,
+             status = CASE status WHEN 'PENDING' THEN 'APPROVED' ELSE status END,
+             approved_at = CASE status WHEN 'PENDING' THEN ? ELSE approved_at END, updated_at = ?
+           WHERE id = ?`,
+        ).run(u.name, u.department, u.slack_id ?? null, u.role, now, now, existing.id);
+      } else {
+        db.prepare(
+          `INSERT INTO users (id, email, name, department, role, status, slack_id, approved_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?)`,
+        ).run(u.id ?? randomUUID(), u.email, u.name, u.department, u.role, u.slack_id ?? null, now, u.created_at ?? now, now);
+      }
+    };
+    for (const m of read(/^slack-.*-members\.csv$/)) {
+      if (!normEmail(m.email)) continue;
+      upsert({ email: normEmail(m.email), name: m.username.trim(), department: toDepartment(m['부서'], m['팀']), slack_id: m.slack_id || null, role: 'MEMBER' });
+    }
+    for (const g of read(' - guest.csv')) {
+      upsert({ id: g.id, email: normEmail(g.email), name: g.name.trim(), department: g.department || 'Guest', role: 'GUEST', created_at: parseKstDate(g.created_at) });
+    }
+    for (const a of read(' - admin.csv')) {
+      const r = db.prepare(`UPDATE users SET role = 'ADMIN', updated_at = ? WHERE email = ? AND role IN ('MEMBER','GUEST')`).run(now, normEmail(a.email));
+      if (r.changes === 0 && !db.prepare('SELECT 1 FROM users WHERE email = ?').get(normEmail(a.email))) {
+        console.warn(`[seed] admin.csv 이메일이 사용자 목록에 없음: ${a.email}`);
+      }
+    }
+
+    // --- legacy data: only into an empty DB ---
+    if (db.prepare('SELECT COUNT(*) AS n FROM restaurant').get().n > 0) {
+      console.log('[seed] restaurant 테이블에 데이터가 있어 레거시 데이터는 건너뜀');
+      return;
+    }
+    const ids = new Set();
+    const insRestaurant = db.prepare(
+      `INSERT INTO restaurant (id, name, category, tag, signature_menu, price, location, enabled, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const r of read(' - restaurant.csv')) {
+      insRestaurant.run(
+        r.id, unescapeText(r.name), unescapeText(r.category) || '기타', unescapeText(r.tag), unescapeText(r.signature_menu),
+        parsePrice(r.price), r.location, parseBool(r.enabled), normActor(r.created_by), parseKstDate(r.created_at), parseKstDate(r.updated_at),
+      );
+      ids.add(r.id);
+    }
+    const orphan = (table, row) => {
+      if (ids.has(row.restaurant_id)) return false;
+      console.warn(`[seed] ${table} ${row.id}: 없는 식당(${row.restaurant_id}) 참조, 건너뜀`);
+      return true;
+    };
+    const insMenu = db.prepare(
+      `INSERT INTO menu (id, restaurant_id, name, price, is_signature, enabled, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const m of read(' - menu.csv')) {
+      if (orphan('menu', m)) continue;
+      insMenu.run(m.id, m.restaurant_id, unescapeText(m.name), parsePrice(m.price), parseBool(m.is_signature), parseBool(m.enabled),
+        normActor(m.created_by), parseKstDate(m.created_at), parseKstDate(m.updated_at));
+    }
+    const insReview = db.prepare(
+      `INSERT INTO review (id, restaurant_id, rate, comment, user_name, user_email, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const v of read(' - review.csv')) {
+      if (orphan('review', v)) continue;
+      insReview.run(v.id, v.restaurant_id, parseInt(v.rate), unescapeText(v.comment), unescapeText(v.user_name), normEmail(v.user_email),
+        parseBool(v.enabled), parseKstDate(v.created_at), parseKstDate(v.updated_at));
+    }
+    const insLike = db.prepare(`INSERT INTO likes (id, restaurant_id, user_email, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`);
+    for (const l of read(' - like.csv')) {
+      if (orphan('like', l)) continue;
+      insLike.run(l.id, l.restaurant_id, normEmail(l.user_email), parseBool(l.enabled), parseKstDate(l.created_at), parseKstDate(l.updated_at));
+    }
+    const insTutorial = db.prepare(`INSERT INTO tutorial (id, email, feature, dismissed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`);
+    for (const t of read(' - tutorial.csv')) {
+      insTutorial.run(t.id, normEmail(t.email), t.feature, parseBool(t.dismissed), parseKstDate(t.created_at), parseKstDate(t.updated_at));
+    }
+    const insExcluded = db.prepare(`INSERT INTO excluded (id, email, created_at) VALUES (?, ?, ?)`);
+    for (const e of read(' - excluded.csv')) insExcluded.run(e.id, normEmail(e.email), parseKstDate(e.created_at));
+  });
+
+  const counts = {};
+  for (const t of ['users', 'restaurant', 'menu', 'review', 'likes', 'tutorial', 'excluded']) {
+    counts[t] = db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
+  }
+  counts.admins = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role IN ('ADMIN','SUPER_ADMIN')`).get().n;
+  counts.restaurantEnabled = db.prepare('SELECT COUNT(*) AS n FROM restaurant WHERE enabled = 1').get().n;
+  counts.reviewEnabled = db.prepare('SELECT COUNT(*) AS n FROM review WHERE enabled = 1').get().n;
+  return counts;
+}
+
+if (import.meta.main) {
+  const db = openDb(process.env.DB_PATH || './data/app.db');
+  console.log(seed(db, process.argv[2] || './seed'));
+}
