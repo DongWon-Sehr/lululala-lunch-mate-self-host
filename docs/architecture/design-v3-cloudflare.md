@@ -2,10 +2,10 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 전환 설계 (Node 서버 + Docker·Caddy → Cloudflare Pages + Pages Functions + D1)  
-**버전:** Draft 0.2  
-**최근작성일:** 2026.12.10 14:29:27  
+**버전:** Draft 0.3  
+**최근작성일:** 2026.12.10 14:50:24  
 **관련 문서:** [design.md](./design.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
-**상태:** 사용자 승인(열린 질문 10개 모두 권장안, 14장). 개발 진행 중 — M1 에서 미확인 항목을 로컬로 확인해 2.1 에 기록했다.
+**상태:** 사용자 승인(열린 질문 10개 모두 권장안, 14장). M1~M5 로컬 구현 완료(2.1 로컬 확인, 15장 설계와 달라진 점). 첫 배포(M4 사용자 단계) 전.
 
 ---
 
@@ -580,3 +580,23 @@ OAUTH_FAKE_ENABLED=true
 | Q8 | `SUPER_ADMIN_EMAILS` 를 기동 시가 아니라 로그인 때만 적용해도 되는가(4.4) | 예 |
 | Q9 | `.env.example` 을 `.dev.vars.example` 로 바꾸고 `AGENTS.md` 의 `.env.example` 관련 문구를 같이 고칠지 | 예 |
 | Q10 | `/healthz` 를 공개로 둘지(배포 확인용, DB `SELECT 1` 만) | 공개 유지 |
+
+---
+
+## 15. 구현 결과: 설계와 달라진 점
+
+| 항목 | 설계 | 구현 | 이유 |
+|---|---|---|---|
+| 요청 시점 정리 위치 | `completeLogin` batch 에 정리 문장 포함 | 로그인 성공(`createSession`)·슬라이딩 연장 때 본 batch 뒤 별도 batch, 실패는 로그만 | 로그인 batch 에 넣으면 종료일 지난 게스트의 로그인 사유가 `expired` 대신 `disabled` 로 바뀜. 정리 실패가 로그인을 막지 않게 |
+| 새 부서 `sort_order` | `INSERT … SELECT MAX(sort_order)+1 FROM departments WHERE NOT EXISTS …` | `INSERT … SELECT ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM departments) WHERE NOT EXISTS …` | 집계 SELECT 는 WHERE 가 거짓이어도 한 행을 내서 중복 INSERT 가 생김 |
+| 부서 순서 변경 | `CASE` 문 | `json_each` 로 한 UPDATE | 바인딩 수가 부서 수에 비례하지 않음 |
+| `withOrg` 경쟁 실패 | "다시 시도" 문구 | 공통 시스템 오류 문구 | batch 실패 원인을 구분하지 않음(40명 규모 수용) |
+| 메뉴 수정 | 문장 수 고정 | 새 메뉴는 `json_each` 한 문장, 기존 메뉴 재사용·폐기는 메뉴당 한 문장 | 한 식당 메뉴가 약 48개를 넘으면 D1 호출당 쿼리 한도(50)에 걸릴 수 있음(batch 문장이 한도에 세는지 미확인) |
+| 시드 스냅샷 | 5개 표 | 9개 표(식당·메뉴·리뷰·찜·튜토리얼 포함) | 요약 건수와 "식당 표가 비었을 때만" 판단을 정확히 |
+| 스모크 설정 | `.dev.vars.example` 복사 | `wrangler pages dev --binding` 플래그 | 사용자 `.dev.vars` 와 무관하게, 임시 상태 폴더 사용 |
+| HTML 주입 | `src/app.js` 가 생성 파일 import | `createHandler({ pages, adapters })`, `functions/` 가 `src/generated/pages.js` 를 넘김 | 테스트가 빌드 없이 `web/` 에서 조립한 pages 를 넘길 수 있게 |
+| `APP_SECRET` | 개발 환경은 랜덤 대체 | 로컬에서도 필수 | isolate 마다 값이 달라지면 OAuth state 가 깨짐 |
+| 배포의 D1 확인 | `d1 info` | `d1 list --json` + `jq` 로 이름 → uuid | `info` 가 toml 자리표시자 ID 로 풀릴 수 있음 |
+| 배포 명령 | `pages deploy` | `pages deploy dist --branch=main --commit-dirty=true` | 디렉터리 명시, 이번 실행에서 toml ID 를 바꾼 경우 dirty 경고 방지 |
+| 테스트 수 | 114 유지 | 119 | 삭제 4(rate limiter 2, 429 화면 1, 백업 1), 추가 9(보안 헤더 1, await 검사 2, D1 batch·UPSERT·정리·거부 불변 4, 시드 직렬화·재생 2). 클라이언트 IP 테스트는 `CF-Connecting-IP` 로 교체 |
+

@@ -2,11 +2,11 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.19  
-**최근작성일:** 2026.12.10 14:34:55
+**버전:** Draft 0.20  
+**최근작성일:** 2026.12.10 14:50:24
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
-> 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
+> 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.dev.vars.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
 
 ---
 
@@ -17,7 +17,7 @@
 - [x] M3 시딩 방식 B: `npm run seed -- [--remote] [-f] [--dry-run]`, D1 스냅샷(9개 표) → 메모리 SQLite 에서 `seed()` → 쓰기 문장 SQL 파일 → `wrangler d1 execute --file`. 운영은 계정 표시·확인 입력(`-f` 는 DB 이름)·경쟁 확인·`-f` 전 export. 로컬 D1 에 실제 `seed/` 로 dry-run·기본·재실행(건너뜀 42, 문장 7)·`-f` dry-run·`-f`(덮어씀 42, 백업 생성) 확인, 결과 건수 users 42·departments 5·teams 8·excluded 7·restaurant 100·menu 181·review 116·likes 30·tutorial 11·admins 5 (`test/seed.test.js`: 직렬화·재생 동일성)
 - [x] M4 CI/CD: `ci.yml`(PR·재사용: `npm test`·`npm run build`·`npm run smoke`), `deploy.yml`(`main` push: CI → Pages 프로젝트 확인 → D1 확인·ID 대조(자리표시자면 이번 실행만 치환 + 경고) → 마이그레이션 → 시크릿 bulk → `pages deploy dist --branch=main` → `/healthz`), `scripts/smoke.sh`(임시 상태 폴더, 로컬 통과). YAML 파싱·각 run 단계 `bash -n` 통과(actionlint 는 이 환경에서 받지 못해 미실행)
 - [ ] M4 사용자: 푸시·PR·머지 → 첫 배포 로그 확인 → D1 ID 커밋 PR → 운영 시드
-- [ ] M5 정리: Docker·Caddy·`.env.example` 삭제, 문서 갱신, 앱 버전 3.0.0
+- [x] M5 정리: Dockerfile·docker-compose.yml·Caddyfile·.dockerignore·`.env.example` 삭제, README 재작성(로컬 개발·시딩·배포·도메인·백업), design.md 를 v3 기준으로 정리(런타임·배포 정본은 design-v3), policy(백업 → Time Travel, rate limit, 시크릿), privacy.html(보관 위치 Cloudflare, 백업·세션 정리 문구), AGENTS.md `.env` 문구, 앱 버전 3.0.0. `wrangler pages dev` + 시드된 로컬 D1 에서 Playwright 스모크(목록·식당 모달·리뷰·찜·룰렛·누구랑 먹지·명예의 전당·마이페이지·관리자 승인·역할 변경·부서 추가·기본 제외 인원) 통과, 콘솔 오류 0
 
 ## 0. 문서
 
@@ -121,36 +121,38 @@
 
 ## 6. 도커·배포
 
+> v3.0.0 에서 폐기: 아래 Docker·Caddy·서버 항목은 더 쓰지 않는다(배포는 위 v3 절). 기록으로 남긴다.
+
 - [x] `Dockerfile`(`node:24-slim`, `USER node`), `docker-compose.yml`(`127.0.0.1:3000`, `./data:/data`, healthcheck)
 - [x] 백업 타이머(`VACUUM INTO`, 보관 개수) 동작 확인
 - [x] `README.md`: 로컬 실행, 시드, 배포, 복구 절차
 - [x] `Caddyfile`(`{$APP_ORIGIN}` → `app:3000`, encode, 보안 헤더), compose `caddy` 서비스(80·443, `caddy_data`·`caddy_config`, env 는 `APP_ORIGIN` 만). 로컬에서 `caddy validate` 통과, `APP_ORIGIN=http://localhost` 로 Caddy 80 경유 `/healthz`·`/login` 200, 세션 IP 가 Caddy 컨테이너가 아닌 클라이언트 IP 로 기록됨 확인
 - [x] 프록시 뒤 클라이언트 IP(사설 대역 상대일 때만 `X-Forwarded-For` 마지막 값), 로그인 경로 IP당 분당 30회 rate limit(429 + `Retry-After`)
-- [ ] 서버에서 `docker compose up -d`, `/healthz` 200 (로컬 Docker 에서는 빌드·기동·`/healthz` 200·컨테이너 안 시드 확인)
-- [ ] 서버에서 Caddy 인증서 발급 로그(`certificate obtained successfully`) 확인, `https://<HOST>/login` 200
+- [-] (v3 폐기) 서버에서 `docker compose up -d`, `/healthz` 200 (로컬 Docker 에서는 빌드·기동·`/healthz` 200·컨테이너 안 시드 확인)
+- [-] (v3 폐기) 서버에서 Caddy 인증서 발급 로그(`certificate obtained successfully`) 확인, `https://<HOST>/login` 200
 
 ## 7. 사용자 준비 항목 (담당: 사용자)
 
-서비스 주소를 `https://<HOST>` 라 한다(예: `lunch.<회사 도메인>`).
+서비스 주소를 `https://<HOST>` 라 한다. v3 에서는 `https://lululala-lunchmate.pages.dev`(도메인 연결 시 그 주소).
 
-- [ ] 서버(AWS EC2): Elastic IP 연결, Docker·Compose 설치, 배포 디렉토리(EBS), `./data` 소유자 uid 1000, 서버 `.env` 작성(`APP_ORIGIN=https://<HOST>`, `APP_SECRET` = `openssl rand -base64 48`, `SUPER_ADMIN_EMAILS`)
-- [ ] 서버 방화벽 80·443 개방: EC2 Security Group 인바운드 TCP 80·443 `0.0.0.0/0`(선택 UDP 443). SSH 는 회사 IP 로 제한 또는 SSM. 기존 프록시가 80·443 을 쓰고 있으면 README 의 앱만 띄우는 절차를 따른다
-- [ ] DNSZi 에 `<HOST>` A 레코드 → 서버 공인 IP(Elastic IP) 등록, `dig +short <HOST>` 로 전파 확인(인증서 발급 전 필수)
+- [-] (v3 폐기) 서버(AWS EC2): Elastic IP 연결, Docker·Compose 설치, 배포 디렉토리(EBS), `./data` 소유자 uid 1000, 서버 `.env` 작성(`APP_ORIGIN=https://<HOST>`, `APP_SECRET` = `openssl rand -base64 48`, `SUPER_ADMIN_EMAILS`)
+- [-] (v3 폐기) 서버 방화벽 80·443 개방: EC2 Security Group 인바운드 TCP 80·443 `0.0.0.0/0`(선택 UDP 443). SSH 는 회사 IP 로 제한 또는 SSM. 기존 프록시가 80·443 을 쓰고 있으면 README 의 앱만 띄우는 절차를 따른다
+- [-] (v3 폐기) DNSZi 에 `<HOST>` A 레코드 → 서버 공인 IP(Elastic IP) 등록, `dig +short <HOST>` 로 전파 확인(인증서 발급 전 필수)
 - [ ] Google Cloud Console
   - [x] 프로젝트 생성 → OAuth 동의 화면: 사용자 유형 External(게스트 gmail 허용 시) 또는 Internal(회사 계정만), scope `openid`·`email`·`profile`, 게시 상태 "프로덕션" — External·프로덕션 게시 완료
   - [x] 사용자 인증 정보 → OAuth 클라이언트 ID(웹 애플리케이션)
   - [ ] 승인된 리디렉션 URI: `https://<HOST>/auth/callback/google` (로컬 테스트 시 `http://localhost:3000/auth/callback/google` 추가) — 로컬 `http://localhost:3300/auth/callback/google` 등록·로그인 확인 완료, 운영 URI 는 등록 여부 사용자 확인 필요
   - [x] Branding: 홈페이지 `https://<HOST>`, 개인정보 처리방침 `https://<HOST>/privacy`, 승인된 도메인에 `<HOST>` 의 최상위 도메인 등록
-  - [ ] `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
-- [ ] seed CSV 최신본을 서버로 `scp` (컷오버 직전 재내보내기)
-- [ ] 백업 파일 서버 밖 복사 방법 결정(예: S3 로 주기 복사)
+  - [x] GitHub environment `prod` 시크릿: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (v3)
+- [-] (v3 폐기) seed CSV 최신본을 서버로 `scp` (컷오버 직전 재내보내기)
+- [-] (v3 폐기) 백업 파일 서버 밖 복사 방법 결정(예: S3 로 주기 복사)
 
 ## 8. 전환(컷오버) 검증
 
 - [ ] 레거시 사용 중지 공지(쓰기 중단 시각)
-- [ ] `https://<HOST>` 가 유효한 인증서로 열리고 `http://<HOST>` 는 https 로 리다이렉트
-- [ ] Sheet 8개 탭 + members CSV 재내보내기 → 서버 `seed/` 교체
-- [ ] 빈 `data/` 로 시드 실행, 건수가 CSV와 맞는지 확인(고아 행 경고 확인)
+- [ ] `https://<HOST>` 가 유효한 인증서로 열리고 `http://<HOST>` 는 https 로 리다이렉트(Pages 기본)
+- [ ] Sheet 8개 탭 + members CSV 재내보내기 → 로컬 `seed/` 교체
+- [ ] 빈 운영 D1 에 `npm run seed -- --remote --dry-run` → `--remote` 실행, 건수가 CSV와 맞는지 확인(고아 행 경고 확인)
 - [ ] 슈퍼관리자 Google 로그인 → 관리자 설정 화면 진입
 - [ ] 일반 구성원 1명 Google 로그인 → 기존 리뷰·찜·티어가 보임
 - [ ] 시드에 없는 Google 계정 로그인 → PENDING → 관리자 승인 → 재로그인
@@ -161,7 +163,7 @@
 - [ ] 누구랑 먹지? 부서 그룹·제외자 기본 해제·조 편성·이미지 복사
 - [ ] 관리자 설정 탭(`/admin`·`/admin/org`·`/admin/excluded`, 직접 진입·뒤로 가기·390px), 부서·팀 관리(추가·이름 수정·순서·삭제 거부 문구) 후 새로고침 없이 누구랑 먹지? 반영, 사용자 수정 폼의 부서·팀 콤보박스(새로 추가·팀이 부서를 따름·고르지 않으면 되돌림)
 - [ ] 식당 추가·수정·리뷰·찜 한 번씩 → 재시작 후에도 유지
-- [ ] 백업 파일 생성 확인
+- [ ] `npx wrangler d1 time-travel info lululala-lunchmate` 로 Time Travel bookmark 확인 (v3)
 - [ ] 사내 링크(Slack 북마크 등) 교체, 레거시 웹앱 배포는 4주 보존 후 정리
 
 ---

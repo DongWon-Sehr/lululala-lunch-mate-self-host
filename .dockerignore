@@ -1,9 +1,0 @@
-.git
-seed
-data
-.env
-.env.*
-node_modules
-graphify-out
-*.log
-.DS_Store
