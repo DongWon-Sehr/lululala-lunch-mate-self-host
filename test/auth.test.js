@@ -53,8 +53,8 @@ test('unknown email becomes PENDING without a session', async (t) => {
   const { res, session } = await app.login('stranger@example.com');
   assert.equal(res.headers.get('location'), '/pending?reason=pending');
   assert.equal(session, undefined);
-  const u = app.db.prepare(`SELECT status, role, department FROM users WHERE email = 'stranger@example.com'`).get();
-  assert.deepEqual({ ...u }, { status: 'PENDING', role: 'MEMBER', department: 'Not Assigned' });
+  const u = app.db.prepare(`SELECT status, role, department_id FROM users WHERE email = 'stranger@example.com'`).get();
+  assert.deepEqual({ ...u }, { status: 'PENDING', role: 'MEMBER', department_id: null });
   const page = await (await app.get('/pending?reason=pending')).text();
   assert.match(page, /관리자 승인 대기 중입니다/);
   assert.doesNotMatch(page, /가입이 거절되었습니다/);

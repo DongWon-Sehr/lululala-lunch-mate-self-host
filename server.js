@@ -16,24 +16,19 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const ASSET_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 /** Menu paths served as the SPA (web/javascript.html VIEW_PATHS must list the same; checked in test/e2e.test.js). */
-export const VIEW_PATHS = ['/', '/wheel', '/lunch-mate', '/hall-of-fame', '/mypage', '/admin'];
+export const VIEW_PATHS = ['/', '/wheel', '/lunch-mate', '/hall-of-fame', '/mypage', '/admin', '/admin/org', '/admin/excluded'];
 
 /** The app version lives only in package.json; read once at startup and shown in the header. */
 export const APP_VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
-/** JSON for an inline <script>: no `</script>`, `<!--`, `&` or line separators can break out. */
-export const scriptJson = (v) =>
-  JSON.stringify(v).replace(/[<>&\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-
 /** Legacy HtmlService template → plain HTML (design 5.2). Returns null when index.html is absent. */
-export function assembleIndex(webDir, departmentOrder = []) {
+export function assembleIndex(webDir) {
   const indexPath = join(webDir, 'index.html');
   if (!existsSync(indexPath)) return null;
   return readFileSync(indexPath, 'utf8')
     .replace(/<\?!=\s*include\('([\w-]+)'\);?\s*\?>/g, (_, name) => readFileSync(join(webDir, `${name}.html`), 'utf8'))
     .replace(/<\?!=\s*BASE_WEBAPP_URL\s*\?>/g, '/')
     .replace(/<\?!=\s*APP_VERSION\s*\?>/g, APP_VERSION)
-    .replace(/<\?!=\s*DEPARTMENT_ORDER\s*\?>/g, () => scriptJson(departmentOrder))
     // HtmlService added these in legacy doGet (setTitle, addMetaTag).
     .replace(/<head>/, '<head>\n    <meta charset="utf-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1" />\n    <title>뉴슐랭 가이드</title>');
 }
@@ -140,7 +135,7 @@ export function createApp({ env, db, adapters = createAdapters(env), webDir = fi
   const app = { env, db, adapters, webDir, indexHtml: null };
   const rateLimit = createRateLimiter();
   try {
-    app.indexHtml = assembleIndex(webDir, app.env.departmentOrder);
+    app.indexHtml = assembleIndex(webDir);
   } catch (err) {
     console.error(`[web] index 조립 실패: ${err.message}`);
   }

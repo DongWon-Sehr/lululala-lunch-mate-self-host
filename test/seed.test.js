@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseBool, parseCsv, parseKstDate, parsePrice, seed, toDepartment, unescapeText } from '../scripts/seed.js';
+import { parseBool, parseCsv, parseKstDate, parsePrice, seed, splitDepartment, toDepartment, unescapeText } from '../scripts/seed.js';
 import { makeDb } from './helpers.js';
 
 test('parseKstDate: KST → UTC, 오전/오후 12시', () => {
@@ -30,9 +30,13 @@ test('parseCsv: quoted commas, escaped quotes, newlines, BOM', () => {
 });
 
 test('toDepartment', () => {
-  assert.equal(toDepartment('콘텐츠 운영본부', 'FAST팀'), '콘텐츠운영본부/FAST');
-  assert.equal(toDepartment('임원', ''), '임원');
-  assert.equal(toDepartment('', ''), 'Not Assigned');
+  assert.deepEqual(toDepartment('콘텐츠 운영본부', 'FAST팀'), { department: '콘텐츠운영본부', team: 'FAST' });
+  assert.deepEqual(toDepartment('임원', ''), { department: '임원', team: '' });
+  assert.deepEqual(toDepartment('', ''), { department: null, team: '' });
+  assert.deepEqual(toDepartment('', '디자인팀'), { department: '디자인', team: '' });
+  assert.deepEqual(splitDepartment('가본부/나팀', 'Guest'), { department: '가본부', team: '나팀' });
+  assert.deepEqual(splitDepartment('가본부', 'Guest'), { department: '가본부', team: '' });
+  assert.deepEqual(splitDepartment('', 'Guest'), { department: 'Guest', team: '' });
 });
 
 function seedDir() {
@@ -60,7 +64,10 @@ test('seed: conversions, orphans skipped, idempotent', () => {
     { users: 3, admins: 1, restaurant: 1, menu: 1, review: 1, likes: 1, tutorial: 1, excluded: 1 },
   );
   const a = db.prepare(`SELECT * FROM users WHERE email = 'a@example.com'`).get();
-  assert.equal(a.department, '개발본부/웹');
+  const org = (where) => ({ ...db.prepare(`SELECT d.name AS d, t.name AS t FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN teams t ON t.id = u.team_id WHERE ${where}`).get() });
+  assert.deepEqual(org(`u.email = 'a@example.com'`), { d: '개발본부', t: '웹' });
+  assert.deepEqual(org(`u.id = 'g1'`), { d: '개발본부', t: '웹' }); // guest `본부/팀` split at the first `/`
+  assert.deepEqual([counts.departments, counts.teams], [1, 1]); // shared by member and guest
   assert.equal(a.status, 'APPROVED');
   assert.deepEqual({ ...db.prepare(`SELECT role, expires_on FROM users WHERE id = 'g1'`).get() }, { role: 'GUEST', expires_on: null });
   assert.equal(db.prepare(`SELECT comment FROM review`).get().comment, '줄\n바꿈');

@@ -1,4 +1,5 @@
 import { photoUrlOf } from '../avatar.js';
+import { ORG_COLUMNS, ORG_JOIN, joinDept } from './org.js';
 import { ok } from './util.js';
 
 // Bayesian shrinkage constant: ratings converge to the global mean under this many reviews
@@ -33,12 +34,12 @@ export function apiGetHallOfFame({ db }) {
   likes.forEach((l) => { const c = touch(l.user_email); if (c) c.likeCount++; });
 
   // Names come from users in any status (incl. DELETED) so past contributors keep their place; unknown emails get none.
-  const people = Object.fromEntries(db.prepare('SELECT id, email, name, department, role, status, photo_url FROM users').all().map((u) => [u.email, u]));
+  const people = Object.fromEntries(db.prepare(`SELECT u.id, u.email, u.name, u.role, u.status, u.photo_url, ${ORG_COLUMNS} FROM users u ${ORG_JOIN}`).all().map((u) => [u.email, u]));
   const users = Object.values(contrib).map((c) => ({
     email: c.email,
     ...(people[c.email] && {
       name: people[c.email].name,
-      department: people[c.email].department,
+      department: joinDept(people[c.email]),
       isGuest: people[c.email].role === 'GUEST',
       inactive: people[c.email].status !== 'APPROVED',
       thumbnailPhotoUrl: photoUrlOf(people[c.email]),

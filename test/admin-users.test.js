@@ -75,7 +75,7 @@ test('profile edit: self allowed, rank applies, validation', async (t) => {
   const { u, call } = await setup(t);
   assert.equal((await call('admin', 'apiAdminUpdateUser', u.admin.id, { name: ' 나 ', department: '개발' })).data.name, '나');
   assert.equal((await call('admin', 'apiAdminUpdateUser', u.sup.id, { name: 'x', department: 'y' })).success, false);
-  assert.equal((await call('admin', 'apiAdminUpdateUser', u.member.id, { name: ' ', department: 'y' })).message, '이름과 부서를 입력해주세요.');
+  assert.equal((await call('admin', 'apiAdminUpdateUser', u.member.id, { name: ' ', department: 'y' })).message, '이름을 입력해주세요.');
   assert.equal((await call('admin', 'apiAdminUpdateUser', u.member.id, { name: 'x'.repeat(51), department: 'y' })).success, false);
 });
 
@@ -265,4 +265,40 @@ test('apiUpdateMyProfile: own name only, validation, kept across later logins', 
   assert.deepEqual([cur.name, cur.department, cur.role], ['나만', 'Not Assigned', 'MEMBER']);
   await app.login('member@example.com');
   assert.equal(row('member@example.com').name, '나만');
+});
+
+test('apiGetAllUsers (누구랑 먹지? 명단): pre-approved user listed at once; disabled and deleted users drop out', async (t) => {
+  const { call } = await setup(t);
+  const emails = async () => (await call('admin', 'apiGetAllUsers')).data.map((u) => u.email);
+  const pre = (await call('admin', 'apiAdminPreapproveUser', { email: 'new@example.com', name: '새사람', department: '본부', team: '팀' })).data;
+  assert.ok((await emails()).includes('new@example.com')); // before any login
+  assert.ok((await call('admin', 'apiAdminSetUserStatus', pre.id, 'DISABLED')).success);
+  assert.ok(!(await emails()).includes('new@example.com'));
+  assert.ok((await call('admin', 'apiAdminSetUserStatus', pre.id, 'APPROVED')).success);
+  assert.ok((await emails()).includes('new@example.com'));
+  assert.ok((await call('admin', 'apiAdminDeleteUser', pre.id)).success);
+  assert.ok(!(await emails()).includes('new@example.com'));
+});
+
+test('user org fields: ids or names ("새로 추가" in one transaction), joined string for legacy views, team must match', async (t) => {
+  const { call, u, row } = await setup(t);
+  const made = (await call('admin', 'apiAdminUpdateUser', u.member.id, { name: 'm', department_name: ' 가본부 ', team_name: ' 나 ' })).data;
+  assert.deepEqual([made.department, made.dept, made.team], ['가본부/나', '가본부', '나']);
+  assert.equal((await call('admin', 'apiGetAllUsers')).data.find((x) => x.email === 'member@example.com').department, '가본부/나');
+  assert.equal((await call('member', 'apiGetCurrentUser')).data.department, '가본부/나');
+  // Same names again reuse the rows.
+  const again = (await call('admin', 'apiAdminUpdateUser', u.admin.id, { name: 'a', department_name: '가본부', team_name: '나' })).data;
+  assert.deepEqual([again.department_id, again.team_id], [made.department_id, made.team_id]);
+  // A team from another department is refused; nothing is created by a refused call.
+  const other = (await call('admin', 'apiAdminSaveDepartment', { name: '다본부' })).data;
+  assert.equal((await call('admin', 'apiAdminUpdateUser', u.member.id, { name: 'm', department_id: other.id, team_id: made.team_id })).message, '팀은 선택한 부서에 속해야 합니다.');
+  assert.equal((await call('admin', 'apiAdminUpdateUser', u.member.id, { name: 'm', department_name: '새본부', team_name: 'a/b' })).success, false);
+  assert.equal((await call('admin', 'apiAdminListOrg')).data.some((d) => d.name === '새본부'), false);
+  assert.equal((await call('admin', 'apiAdminUpdateUser', u.member.id, { name: 'm', team_name: '혼자' })).message, '팀을 정하려면 부서를 먼저 정하세요.');
+  // Blank: unassigned.
+  const blank = (await call('admin', 'apiAdminUpdateUser', u.member.id, { name: 'm' })).data;
+  assert.deepEqual([blank.department, blank.dept, blank.team], ['Not Assigned', null, null]);
+  assert.equal(row('member@example.com').department_id, null);
+  const pre = (await call('admin', 'apiAdminPreapproveUser', { email: 'p2@example.com', department_name: '다본부', team_name: '라' })).data;
+  assert.deepEqual([pre.department, pre.department_id], ['다본부/라', other.id]);
 });

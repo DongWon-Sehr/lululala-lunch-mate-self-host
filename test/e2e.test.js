@@ -34,7 +34,7 @@ test('E2E: unauthenticated → /login, fake login → assembled index → RPC ro
 
   const res = await (await app.rpc('apiGetCurrentUser', [], session)).json();
   assert.match(res.data.profileUrl, /^\/avatar\/[\w-]+\.svg$/);
-  assert.deepEqual(res, { success: true, data: { email: 'member@example.com', profileUrl: res.data.profileUrl, isAdmin: false, role: 'MEMBER', name: 'member@example.com', department: 'Not Assigned' }, message: 'Success' });
+  assert.deepEqual(res, { success: true, data: { email: 'member@example.com', profileUrl: res.data.profileUrl, isAdmin: false, role: 'MEMBER', name: 'member@example.com', department: 'Not Assigned', dept: null, team: null }, message: 'Success' });
 });
 
 test('menu paths: index with a session, /login without; unknown paths 404; same list as the frontend', async (t) => {
@@ -51,10 +51,11 @@ test('menu paths: index with a session, /login without; unknown paths 404; same 
   }
   assert.equal((await app.get('/nope', session)).status, 404);
   assert.equal((await app.get('/wheel/', session)).status, 404);
+  assert.equal((await app.get('/admin/nope', session)).status, 404);
 
   const js = readFileSync(new URL('../web/javascript.html', import.meta.url), 'utf8');
-  const front = js.match(/const VIEW_PATHS = (\{[^}]+\});/)[1];
-  assert.deepEqual(Object.values(JSON.parse(front.replace(/(\w+):/g, '"$1":'))).sort(), [...VIEW_PATHS].sort());
+  const paths = (name) => Object.values(JSON.parse(js.match(new RegExp(`const ${name} = (\\{[^}]+\\});`))[1].replace(/(\w+):/g, '"$1":')));
+  assert.deepEqual([...new Set([...paths('VIEW_PATHS'), ...paths('ADMIN_TAB_PATHS')])].sort(), [...VIEW_PATHS].sort());
 });
 
 test('missing web/index.html → GET / is 503 but server still serves RPC', async (t) => {

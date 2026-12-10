@@ -2,11 +2,26 @@ PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
 
+-- 부서·팀 (policy 2.3). sort_order = 화면 표시 순서(관리자 설정에서 바꿈, 시드 초기값은 env DEPARTMENT_ORDER).
+CREATE TABLE IF NOT EXISTS departments (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS teams (
+  id            INTEGER PRIMARY KEY,
+  department_id INTEGER NOT NULL REFERENCES departments(id),
+  name          TEXT NOT NULL,
+  UNIQUE (department_id, name)
+);
+
 CREATE TABLE IF NOT EXISTS users (
   id               TEXT PRIMARY KEY,
   email            TEXT NOT NULL UNIQUE,
   name             TEXT NOT NULL,
-  department       TEXT NOT NULL DEFAULT 'Not Assigned',
+  department_id    INTEGER REFERENCES departments(id),  -- NULL = 미지정(화면: Not Assigned, 게스트는 Guest)
+  team_id          INTEGER REFERENCES teams(id),        -- NULL 허용. 있으면 department_id 의 팀(서버 검증)
   status           TEXT NOT NULL DEFAULT 'PENDING'
                    CHECK (status IN ('PENDING','APPROVED','REJECTED','DISABLED','DELETED')),
   role             TEXT NOT NULL DEFAULT 'MEMBER' CHECK (role IN ('SUPER_ADMIN','ADMIN','MEMBER','GUEST')),

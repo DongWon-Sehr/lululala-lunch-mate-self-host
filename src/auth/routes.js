@@ -85,8 +85,8 @@ export function completeLogin(db, env, profile, now = new Date()) {
     } else {
       const sup = env.superAdminEmails.includes(profile.email);
       db.prepare(
-        `INSERT INTO users (id, email, name, department, status, role, provider, provider_user_id, photo_url, approved_at, last_login_at, created_at, updated_at)
-         VALUES (?, ?, ?, 'Not Assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO users (id, email, name, status, role, provider, provider_user_id, photo_url, approved_at, last_login_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         randomUUID(), profile.email, profile.name || profile.email,
         sup ? 'APPROVED' : 'PENDING', sup ? 'SUPER_ADMIN' : 'MEMBER',

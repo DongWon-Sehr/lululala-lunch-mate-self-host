@@ -1,10 +1,13 @@
 import { avatarSvg, photoUrlOf } from '../avatar.js';
 import { hasRole } from '../auth/session.js';
+import { ORG_COLUMNS, ORG_JOIN, joinDept } from './org.js';
 import { fail, ok } from './util.js';
 
-export function apiGetCurrentUser({ user }) {
+export function apiGetCurrentUser({ db, user }) {
+  const org = db.prepare(`SELECT ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.id = ?`).get(user.id) || {};
+  const u = { ...user, ...org };
   return ok(
-    { email: user.email, profileUrl: photoUrlOf(user), isAdmin: hasRole(user, 'ADMIN'), role: user.role, name: user.name, department: user.department },
+    { email: user.email, profileUrl: photoUrlOf(user), isAdmin: hasRole(user, 'ADMIN'), role: user.role, name: user.name, department: joinDept(u), dept: org.dept_name ?? null, team: org.team_name ?? null },
     null,
   );
 }
@@ -27,13 +30,14 @@ export function apiGetAllUsers({ db }) {
   const reviews = count('review');
   const likes = count('likes');
   const users = db
-    .prepare(`SELECT id, name, email, department, role, photo_url FROM users WHERE status = 'APPROVED' ORDER BY role = 'GUEST', email`)
+    .prepare(`SELECT u.id, u.name, u.email, u.role, u.photo_url, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.status = 'APPROVED' ORDER BY u.role = 'GUEST', u.email`)
     .all()
     .map((u) => ({
       name: u.name,
       email: u.email,
       thumbnailPhotoUrl: photoUrlOf(u),
-      department: u.department || (u.role === 'GUEST' ? 'Guest' : 'Not Assigned'),
+      department: joinDept(u),
+      deptOrder: u.dept_order ?? null, // 누구랑 먹지? 부서 그룹 순서(departments.sort_order)
       isGuest: u.role === 'GUEST',
       reviewCount: reviews[u.email] || 0,
       likeCount: likes[u.email] || 0,

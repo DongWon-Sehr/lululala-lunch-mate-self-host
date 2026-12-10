@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb, tx } from '../src/db.js';
+import { ensureDepartment, ensureTeam } from '../src/services/org.js';
 
 /** RFC4180-ish: quoted fields may hold commas, quotes ("") and newlines. Returns array of row objects. */
 export function parseCsv(text) {
@@ -47,17 +48,27 @@ export const normEmail = (s) => String(s ?? '').trim().toLowerCase();
 // created_by keeps the SYSTEM sentinel as-is; only email values are lowercased.
 const normActor = (s) => (String(s).includes('@') ? normEmail(s) : String(s).trim() || 'SYSTEM');
 
-/** members `부서`·`팀` → `콘텐츠운영본부/FAST`. */
+/** members `부서`·`팀` → { department: '콘텐츠운영본부', team: 'FAST' } (→ departments / teams rows; null = 미지정). */
 export function toDepartment(dept, team) {
   const d = String(dept ?? '').replace(/\s/g, '');
   const t = String(team ?? '').trim().replace(/팀$/, '');
-  if (!d) return t || 'Not Assigned';
-  return t ? `${d}/${t}` : d;
+  // No department: the team stands in for it, as the joined string did before the split.
+  if (!d) return { department: t || null, team: '' };
+  return { department: d, team: t };
 }
+
+/** guest `department` (`본부/팀` or `본부`) → split at the first `/`. */
+export const splitDepartment = (value, fallback) => {
+  const s = String(value ?? '').trim();
+  if (!s) return { department: fallback, team: '' };
+  const i = s.indexOf('/');
+  return i < 0 ? { department: s, team: '' } : { department: s.slice(0, i), team: s.slice(i + 1) };
+};
 
 const findFile = (files, suffix) => files.find((f) => f.endsWith(suffix));
 
-export function seed(db, seedDir) {
+/** departmentOrder: initial departments.sort_order for new departments (env DEPARTMENT_ORDER); the rest follow by name. */
+export function seed(db, seedDir, departmentOrder = []) {
   const files = readdirSync(seedDir);
   const read = (suffix, required = true) => {
     const f = typeof suffix === 'string' ? findFile(files, suffix) : files.find((x) => suffix.test(x));
@@ -70,30 +81,41 @@ export function seed(db, seedDir) {
   const now = new Date().toISOString();
 
   tx(db, () => {
+    // --- departments / teams: new names get sort_order after existing ones (configured order first, then 가나다순) ---
+    const members = read(/^slack-.*-members\.csv$/).filter((m) => normEmail(m.email)).map((m) => ({ m, org: toDepartment(m['부서'], m['팀']) }));
+    const guests = read(' - guest.csv').map((g) => ({ g, org: splitDepartment(g.department, null) }));
+    const names = [...new Set([...members, ...guests].map((x) => x.org.department).filter(Boolean))];
+    const rank = (n) => (departmentOrder.indexOf(n) < 0 ? Infinity : departmentOrder.indexOf(n));
+    names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'ko')).forEach((n) => ensureDepartment(db, n));
+    const orgIds = ({ department, team }) => {
+      if (!department) return { department_id: null, team_id: null };
+      const department_id = ensureDepartment(db, department);
+      return { department_id, team_id: team ? ensureTeam(db, department_id, team) : null };
+    };
+
     // --- users: synced every run ---
     const upsert = (u) => {
       const existing = db.prepare('SELECT id, status FROM users WHERE email = ?').get(u.email);
       if (existing) {
         db.prepare(
-          `UPDATE users SET name = ?, department = ?, slack_id = COALESCE(?, slack_id),
+          `UPDATE users SET name = ?, department_id = ?, team_id = ?, slack_id = COALESCE(?, slack_id),
              role = CASE WHEN role IN ('MEMBER','GUEST') THEN ? ELSE role END,
              status = CASE status WHEN 'PENDING' THEN 'APPROVED' ELSE status END,
              approved_at = CASE status WHEN 'PENDING' THEN ? ELSE approved_at END, updated_at = ?
            WHERE id = ?`,
-        ).run(u.name, u.department, u.slack_id ?? null, u.role, now, now, existing.id);
+        ).run(u.name, u.department_id, u.team_id, u.slack_id ?? null, u.role, now, now, existing.id);
       } else {
         db.prepare(
-          `INSERT INTO users (id, email, name, department, role, status, slack_id, approved_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?)`,
-        ).run(u.id ?? randomUUID(), u.email, u.name, u.department, u.role, u.slack_id ?? null, now, u.created_at ?? now, now);
+          `INSERT INTO users (id, email, name, department_id, team_id, role, status, slack_id, approved_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?)`,
+        ).run(u.id ?? randomUUID(), u.email, u.name, u.department_id, u.team_id, u.role, u.slack_id ?? null, now, u.created_at ?? now, now);
       }
     };
-    for (const m of read(/^slack-.*-members\.csv$/)) {
-      if (!normEmail(m.email)) continue;
-      upsert({ email: normEmail(m.email), name: m.username.trim(), department: toDepartment(m['부서'], m['팀']), slack_id: m.slack_id || null, role: 'MEMBER' });
+    for (const { m, org } of members) {
+      upsert({ email: normEmail(m.email), name: m.username.trim(), ...orgIds(org), slack_id: m.slack_id || null, role: 'MEMBER' });
     }
-    for (const g of read(' - guest.csv')) {
-      upsert({ id: g.id, email: normEmail(g.email), name: g.name.trim(), department: g.department || 'Guest', role: 'GUEST', created_at: parseKstDate(g.created_at) });
+    for (const { g, org } of guests) {
+      upsert({ id: g.id, email: normEmail(g.email), name: g.name.trim(), ...orgIds(org), role: 'GUEST', created_at: parseKstDate(g.created_at) });
     }
     for (const a of read(' - admin.csv')) {
       const r = db.prepare(`UPDATE users SET role = 'ADMIN', updated_at = ? WHERE email = ? AND role IN ('MEMBER','GUEST')`).run(now, normEmail(a.email));
@@ -154,7 +176,7 @@ export function seed(db, seedDir) {
   });
 
   const counts = {};
-  for (const t of ['users', 'restaurant', 'menu', 'review', 'likes', 'tutorial', 'excluded']) {
+  for (const t of ['users', 'departments', 'teams', 'restaurant', 'menu', 'review', 'likes', 'tutorial', 'excluded']) {
     counts[t] = db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
   }
   counts.admins = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role IN ('ADMIN','SUPER_ADMIN')`).get().n;
@@ -165,5 +187,6 @@ export function seed(db, seedDir) {
 
 if (import.meta.main) {
   const db = openDb(process.env.DB_PATH || './data/app.db');
-  console.log(seed(db, process.argv[2] || './seed'));
+  const order = (process.env.DEPARTMENT_ORDER || '').split(',').map((s) => s.replace(/\s/g, '')).filter(Boolean);
+  console.log(seed(db, process.argv[2] || './seed', order));
 }

@@ -21,6 +21,18 @@
   };
   // #/list-range
 
+  // #merge-selection: 누구랑 먹지? selection when the member list is reloaded (test/list-range.test.js).
+  // Kept: current choices of people still listed. Dropped: people no longer listed. New people: selected unless default-excluded.
+  const mergeSelectedEmails = (selected, prevEmails, nextEmails, excluded) => {
+    const prev = new Set(prevEmails);
+    const next = new Set(nextEmails);
+    const ex = new Set(excluded);
+    const out = new Set([...selected].filter((e) => next.has(e)));
+    nextEmails.forEach((e) => { if (!prev.has(e) && !ex.has(e)) out.add(e); });
+    return out;
+  };
+  // #/merge-selection
+
   const {
     createApp,
     ref,
@@ -49,14 +61,22 @@
       const allReviews = ref([]);
       // Menu ↔ URL path. server.js VIEW_PATHS serves the same paths (test/e2e.test.js keeps them in sync).
       const VIEW_PATHS = { list: "/", wheel: "/wheel", lunchmate: "/lunch-mate", halloffame: "/hall-of-fame", mypage: "/mypage", admin: "/admin" };
-      const viewFromPath = (path) => Object.keys(VIEW_PATHS).find((k) => VIEW_PATHS[k] === path) || "list";
+      // Admin settings tabs; "/admin" is the users tab. server.js VIEW_PATHS lists these too.
+      const ADMIN_TAB_PATHS = { users: "/admin", org: "/admin/org", excluded: "/admin/excluded" };
+      const adminTabFromPath = (path) => Object.keys(ADMIN_TAB_PATHS).find((k) => ADMIN_TAB_PATHS[k] === path) || "users";
+      const viewFromPath = (path) =>
+        Object.values(ADMIN_TAB_PATHS).includes(path) ? "admin" : Object.keys(VIEW_PATHS).find((k) => VIEW_PATHS[k] === path) || "list";
       const currentTab = ref(viewFromPath(location.pathname));
-      // One watch covers every place that assigns currentTab; popstate only restores, so no duplicate push.
-      watch(currentTab, (tab) => {
-        const path = VIEW_PATHS[tab] || "/";
+      const adminTab = ref(adminTabFromPath(location.pathname));
+      // One watch covers every place that assigns currentTab / adminTab; popstate only restores, so no duplicate push.
+      watch([currentTab, adminTab], ([tab, sub]) => {
+        const path = tab === "admin" ? ADMIN_TAB_PATHS[sub] : VIEW_PATHS[tab] || "/";
         if (location.pathname !== path) history.pushState(null, "", path);
       });
-      window.addEventListener("popstate", () => { currentTab.value = viewFromPath(location.pathname); });
+      window.addEventListener("popstate", () => {
+        currentTab.value = viewFromPath(location.pathname);
+        adminTab.value = adminTabFromPath(location.pathname);
+      });
       const pageSize = ref(30);
       const currentPage = ref(1);
 
@@ -329,27 +349,98 @@
       // Roles at or below my own (the server enforces the same rule)
       const assignableRoles = computed(() => ROLE_ORDER.slice(0, ROLE_ORDER.indexOf(currentUser.value.role) + 1));
       const roleOptions = computed(() => assignableRoles.value.map(r => ({ value: r, label: USER_ROLE_BADGES[r].label, class: USER_ROLE_BADGES[r].class })));
-      const adminDepartments = computed(() => [...new Set(adminUsers.value.map(u => u.department).filter(Boolean))].sort(compareDepartments));
+      // Organisation (departments in display order, each with its teams) from apiAdminListOrg.
+      const orgList = ref([]);
+      const deptNameOptions = computed(() => orgList.value.map((d) => d.name));
+      const teamNameOptions = computed(() => (orgList.value.find((d) => d.name === userForm.value.department) || { teams: [] }).teams.map((t) => t.name));
       // KST date (YYYY-MM-DD) regardless of the browser time zone
       const todayKst = (offsetDays = 0) => new Date(Date.now() + 9 * 3600000 + offsetDays * 86400000).toISOString().slice(0, 10);
       const guestExpiryClass = (user) =>
         !user.expires_on ? 'text-red-600 font-bold' : user.expires_on <= todayKst(7) ? 'text-orange-600 font-bold' : 'text-gray-500';
 
-      // google.script.run as a promise; resolves null on transport failure
+      // Member list used by 누구랑 먹지?, excluded chips and Hall of Fame fallbacks. Reloaded after every user change
+      // instead of patching it by hand; other people's browsers see it on their next reload (no push).
+      const refreshAllUsers = () => new Promise((resolve) => {
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res && res.success) {
+              const prev = allUsers.value.map((u) => u.email);
+              allUsers.value = res.data;
+              selectedUserEmails.value = mergeSelectedEmails(selectedUserEmails.value, prev, res.data.map((u) => u.email), excludedEmailsList.value);
+            }
+            resolve();
+          })
+          .withFailureHandler(() => resolve())
+          .apiGetAllUsers();
+      });
+      const USER_CHANGING_RPCS = new Set(['apiAdminPreapproveUser', 'apiAdminSetUserStatus', 'apiAdminSetUserRole', 'apiAdminUpdateUser', 'apiAdminDeleteUser',
+        'apiAdminSaveDepartment', 'apiAdminSaveTeam', 'apiAdminMoveDepartment', 'apiAdminDeleteDepartment', 'apiAdminDeleteTeam']);
+
+      // google.script.run as a promise; resolves null on transport failure. Successful user changes reload allUsers.
       const runAdmin = (name, ...args) => new Promise((resolve) => {
-        google.script.run.withSuccessHandler(resolve).withFailureHandler(() => resolve(null))[name](...args);
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (res && res.success && USER_CHANGING_RPCS.has(name)) refreshAllUsers();
+            resolve(res);
+          })
+          .withFailureHandler(() => resolve(null))[name](...args);
       });
       const failMessage = (res) => (res && res.message ? res.message : "서버 에러");
       const replaceAdminUser = (row) => {
         adminUsers.value = adminUsers.value.map(u => u.id === row.id ? row : u);
       };
 
+      const loadOrg = () => runAdmin('apiAdminListOrg').then((res) => { if (res && res.success) orgList.value = res.data; });
       const loadAdminData = () => {
         isAdminLoading.value = true;
-        runAdmin('apiAdminListUsers').then((res) => {
+        Promise.all([runAdmin('apiAdminListUsers'), loadOrg()]).then(([res]) => {
           if (res && res.success) adminUsers.value = res.data;
           isAdminLoading.value = false;
         });
+      };
+
+      // 부서·팀 관리: add/rename via one small form, delete via the confirm modal. Every success reloads
+      // the org list and the admin user table here, and allUsers through runAdmin (names show up everywhere at once).
+      const orgForm = ref({ visible: false });
+      const openOrgForm = (kind, target = {}, department = null) => {
+        orgForm.value = { visible: true, kind, id: target.id ?? null, department_id: department ? department.id : null, department_name: department ? department.name : '', name: target.name || '', saving: false };
+      };
+      const afterOrgChange = (res, label) => {
+        if (!res || !res.success) { showAlert(`${label} 실패: ` + failMessage(res), "오류"); return false; }
+        loadAdminData();
+        return true;
+      };
+      const submitOrgForm = async () => {
+        const f = orgForm.value;
+        f.saving = true;
+        const res = f.kind === 'dept'
+          ? await runAdmin('apiAdminSaveDepartment', { id: f.id, name: f.name })
+          : await runAdmin('apiAdminSaveTeam', { id: f.id, department_id: f.department_id, name: f.name });
+        f.saving = false;
+        if (afterOrgChange(res, '저장')) f.visible = false;
+      };
+      const moveDepartment = async (dept, direction) => afterOrgChange(await runAdmin('apiAdminMoveDepartment', dept.id, direction), '순서 변경');
+      const deleteDepartment = async (dept) => {
+        if (!(await showConfirm(`${dept.name} 부서를 삭제하시겠습니까?${dept.teams.length ? '\n인원이 없는 팀도 함께 삭제됩니다.' : ''}`, "부서 삭제"))) return;
+        afterOrgChange(await runAdmin('apiAdminDeleteDepartment', dept.id), '삭제');
+      };
+      const deleteTeam = async (team) => {
+        if (!(await showConfirm(`${team.name} 팀을 삭제하시겠습니까?`, "팀 삭제"))) return;
+        afterOrgChange(await runAdmin('apiAdminDeleteTeam', team.id), '삭제');
+      };
+      const deptMenu = (dept) => [
+        { label: '이름 수정', icon: 'ph-pencil-simple', onSelect: () => openOrgForm('dept', dept) },
+        { label: '팀 추가', icon: 'ph-plus', onSelect: () => openOrgForm('team', {}, dept) },
+        { label: '삭제', icon: 'ph-trash', danger: true, onSelect: () => deleteDepartment(dept) },
+      ];
+      // Admin settings tabs: arrow keys move between tabs (role="tablist").
+      const ADMIN_TABS = [['users', '사용자 관리'], ['org', '부서·팀 관리'], ['excluded', '기본 제외 인원']];
+      const onAdminTabKeydown = (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        const keys = ADMIN_TABS.map(([k]) => k);
+        const i = (keys.indexOf(adminTab.value) + (e.key === 'ArrowRight' ? 1 : keys.length - 1)) % keys.length;
+        adminTab.value = keys[i];
+        nextTick(() => document.getElementById('admin-tab-' + keys[i])?.focus());
       };
       // Loaded when the admin screen opens, not with My Page
       watch([currentTab, () => currentUser.value.isAdmin], ([tab, isAdmin]) => {
@@ -364,13 +455,27 @@
           user,
           email: user ? user.email : "",
           name: user && mode === 'edit' ? user.name : "",
-          department: user && mode === 'edit' ? user.department : "",
+          department: user && mode === 'edit' ? user.dept || "" : "",
+          team: user && mode === 'edit' ? user.team || "" : "",
           roleEditable: mode !== 'edit' || user.manageable,
           role: presetRole || (mode === 'preapprove' || !user ? 'MEMBER' : mode === 'approve' && ['ADMIN', 'SUPER_ADMIN'].includes(user.role) && user.status !== 'APPROVED' ? 'MEMBER' : user.role),
           expires_on: user && user.expires_on ? user.expires_on : "",
           saving: false,
         };
       };
+
+      // Combobox names → ids when they exist, else names (the server creates them in the same transaction).
+      const orgFields = (f) => {
+        const deptName = String(f.department || "").trim();
+        const teamName = String(f.team || "").trim();
+        const dept = orgList.value.find((d) => d.name === deptName);
+        const team = dept && dept.teams.find((t) => t.name === teamName);
+        return { department_id: dept ? dept.id : null, department_name: dept ? "" : deptName, team_id: team ? team.id : null, team_name: team ? "" : teamName };
+      };
+      // A team belongs to one department: changing the department drops a team that is not one of its teams.
+      watch(() => userForm.value.department, () => {
+        if (userForm.value.team && !teamNameOptions.value.includes(userForm.value.team)) userForm.value.team = "";
+      });
 
       const submitUserForm = async () => {
         const f = userForm.value;
@@ -381,10 +486,11 @@
         }
         f.saving = true;
         if (f.mode === 'preapprove') {
-          const res = await runAdmin('apiAdminPreapproveUser', { email: f.email, name: f.name, department: f.department, role: f.role, expires_on: expires });
+          const res = await runAdmin('apiAdminPreapproveUser', { email: f.email, name: f.name, ...orgFields(f), role: f.role, expires_on: expires });
           f.saving = false;
           if (!res || !res.success) return showAlert("등록 실패: " + failMessage(res), "오류");
           adminUsers.value = [res.data, ...adminUsers.value.filter(u => u.id !== res.data.id)];
+          loadOrg();
           f.visible = false;
           return;
         }
@@ -399,10 +505,10 @@
         // edit: profile and role go through separate RPCs (different permission rules)
         const u = f.user;
         const calls = [];
-        if (f.name !== u.name || f.department !== u.department) calls.push(['apiAdminUpdateUser', u.id, { name: f.name, department: f.department }]);
+        if (f.name !== u.name || f.department !== (u.dept || "") || f.team !== (u.team || "")) calls.push(['apiAdminUpdateUser', u.id, { name: f.name, ...orgFields(f) }]);
         if (f.roleEditable && (f.role !== u.role || (expires || null) !== (u.expires_on || null))) calls.push(['apiAdminSetUserRole', u.id, f.role, expires]);
-        // Optimistic UI; on failure reload the list because one of two calls may already have applied
-        replaceAdminUser({ ...u, name: f.name.trim(), department: f.department.trim(), role: f.roleEditable ? f.role : u.role, expires_on: f.roleEditable && f.role === 'GUEST' ? expires : null });
+        // Optimistic UI for name/role; department/team come back from the server. On failure reload: one call may have applied.
+        replaceAdminUser({ ...u, name: f.name.trim(), role: f.roleEditable ? f.role : u.role, expires_on: f.roleEditable && f.role === 'GUEST' ? expires : null });
         f.visible = false;
         for (const [name, ...args] of calls) {
           const res = await runAdmin(name, ...args);
@@ -413,6 +519,7 @@
           }
           replaceAdminUser(res.data);
         }
+        if (calls.some(([name]) => name === 'apiAdminUpdateUser')) loadOrg(); // "새로 추가" may have created a department/team
       };
 
       const changeAdminUserRole = (user, role) => {
@@ -461,9 +568,7 @@
 
       // Default-excluded members: chips show names (looked up in allUsers), added via a name/email picker.
       // Saved on every add/remove like before (apiSaveExcludedEmails, optimistic + rollback); storage stays email-based.
-      const excludedQuery = ref("");
-      const excludedPickerOpen = ref(false);
-      const excludedActive = ref(0);
+      const excludedPick = ref(""); // AppCombobox value; reset to "" after each add
       const userByEmail = computed(() => Object.fromEntries(allUsers.value.map((u) => [String(u.email).toLowerCase(), u])));
       const excludedChips = computed(() => {
         const nameCount = {};
@@ -474,20 +579,12 @@
           return { email, label: u.name, hint: nameCount[u.name] > 1 ? email.split("@")[0] : "", known: true };
         });
       });
-      const excludedCandidates = computed(() => {
-        const q = excludedQuery.value.trim().toLowerCase();
-        if (!q) return [];
+      // Options for the "구성원 추가" AppCombobox: members not excluded yet; filter matches name, department and email.
+      const excludedOptions = computed(() => {
         const excluded = new Set(excludedEmailsList.value);
         return allUsers.value
-          .filter((u) => {
-            const email = String(u.email).toLowerCase();
-            return !excluded.has(email) && (String(u.name).toLowerCase().includes(q) || email.includes(q));
-          })
-          .slice(0, 20);
-      });
-      watch(excludedQuery, () => {
-        excludedActive.value = 0;
-        excludedPickerOpen.value = true;
+          .filter((u) => !excluded.has(String(u.email).toLowerCase()))
+          .map((u) => ({ value: String(u.email).toLowerCase(), label: u.name, sub: `${u.department || 'Not Assigned'} · ${u.email}` }));
       });
 
       const saveExcluded = (newList, onRollback) => {
@@ -505,33 +602,16 @@
           .apiSaveExcludedEmails(newList);
       };
 
-      const addExcludedUser = (user) => {
-        const email = String(user.email).toLowerCase();
-        if (excludedEmailsList.value.includes(email)) return;
-        excludedQuery.value = "";
-        excludedPickerOpen.value = false;
+      const addExcludedEmail = (value) => {
+        excludedPick.value = "";
+        const email = String(value || "").toLowerCase();
+        if (!email || excludedEmailsList.value.includes(email)) return;
         // Same as before: a newly excluded member is unchecked in "누구랑 먹지?"
         const wasSelected = selectedUserEmails.value.delete(email);
         saveExcluded([...excludedEmailsList.value, email], () => { if (wasSelected) selectedUserEmails.value.add(email); });
       };
 
       const removeExcludedEmail = (email) => saveExcluded(excludedEmailsList.value.filter((e) => e !== email));
-
-      const onExcludedKeydown = (e) => {
-        const list = excludedCandidates.value;
-        if (e.key === "Escape") {
-          excludedPickerOpen.value = false;
-        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          excludedPickerOpen.value = true;
-          if (list.length) excludedActive.value = (excludedActive.value + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
-        } else if (e.key === "Enter") {
-          if (e.isComposing || e.keyCode === 229) return; // Korean IME: this Enter only commits the syllable
-          e.preventDefault();
-          if (excludedPickerOpen.value && list[excludedActive.value]) addExcludedUser(list[excludedActive.value]);
-        }
-      };
-
 
       const setAdminUserStatus = async (user, status) => {
         if (status === 'REJECTED' || status === 'DISABLED') {
@@ -548,13 +628,10 @@
           adminUsers.value = previousList;
           showAlert("상태 변경 실패: " + (res && res.message ? res.message : "서버 에러"), "오류");
         };
-        google.script.run
-          .withSuccessHandler((res) => {
-            if (!res || !res.success) rollback(res);
-            else replaceAdminUser(res.data);
-          })
-          .withFailureHandler(() => rollback())
-          .apiAdminSetUserStatus(user.id, status);
+        runAdmin('apiAdminSetUserStatus', user.id, status).then((res) => {
+          if (!res || !res.success) rollback(res);
+          else replaceAdminUser(res.data);
+        });
       };
 
       let wheelRotation = 0;
@@ -708,7 +785,7 @@
            groups[dept].custom = customUsersMap.value[dept];
         });
 
-        return Object.keys(groups).sort(compareDepartments).reduce((acc, key) => {
+        return Object.keys(groups).sort(makeDepartmentCompare(departmentOrderOf(allUsers.value))).reduce((acc, key) => {
           acc[key] = groups[key];
           return acc;
         }, {});
@@ -730,12 +807,11 @@
           : "?";
       });
 
-      // My Page: rename myself (apiUpdateMyProfile). Optimistic; mirrors the new name into allUsers / Hall of Fame.
+      // My Page: rename myself (apiUpdateMyProfile). Optimistic for the header / Hall of Fame; allUsers is reloaded on success.
       const myNameDraft = ref(null);
       const applyMyName = (name) => {
         const email = String(currentUser.value.email || "").toLowerCase();
         currentUser.value = { ...currentUser.value, name };
-        allUsers.value = allUsers.value.map((u) => (String(u.email).toLowerCase() === email ? { ...u, name } : u));
         if (hallOfFame.value) hallOfFame.value.users.forEach((u) => { if (u.email === email && u.name) u.name = name; });
       };
       const saveMyName = () => {
@@ -748,6 +824,7 @@
           .withSuccessHandler((res) => {
             if (res && res.success) {
               applyMyName(res.data.name);
+              refreshAllUsers();
               showToast("이름이 변경되었습니다.");
             } else {
               applyMyName(previous);
@@ -2893,14 +2970,11 @@
         isCapturingResult,
         toast,
         excludedEmailsList,
-        excludedQuery,
-        excludedPickerOpen,
-        excludedActive,
+        excludedPick,
+        excludedOptions,
         excludedChips,
-        excludedCandidates,
-        addExcludedUser,
+        addExcludedEmail,
         removeExcludedEmail,
-        onExcludedKeydown,
         adminUsers,
         pendingAdminUsers,
         USER_STATUS_BADGES,
@@ -2908,7 +2982,18 @@
         setAdminUserStatus,
         isAdminLoading,
         USER_FORM_TITLES,
-        adminDepartments,
+        orgList,
+        deptNameOptions,
+        teamNameOptions,
+        orgForm,
+        openOrgForm,
+        submitOrgForm,
+        moveDepartment,
+        deleteTeam,
+        deptMenu,
+        adminTab,
+        ADMIN_TABS,
+        onAdminTabKeydown,
         todayKst,
         guestExpiryClass,
         userForm,
@@ -2921,5 +3006,5 @@
         deleteAdminUser,
       };
     },
-  }).component('AppSelect', AppSelect).component('AppMenu', AppMenu).mount("#app");
+  }).component('AppSelect', AppSelect).component('AppMenu', AppMenu).component('AppCombobox', AppCombobox).mount("#app");
 </script>
