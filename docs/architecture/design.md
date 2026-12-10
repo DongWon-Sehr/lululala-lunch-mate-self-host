@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.3  
-**최근작성일:** 2026.12.10 11:04:32  
+**버전:** Draft 0.4  
+**최근작성일:** 2026.12.10 11:12:11  
 **관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -109,7 +109,7 @@
 |---|---|---|
 | `Session.getActiveUser().getEmail()` | `UserService`·`ReviewService`(3)·`LikeService`(2)·`TutorialService`(2)·`RestaurantService`·`MenuService` | 세션의 `ctx.user.email` 을 핸들러 첫 인자로 전달 |
 | 웹앱 접근 제어 `access: DOMAIN` | `appsscript.json` | OAuth 로그인 + 승인제(4장) |
-| `AdminDirectory.Users.list` (부서, `suspended` 제외, `뉴 아이디/Common` 부서 제외) | `UserService.getAllUsers` | `users` 테이블(APPROVED만). 비활성 계정은 `status=DISABLED` |
+| `AdminDirectory.Users.list` (부서, `suspended` 제외, 회사 공용 `…/Common` 부서 제외) | `UserService.getAllUsers` | `users` 테이블(APPROVED만). 비활성 계정은 `status=DISABLED` |
 | `AdminDirectory.Users.get` (thumbnailPhotoUrl) | `UserService.getCurrentUser` | 로그인 때 Google userinfo `picture` 를 `users.photo_url` 에 저장(https `*.googleusercontent.com` 만). 없으면 서버가 만드는 기본 아바타 `/avatar/<사용자 id>.svg`(실루엣 + id 해시로 고른 8색 중 하나). `profileUrl`·`thumbnailPhotoUrl`·명예의 전당 사진이 항상 값을 가지므로 프론트의 이니셜 분기는 타지 않는다. Google 사진이 깨지면 `javascript.html` 의 전역 `error` 리스너가 no-referrer 로 한 번 재시도한 뒤 기본 아바타로 바꾼다 |
 | `AdminDirectory.Users.Photos.get`, `UrlFetchApp` 사진 프록시 | `WebApi.js` | `apiGetUserPhotoDataUri` 가 기본 아바타 SVG data URI 를 준다. 결과 캡처에서 CORS 로 못 읽은 Google 사진은 기본 아바타로 그려진다. 외부 URL fetch 는 하지 않는다 |
 | `SpreadsheetApp` (DB), 셀 RichText 링크(`location` → `mapUrl`) | 전 서비스 | SQLite. CSV 내보내기에는 링크가 없으므로 `mapUrl` 은 항상 `''` (프론트 지도 임베드는 `location`·`name` 텍스트만 씀) |
@@ -290,7 +290,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 5. 레거시 HTML 수정 지점. 처음에는 아래 세 곳뿐이었고, 이후 사용자 관리·화면 경로·공통 컴포넌트 작업으로 8~15번이 늘었다. 세 번째는 `formatReviewComment` 가 출력 전체를 HTML 이스케이프하는 것이다(URL 은 원문에서 찾아 따로 이스케이프, 저장형 XSS 차단, policy 3.8).
    - `LayoutHeader.html` 프로필 영역에 로그아웃 버튼(`<form method="post" action="/auth/logout">`).
    - 관리자 설정은 마이페이지에서 분리했다(8번).
-6. `ModalRestaurant.html` 의 "구글 시트" 복구 안내 링크 2곳(L342, L415)은 문구를 "관리자에게 문의"로 바꾼다.
+6. `ModalRestaurant.html` 의 "구글 시트" 복구 안내 링크 2곳(L342, L415)은 문구를 "관리자에게 문의"로 바꾼다. 그 링크가 쓰던 `javascript.html` 의 `GOOGLE_SHEET_URL` 상수(레거시 시트 주소)와, GAS 웹앱이 iframe 안에서 돌 때 필요했던 `index.html` 의 `<base target="_top">` 도 지웠다. `web/`·`src/` 에 시트·Apps Script 주소가 없는지 `test/e2e.test.js` 가 검사한다. `BASE_WEBAPP_URL` 은 헤더 로고 링크(`/`)로 아직 쓰여 남겨 둔다.
 7. CDN(Tailwind, Vue, Phosphor, snapdom)은 그대로 쓴다.
 8. 관리자 설정 화면 `web/ViewAdmin.html`(신규, `index.html` 에 include 한 줄). 본문 위 가로 탭 사용자 관리(`/admin`, 승인 대기 수 배지)·부서·팀 관리(`/admin/org`)·기본 제외 인원(`/admin/excluded`). `role=tablist/tab/tabpanel`, `aria-selected`, ←→ 로 이동, 활성 탭은 주황 글자 + 주황 밑줄, 비활성은 회색, 좁은 화면에서는 탭 줄만 가로 스크롤. 탭은 `v-show` 로 바꾸며 데이터는 공유하므로 한 탭의 변경이 다른 탭에 그대로 보인다. 진입은 헤더 프로필(아바타) 바로 왼쪽의 톱니바퀴 아이콘 버튼(`ph ph-gear`, ADMIN 이상만, `aria-label`·`title` "관리자 설정", 40px, 관리자 화면일 때 탭과 같은 주황 배경). 메뉴 탭은 4개 그대로이고, 기존 `currentTab` 값 `admin`(`/admin`)으로 전환. 마이페이지에는 내 정보·나의 리뷰·찜 리스트만 남는다. 섹션:
    - 사용자 관리: [사전 계정 등록] 버튼, 승인 대기 목록([승인] → 승인 폼에서 역할·종료일 선택, [거절]), 전체 사용자 표(이름·이메일·부서·팀·역할·상태·종료일·관리). `manageable` 행만 역할 드롭다운(`AppSelect`, 자기 역할 이하). 관리 열은 케밥(⋮) 버튼 하나(`AppMenu`)이고 메뉴에는 그 행에서 가능한 것만 나온다: [수정](`editable`, 이름·부서·팀, 관리 가능하면 역할·종료일), [비활성화]/[다시 승인]/[승인](`manageable`, 상태에 따라), 구분선 아래 빨간 [삭제](`manageable`, 확인창 "작성한 리뷰는 남습니다"). 할 수 있는 것이 없는 행에는 케밥을 그리지 않는다(`adminUserActions`). 승인 대기 표의 [승인]/[거절] 은 버튼 그대로. 승인·수정·사전 등록은 `ModalAlert` 와 같은 틀의 작은 폼 하나를 모드만 바꿔 쓴다. 부서·팀은 `AppCombobox`(옵션은 `apiAdminListOrg`, 팀 옵션은 고른 부서의 팀, 부서를 바꿔 팀이 그 부서에 없으면 팀을 비움, 목록에 없는 이름은 "새로 추가" 로 보내 서버가 만든다), GUEST 를 고르면 `<input type="date">` 종료일이 필수로 나온다. GUEST 종료일이 없으면 "종료일 미지정"(빨강), 7일 이내면 주황으로 표시.

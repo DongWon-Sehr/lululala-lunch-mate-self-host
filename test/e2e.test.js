@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import http from 'node:http';
 import { VIEW_PATHS, assembleIndex } from '../server.js';
 import { addUser, startApp } from './helpers.js';
@@ -56,6 +56,15 @@ test('menu paths: index with a session, /login without; unknown paths 404; same 
   const js = readFileSync(new URL('../web/javascript.html', import.meta.url), 'utf8');
   const paths = (name) => Object.values(JSON.parse(js.match(new RegExp(`const ${name} = (\\{[^}]+\\});`))[1].replace(/(\w+):/g, '"$1":')));
   assert.deepEqual([...new Set([...paths('VIEW_PATHS'), ...paths('ADMIN_TAB_PATHS')])].sort(), [...VIEW_PATHS].sort());
+});
+
+test('no legacy Google Sheet / Apps Script links left in web/ and src/', () => {
+  for (const dir of ['../web/', '../src/', '../src/auth/', '../src/services/']) {
+    for (const f of readdirSync(new URL(dir, import.meta.url)).filter((n) => /\.(html|js|sql)$/.test(n))) {
+      const text = readFileSync(new URL(dir + f, import.meta.url), 'utf8');
+      assert.doesNotMatch(text, /docs\.google\.com\/spreadsheets|script\.google\.com/, dir + f);
+    }
+  }
 });
 
 test('missing web/index.html → GET / is 503 but server still serves RPC', async (t) => {

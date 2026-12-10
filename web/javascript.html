@@ -49,10 +49,7 @@
       const kebabButton = ref(null);
 
       // --- Constants ---
-      // App version (kept in sync with the version in the 기능명세서.md title)
       const APP_VERSION = "v<?!= APP_VERSION ?>"; // injected from package.json by server.js
-      const GOOGLE_SHEET_URL =
-        "https://docs.google.com/spreadsheets/d/1Zs610z6VE5AxeaJblNM8zRDu8fbGgn82F3nR7OId3ok/";
       const appElement = document.getElementById("app");
       const BASE_WEBAPP_URL = appElement ? appElement.dataset.appUrl : "";
 
@@ -2903,7 +2900,6 @@
         closeUserModal,
         searchQuery,
         APP_VERSION,
-        GOOGLE_SHEET_URL,
         BASE_WEBAPP_URL,
         handleCancel,
         formatReviewComment,
