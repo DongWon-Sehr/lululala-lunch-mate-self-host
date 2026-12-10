@@ -1,0 +1,77 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseBool, parseCsv, parseKstDate, parsePrice, seed, toDepartment, unescapeText } from '../scripts/seed.js';
+import { makeDb } from './helpers.js';
+
+test('parseKstDate: KST → UTC, 오전/오후 12시', () => {
+  assert.equal(parseKstDate('2026. 7. 29 오후 5:12:40'), '2026-07-29T08:12:40.000Z');
+  assert.equal(parseKstDate('2026. 1. 2 오후 12:00:00'), '2026-01-02T03:00:00.000Z');
+  assert.equal(parseKstDate('2026. 1. 2 오전 12:30:00'), '2026-01-01T15:30:00.000Z');
+  assert.throws(() => parseKstDate('2026-01-02'));
+});
+
+test('parsePrice, parseBool, unescapeText', () => {
+  assert.equal(parsePrice('₩11,000.00'), 11000);
+  assert.equal(parsePrice('₩0.00'), 0);
+  assert.equal(parseBool('TRUE'), 1);
+  assert.equal(parseBool('FALSE'), 0);
+  assert.equal(unescapeText('a\\nb\\tc'), 'a\nb\tc');
+});
+
+test('parseCsv: quoted commas, escaped quotes, newlines, BOM', () => {
+  const rows = parseCsv('﻿id,comment,price\r\n1,"a, ""b""\nc","₩1,000.00"\n2,plain,₩0.00\n');
+  assert.deepEqual(rows, [
+    { id: '1', comment: 'a, "b"\nc', price: '₩1,000.00' },
+    { id: '2', comment: 'plain', price: '₩0.00' },
+  ]);
+});
+
+test('toDepartment', () => {
+  assert.equal(toDepartment('콘텐츠 운영본부', 'FAST팀'), '콘텐츠운영본부/FAST');
+  assert.equal(toDepartment('임원', ''), '임원');
+  assert.equal(toDepartment('', ''), 'Not Assigned');
+});
+
+function seedDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'llm-seed-'));
+  const w = (name, body) => writeFileSync(join(dir, name), body);
+  const d = '2026. 7. 29 오후 5:12:40';
+  w('slack-x-members.csv', `username,email,부서,팀,status,slack_id,fullname\n가나,A@Example.com,개발 본부,웹팀,MEMBER,U1,가나\n다라,b@example.com,개발 본부,,ADMIN,U2,다라\n`);
+  w('X - guest.csv', `id,name,email,department,created_at\ng1,게스트,g@example.com,개발본부/웹,${d}\n`);
+  w('X - admin.csv', `id,email,created_at\nx,b@example.com,${d}\n`);
+  w('X - restaurant.csv', `id,name,category,tag,signature_menu,rate,like_count,review_count,location,price,enabled,created_by,created_at,updated_at\nr1,식당,한식,"a,b",국밥,4,1,1,어딘가,"₩9,000.00",TRUE,SYSTEM,${d},${d}\n`);
+  w('X - menu.csv', `id,restaurant_id,name,price,is_signature,enabled,created_by,created_at,updated_at\nm1,r1,국밥,"₩9,000.00",TRUE,TRUE,a@example.com,${d},${d}\nm2,nope,고아,₩0.00,FALSE,TRUE,SYSTEM,${d},${d}\n`);
+  w('X - review.csv', `id,restaurant_id,rate,comment,user_name,user_email,enabled,created_at,updated_at\nv1,r1,4,"줄\\n바꿈",닉,A@example.com,TRUE,${d},${d}\n`);
+  w('X - like.csv', `id,restaurant_id,user_email,enabled,created_at,updated_at\nl1,r1,a@example.com,TRUE,${d},${d}\nl2,gone,a@example.com,TRUE,${d},${d}\n`);
+  w('X - tutorial.csv', `id,email,feature,dismissed,created_at,updated_at\nt1,a@example.com,halloffame_v140,TRUE,${d},${d}\n`);
+  w('X - excluded.csv', `id,email,created_at\ne1,b@example.com,${d}\n`);
+  return dir;
+}
+
+test('seed: conversions, orphans skipped, idempotent', () => {
+  const db = makeDb();
+  const dir = seedDir();
+  const counts = seed(db, dir);
+  assert.deepEqual(
+    { users: counts.users, admins: counts.admins, restaurant: counts.restaurant, menu: counts.menu, review: counts.review, likes: counts.likes, tutorial: counts.tutorial, excluded: counts.excluded },
+    { users: 3, admins: 1, restaurant: 1, menu: 1, review: 1, likes: 1, tutorial: 1, excluded: 1 },
+  );
+  const a = db.prepare(`SELECT * FROM users WHERE email = 'a@example.com'`).get();
+  assert.equal(a.department, '개발본부/웹');
+  assert.equal(a.status, 'APPROVED');
+  assert.deepEqual({ ...db.prepare(`SELECT role, expires_on FROM users WHERE id = 'g1'`).get() }, { role: 'GUEST', expires_on: null });
+  assert.equal(db.prepare(`SELECT comment FROM review`).get().comment, '줄\n바꿈');
+  assert.equal(db.prepare(`SELECT price FROM restaurant`).get().price, 9000);
+
+  // Operator decisions survive a re-run; legacy data is not inserted twice.
+  db.prepare(`UPDATE users SET status = 'DISABLED' WHERE email = 'a@example.com'`).run();
+  db.prepare(`UPDATE users SET status = 'PENDING' WHERE email = 'b@example.com'`).run();
+  const again = seed(db, dir);
+  assert.equal(again.restaurant, 1);
+  assert.equal(again.menu, 1);
+  assert.equal(db.prepare(`SELECT status FROM users WHERE email = 'a@example.com'`).get().status, 'DISABLED');
+  assert.equal(db.prepare(`SELECT status FROM users WHERE email = 'b@example.com'`).get().status, 'APPROVED');
+});

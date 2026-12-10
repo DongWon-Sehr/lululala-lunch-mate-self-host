@@ -1,0 +1,83 @@
+<script>
+  // 케밥(⋮) 메뉴. 띄우기·닫기·키 처리는 AppSelect.html 의 useAppPopup·appPopupKey 를 같이 쓴다.
+  // items: [{ label, icon?, danger?, onSelect }]. danger 항목 앞에는 구분선을 둔다.
+  window.AppMenu = {
+    props: {
+      items: { type: Array, default: () => [] },
+      label: { type: String, default: '메뉴' },
+    },
+    setup(props) {
+      const { ref } = Vue;
+      // 관리 열이 표 오른쪽 끝이라 버튼 오른쪽 가장자리에 맞춰 왼쪽으로 펼친다.
+      const { id, open, pos, button, list, show, close, scrollToActive } = useAppPopup(() => 'right');
+      const active = ref(0);
+      const openMenu = () => {
+        if (open.value || !props.items.length) return;
+        active.value = 0;
+        show();
+      };
+      const run = (i) => {
+        const item = props.items[i];
+        close(true);
+        if (item) item.onSelect();
+      };
+      const toggle = () => (open.value ? close(true) : openMenu());
+      const onKeydown = (e) => {
+        const next = appPopupKey(e.key, open.value, active.value, props.items.length);
+        if (next.handled) e.preventDefault();
+        if (e.key === 'Escape' && open.value) e.stopPropagation();
+        if (next.select) return run(next.active);
+        if (next.open && !open.value) return openMenu();
+        if (!next.open && open.value) return close(e.key === 'Escape');
+        active.value = next.active;
+        scrollToActive(active.value);
+      };
+      return { id, open, active, pos, button, list, toggle, run, onKeydown, appPopupStyle };
+    },
+    template: `
+      <div class="inline-block align-middle">
+        <button
+          ref="button"
+          type="button"
+          :id="id"
+          :aria-label="label"
+          :title="label"
+          aria-haspopup="menu"
+          :aria-expanded="open ? 'true' : 'false'"
+          :aria-controls="open ? id + '-list' : undefined"
+          :aria-activedescendant="open ? id + '-' + active : undefined"
+          @click="toggle"
+          @keydown="onKeydown"
+          :class="['w-10 h-10 rounded-full inline-flex items-center justify-center transition', open ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100']"
+        >
+          <i class="ph ph-dots-three-vertical text-xl" aria-hidden="true"></i>
+        </button>
+        <Teleport to="body">
+          <ul
+            v-if="open"
+            ref="list"
+            :id="id + '-list'"
+            role="menu"
+            :aria-labelledby="id"
+            @mousedown.prevent
+            :style="appPopupStyle(pos, 128)"
+            class="bg-white border rounded shadow-lg max-h-60 overflow-y-auto py-1 text-sm"
+          >
+            <template v-for="(item, i) in items" :key="item.label">
+              <li v-if="item.danger && i > 0" role="separator" class="my-1 border-t border-gray-100"></li>
+              <li
+                :id="id + '-' + i"
+                role="menuitem"
+                @mouseenter="active = i"
+                @click="run(i)"
+                :class="['min-h-[40px] px-3 flex items-center gap-2 cursor-pointer whitespace-nowrap', i === active ? 'bg-orange-50' : 'hover:bg-orange-50', item.danger ? 'text-red-600' : 'text-gray-700']"
+              >
+                <i v-if="item.icon" :class="['ph', item.icon]" aria-hidden="true"></i>
+                <span>{{ item.label }}</span>
+              </li>
+            </template>
+          </ul>
+        </Teleport>
+      </div>`,
+  };
+</script>

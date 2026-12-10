@@ -1,0 +1,24 @@
+<script>
+  // 부서 정렬(조직 순서). 본부 순서는 env DEPARTMENT_ORDER 를 서버가 JSON 으로 주입한다(server.js assembleIndex).
+  // 규칙: 설정된 본부 순 → 미설정 본부 가나다순 → 비조직 값(Not Assigned, Guest) 맨 뒤. 같은 본부 안에서는 직속(팀 없음) 먼저, 그다음 팀 가나다순.
+  window.DEPARTMENT_ORDER = <?!= DEPARTMENT_ORDER ?>;
+  window.makeDepartmentCompare = (order) => {
+    const strip = (s) => String(s ?? '').replace(/\s/g, '');
+    const rank = new Map(order.map((hq, i) => [strip(hq), i]));
+    const NON_ORG = new Set(['', 'NotAssigned', 'Guest']);
+    const ko = (a, b) => a.localeCompare(b, 'ko');
+    const key = (d) => {
+      const s = strip(d);
+      const [hq, ...rest] = s.split('/');
+      const team = rest.join('/');
+      if (NON_ORG.has(s)) return { group: 2, idx: 0, hq: s, team: '' };
+      return rank.has(hq) ? { group: 0, idx: rank.get(hq), hq, team } : { group: 1, idx: 0, hq, team };
+    };
+    return (a, b) => {
+      const x = key(a), y = key(b);
+      return x.group - y.group || x.idx - y.idx || ko(x.hq, y.hq) ||
+        (x.team ? 1 : 0) - (y.team ? 1 : 0) || ko(x.team, y.team) || ko(String(a ?? ''), String(b ?? ''));
+    };
+  };
+  window.compareDepartments = makeDepartmentCompare(window.DEPARTMENT_ORDER);
+</script>

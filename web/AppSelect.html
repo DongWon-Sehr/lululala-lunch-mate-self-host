@@ -1,0 +1,186 @@
+<script>
+  // 공통 드롭다운(AppSelect)과 AppMenu.html 이 같이 쓰는 팝업 도구. javascript.html 에서 app.component 로 등록한다.
+  // 목록은 body 로 Teleport 해 position: fixed 로 띄운다(스크롤·overflow 컨테이너에 잘리지 않게).
+
+  // 키 입력 → 다음 상태. 순수 함수라 test/app-select.test.js 에서 직접 확인한다.
+  window.appPopupKey = (key, open, active, count) => {
+    const last = count - 1;
+    if (!open) {
+      return ['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(key) ? { open: true, active, handled: true } : { open, active };
+    }
+    switch (key) {
+      case 'ArrowDown': return { open, active: Math.min(active + 1, last), handled: true };
+      case 'ArrowUp': return { open, active: Math.max(active - 1, 0), handled: true };
+      case 'Home': return { open, active: 0, handled: true };
+      case 'End': return { open, active: last, handled: true };
+      case 'Enter':
+      case ' ': return { open: false, active, select: true, handled: true };
+      case 'Escape': return { open: false, active, handled: true };
+      case 'Tab': return { open: false, active }; // 기본 동작(다음 요소로 이동)은 막지 않는다
+      default: return { open, active };
+    }
+  };
+
+  // 버튼 위치·목록 크기·뷰포트 → 목록의 top/left. 아래 공간이 모자라고 위가 더 넓으면 위로 연다.
+  window.appPopupPlace = (rect, listW, listH, vw, vh, align, gap = 4, margin = 8) => {
+    const below = vh - rect.bottom - gap - margin;
+    const above = rect.top - gap - margin;
+    const up = listH > below && above > below;
+    const top = up ? Math.max(margin, rect.top - gap - listH) : rect.bottom + gap;
+    const wanted = align === 'center' ? rect.left + rect.width / 2 - listW / 2 : align === 'right' ? rect.right - listW : rect.left;
+    const left = Math.max(margin, Math.min(wanted, vw - margin - listW));
+    return { top, left, up };
+  };
+
+  let appPopupSeq = 0;
+  window.appPopupStyle = (pos, minWidth = 0) => ({ position: 'fixed', top: pos.top + 'px', left: pos.left + 'px', minWidth: minWidth + 'px', maxWidth: 'calc(100vw - 16px)', visibility: pos.visible ? 'visible' : 'hidden', zIndex: 10001 });
+
+  // 열기·닫기·배치 공용 상태. 스크롤·리사이즈·바깥 클릭이면 닫는다(위치 추적은 하지 않는다).
+  window.useAppPopup = (align) => {
+    const { ref, nextTick, onBeforeUnmount } = Vue;
+    const id = 'app-popup-' + ++appPopupSeq;
+    const open = ref(false);
+    const pos = ref({ top: -9999, left: 0, visible: false });
+    const button = ref(null);
+    const list = ref(null);
+    const onOutside = (e) => {
+      if (button.value?.contains(e.target) || list.value?.contains(e.target)) return;
+      close(false);
+    };
+    let openedAt = 0;
+    // A click on a half-hidden button scrolls its overflow container into view right after opening; ignore that one.
+    const onScroll = (e) => { if (!list.value?.contains(e.target) && performance.now() - openedAt > 200) close(false); };
+    const onResize = () => close(false);
+    const listen = (on) => {
+      const m = on ? 'addEventListener' : 'removeEventListener';
+      document[m]('pointerdown', onOutside, true);
+      window[m]('scroll', onScroll, true);
+      window[m]('resize', onResize);
+    };
+    const place = () => {
+      if (!button.value || !list.value) return;
+      const r = button.value.getBoundingClientRect();
+      const { top, left } = appPopupPlace(r, list.value.offsetWidth, list.value.offsetHeight, window.innerWidth, window.innerHeight, align());
+      pos.value = { top, left, visible: true };
+      reveal(list.value.querySelector('[aria-selected="true"]'));
+    };
+    // Scroll only the list itself: scrollIntoView would also scroll the page/table, and that scroll closes the popup.
+    const reveal = (el) => {
+      const l = list.value;
+      if (!el || !l) return;
+      if (el.offsetTop < l.scrollTop) l.scrollTop = el.offsetTop;
+      else if (el.offsetTop + el.offsetHeight > l.scrollTop + l.clientHeight) l.scrollTop = el.offsetTop + el.offsetHeight - l.clientHeight;
+    };
+    const show = () => {
+      pos.value = { top: -9999, left: 0, visible: false };
+      open.value = true;
+      openedAt = performance.now();
+      listen(true);
+      nextTick(place);
+    };
+    const close = (refocus) => {
+      if (!open.value) return;
+      open.value = false;
+      listen(false);
+      if (refocus) button.value?.focus();
+    };
+    const scrollToActive = (i) => nextTick(() => reveal(list.value?.querySelector('#' + id + '-' + i)));
+    onBeforeUnmount(() => listen(false));
+    return { id, open, pos, button, list, show, close, scrollToActive };
+  };
+
+  window.AppSelect = {
+    inheritAttrs: false, // class 는 바깥 div, aria-label 은 버튼으로
+    props: {
+      modelValue: { default: null },
+      options: { type: Array, default: () => [] },
+      disabled: Boolean,
+      placeholder: { type: String, default: '선택' },
+      align: { type: String, default: 'left' },
+      size: { type: String, default: 'md' },
+    },
+    emits: ['update:modelValue'],
+    setup(props, { emit }) {
+      const { ref, computed } = Vue;
+      const { id, open, pos, button, list, show, close, scrollToActive } = useAppPopup(() => props.align);
+      const active = ref(0);
+
+      const items = computed(() => props.options.map((o) => (typeof o === 'object' && o !== null ? o : { value: o, label: String(o) })));
+      const selectedIndex = computed(() => items.value.findIndex((o) => o.value === props.modelValue));
+      const selected = computed(() => items.value[selectedIndex.value] || null);
+
+      const openList = () => {
+        if (props.disabled || open.value || !items.value.length) return;
+        active.value = Math.max(selectedIndex.value, 0);
+        show();
+      };
+      const choose = (i) => {
+        const o = items.value[i];
+        close(true);
+        if (o && o.value !== props.modelValue) emit('update:modelValue', o.value);
+      };
+      const toggle = () => (open.value ? close(true) : openList());
+      const onKeydown = (e) => {
+        const next = appPopupKey(e.key, open.value, active.value, items.value.length);
+        if (next.handled) e.preventDefault();
+        if (e.key === 'Escape' && open.value) e.stopPropagation(); // 모달의 전역 Esc 닫기보다 먼저
+        if (next.select) return choose(next.active);
+        if (next.open && !open.value) return openList();
+        if (!next.open && open.value) return close(e.key === 'Escape');
+        active.value = next.active;
+        scrollToActive(active.value);
+      };
+
+      return { id, open, active, pos, button, list, items, selected, selectedIndex, toggle, choose, onKeydown, appPopupStyle };
+    },
+    template: `
+      <div :class="['inline-block align-middle', $attrs.class]">
+        <button
+          ref="button"
+          type="button"
+          :id="id"
+          :disabled="disabled"
+          :aria-label="$attrs['aria-label']"
+          aria-haspopup="listbox"
+          :aria-expanded="open ? 'true' : 'false'"
+          :aria-controls="open ? id + '-list' : undefined"
+          :aria-activedescendant="open ? id + '-' + active : undefined"
+          @click="toggle"
+          @keydown="onKeydown"
+          :class="['w-full min-h-[40px] inline-flex items-center gap-2 bg-white border rounded font-normal focus:outline-none focus:border-orange-500 disabled:opacity-50 disabled:cursor-not-allowed',
+                   size === 'sm' ? 'px-2 text-xs' : 'px-3 text-sm',
+                   align === 'center' ? 'justify-center' : 'justify-between text-left']"
+        >
+          <span v-if="selected" :class="['whitespace-nowrap', selected.class ? 'text-[10px] px-2 py-0.5 ' + selected.class : '']">{{ selected.label }}</span>
+          <span v-else class="whitespace-nowrap text-gray-400">{{ placeholder }}</span>
+          <i class="ph ph-caret-down text-gray-400" aria-hidden="true"></i>
+        </button>
+        <Teleport to="body">
+          <ul
+            v-if="open"
+            ref="list"
+            :id="id + '-list'"
+            role="listbox"
+            :aria-labelledby="id"
+            @mousedown.prevent
+            :style="appPopupStyle(pos, button ? button.offsetWidth : 0)"
+            :class="['bg-white border rounded shadow-lg max-h-60 overflow-y-auto py-1', size === 'sm' ? 'text-xs' : 'text-sm']"
+          >
+            <li
+              v-for="(o, i) in items"
+              :key="String(o.value)"
+              :id="id + '-' + i"
+              role="option"
+              :aria-selected="i === selectedIndex ? 'true' : 'false'"
+              @mouseenter="active = i"
+              @click="choose(i)"
+              :class="['min-h-[40px] px-3 flex items-center gap-2 cursor-pointer whitespace-nowrap', i === active ? 'bg-orange-50' : 'hover:bg-orange-50', align === 'center' ? 'justify-center' : '']"
+            >
+              <i :class="['ph ph-check text-orange-600', i === selectedIndex ? '' : 'invisible']" aria-hidden="true"></i>
+              <span :class="o.class ? 'text-[10px] px-2 py-0.5 ' + o.class : ''">{{ o.label }}</span>
+            </li>
+          </ul>
+        </Teleport>
+      </div>`,
+  };
+</script>

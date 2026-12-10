@@ -1,0 +1,197 @@
+import { randomUUID } from 'node:crypto';
+import { nowIso, tx } from '../db.js';
+import { hasRole, revokeAllUserSessions, todayKst } from '../auth/session.js';
+import { EMAIL_RE, fail, normEmail, ok } from './util.js';
+
+const STATUSES = ['APPROVED', 'REJECTED', 'DISABLED'];
+const ROLES = ['GUEST', 'MEMBER', 'ADMIN', 'SUPER_ADMIN'];
+const MAX_LEN = 50;
+
+// trim, lowercase, dedupe; returns { list } or { error }
+function normalizeEmails(emails) {
+  if (!Array.isArray(emails)) return { error: '유효하지 않은 이메일 목록입니다.' };
+  const list = [...new Set(emails.map(normEmail).filter(Boolean))];
+  const bad = list.find((e) => !EMAIL_RE.test(e));
+  return bad ? { error: `유효하지 않은 이메일입니다: ${bad}` } : { list };
+}
+
+/** Why the actor may not change this user's role/status or delete them (policy 2), or null if allowed. */
+function manageError({ user, env }, target) {
+  if (target.id === user.id) return '본인 계정은 변경할 수 없습니다.';
+  if (env.superAdminEmails.includes(target.email)) return '환경 설정으로 지정된 최고 관리자는 변경할 수 없습니다.';
+  if (!hasRole(user, target.role)) return '상위 역할의 사용자는 변경할 수 없습니다.';
+  return null;
+}
+
+// Profile edits (name/department) carry no lock-out risk, so self and env-listed users are allowed; rank still applies.
+const canEditProfile = ({ user }, target) => hasRole(user, target.role);
+
+/** Validates profile fields; returns { profile } or { error }. */
+function readProfile({ name, department } = {}) {
+  name = String(name ?? '').trim();
+  department = String(department ?? '').trim();
+  if (!name || !department) return { error: '이름과 부서를 입력해주세요.' };
+  if (name.length > MAX_LEN || department.length > MAX_LEN) return { error: `이름과 부서는 ${MAX_LEN}자 이하로 입력해주세요.` };
+  return { profile: { name, department } };
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Checks a role the actor wants to assign plus its end date; returns { expiresOn } (NULL unless GUEST) or { error }.
+ * GUEST always needs a valid date that is today (KST) or later (policy 1.3).
+ */
+function readRole({ user }, role, expiresOn) {
+  if (!ROLES.includes(role)) return { error: '유효하지 않은 역할입니다.' };
+  if (!hasRole(user, role)) return { error: '본인보다 높은 역할은 부여할 수 없습니다.' };
+  if (role !== 'GUEST') return expiresOn ? { error: '종료일은 게스트에게만 지정할 수 있습니다.' } : { expiresOn: null };
+  const d = String(expiresOn ?? '');
+  if (!DATE_RE.test(d) || new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) !== d) return { error: '게스트는 종료일을 지정해야 합니다.' };
+  if (d < todayKst()) return { error: '종료일은 오늘 이후여야 합니다.' };
+  return { expiresOn: d };
+}
+
+const toAdminUser = (ctx, u) => ({
+  id: u.id,
+  email: u.email,
+  name: u.name,
+  department: u.department,
+  status: u.status,
+  role: u.role,
+  provider: u.provider,
+  last_login_at: u.last_login_at,
+  expires_on: u.expires_on,
+  created_at: u.created_at,
+  manageable: !manageError(ctx, u),
+  editable: canEditProfile(ctx, u),
+});
+
+// Soft-deleted rows only back the Hall of Fame names; management RPCs treat them as gone.
+const getUser = (db, id) => db.prepare(`SELECT * FROM users WHERE id = ? AND status <> 'DELETED'`).get(String(id ?? ''));
+
+const excludedEmails = (db) => db.prepare('SELECT email FROM excluded ORDER BY rowid').all().map((r) => r.email);
+
+export const apiGetExcludedEmails = ({ db }) => ok(excludedEmails(db), '조회 완료');
+
+export function apiSaveExcludedEmails({ db }, emails) {
+  const { list, error } = normalizeEmails(emails);
+  if (error) return fail(error);
+  const now = nowIso();
+  tx(db, () => {
+    db.exec('DELETE FROM excluded');
+    const ins = db.prepare('INSERT INTO excluded (id, email, created_at) VALUES (?, ?, ?)');
+    for (const e of list) ins.run(randomUUID(), e, now);
+  });
+  return ok(excludedEmails(db), '기본 제외 인원이 저장되었습니다.');
+}
+
+export function apiAdminListUsers(ctx) {
+  return ok(ctx.db.prepare(`SELECT * FROM users WHERE status <> 'DELETED' ORDER BY created_at DESC`).all().map((u) => toAdminUser(ctx, u)), '조회 완료');
+}
+
+/**
+ * Approving may also set the role (and GUEST end date) in the same step; without a role, re-approval
+ * drops a former ADMIN/SUPER_ADMIN to MEMBER and keeps GUEST (policy 1.4).
+ */
+export function apiAdminSetUserStatus(ctx, userId, status, role, expiresOn) {
+  const { db, user } = ctx;
+  if (!STATUSES.includes(status)) return fail('유효하지 않은 상태입니다.');
+  const target = getUser(db, userId);
+  if (!target) return fail('사용자를 찾을 수 없습니다.');
+  const denied = manageError(ctx, target);
+  if (denied) return fail(denied);
+  const now = nowIso();
+  if (status === 'APPROVED') {
+    const reapproved = target.status !== 'APPROVED' && ['ADMIN', 'SUPER_ADMIN'].includes(target.role) ? 'MEMBER' : target.role;
+    const newRole = role || reapproved;
+    const checked = readRole(ctx, newRole, expiresOn ?? (role ? null : newRole === 'GUEST' ? target.expires_on : null));
+    if (checked.error) return fail(checked.error);
+    db.prepare(`UPDATE users SET status = ?, role = ?, expires_on = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?`).run(
+      status, newRole, checked.expiresOn, user.id, now, now, target.id,
+    );
+  } else {
+    tx(db, () => {
+      db.prepare(`UPDATE users SET status = ?, updated_at = ? WHERE id = ?`).run(status, now, target.id);
+      revokeAllUserSessions(db, target.id);
+    });
+  }
+  return ok(toAdminUser(ctx, getUser(db, target.id)), '사용자 상태가 변경되었습니다.');
+}
+
+// Sessions stay valid: loadUserBySessionToken re-reads users.role on every request.
+export function apiAdminSetUserRole(ctx, userId, role, expiresOn) {
+  const { db } = ctx;
+  const target = getUser(db, userId);
+  if (!target) return fail('사용자를 찾을 수 없습니다.');
+  const denied = manageError(ctx, target);
+  if (denied) return fail(denied);
+  const checked = readRole(ctx, role, expiresOn);
+  if (checked.error) return fail(checked.error);
+  if (target.status !== 'APPROVED') return fail('승인된 사용자만 역할을 변경할 수 있습니다.');
+  db.prepare('UPDATE users SET role = ?, expires_on = ?, updated_at = ? WHERE id = ?').run(role, checked.expiresOn, nowIso(), target.id);
+  return ok(toAdminUser(ctx, getUser(db, target.id)), '역할이 변경되었습니다.');
+}
+
+/**
+ * Soft delete: keeps id/email/name/department so reviews, restaurants and the Hall of Fame still show the person;
+ * login details are cleared. Reviews, likes and restaurants are not touched (policy 1.4).
+ */
+export function apiAdminDeleteUser(ctx, userId) {
+  const { db } = ctx;
+  const target = getUser(db, userId);
+  if (!target) return fail('사용자를 찾을 수 없습니다.');
+  const denied = manageError(ctx, target);
+  if (denied) return fail(denied);
+  tx(db, () => {
+    db.prepare(
+      `UPDATE users SET status = 'DELETED', provider_user_id = NULL, slack_id = NULL, photo_url = NULL, approved_by = NULL, approved_at = NULL,
+         last_login_at = NULL, expires_on = NULL, updated_at = ? WHERE id = ?`,
+    ).run(nowIso(), target.id);
+    revokeAllUserSessions(db, target.id);
+    db.prepare('DELETE FROM excluded WHERE email = ?').run(target.email);
+  });
+  return ok({ id: target.id }, '사용자가 삭제되었습니다.');
+}
+
+export function apiAdminUpdateUser(ctx, userId, fields) {
+  const { db } = ctx;
+  const target = getUser(db, userId);
+  if (!target) return fail('사용자를 찾을 수 없습니다.');
+  if (!canEditProfile(ctx, target)) return fail('상위 역할의 사용자는 변경할 수 없습니다.');
+  const { profile, error } = readProfile(fields);
+  if (error) return fail(error);
+  db.prepare('UPDATE users SET name = ?, department = ?, updated_at = ? WHERE id = ?').run(profile.name, profile.department, nowIso(), target.id);
+  return ok(toAdminUser(ctx, getUser(db, target.id)), '사용자 정보가 수정되었습니다.');
+}
+
+/** Pre-registers an APPROVED user so their first Google login skips the PENDING step (same as a seeded user). */
+export function apiAdminPreapproveUser(ctx, input = {}) {
+  const { db, user } = ctx;
+  const email = normEmail(input?.email);
+  if (!EMAIL_RE.test(email)) return fail(`유효하지 않은 이메일입니다: ${email}`);
+  const role = input.role || 'MEMBER';
+  const checked = readRole(ctx, role, input.expires_on);
+  if (checked.error) return fail(checked.error);
+  // A blank name becomes the email's local part; completeLogin swaps it for the Google name on first login.
+  const { profile, error } = readProfile({
+    name: String(input.name ?? '').trim() || email.split('@')[0],
+    department: String(input.department ?? '').trim() || 'Not Assigned',
+  });
+  if (error) return fail(error);
+  const existing = db.prepare('SELECT id, status FROM users WHERE email = ?').get(email);
+  if (existing && existing.status !== 'DELETED') return fail('이미 등록된 사용자입니다.');
+  const now = nowIso();
+  const id = existing?.id ?? randomUUID();
+  if (existing) {
+    // Revive a soft-deleted row (email is UNIQUE).
+    db.prepare(
+      `UPDATE users SET name = ?, department = ?, status = 'APPROVED', role = ?, expires_on = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?`,
+    ).run(profile.name, profile.department, role, checked.expiresOn, user.id, now, now, id);
+  } else {
+    db.prepare(
+      `INSERT INTO users (id, email, name, department, status, role, expires_on, approved_by, approved_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?, ?)`,
+    ).run(id, email, profile.name, profile.department, role, checked.expiresOn, user.id, now, now, now);
+  }
+  return ok(toAdminUser(ctx, getUser(db, id)), '사전 계정이 등록되었습니다.');
+}
