@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.20  
-**최근작성일:** 2026.12.10 14:50:24
+**버전:** Draft 0.21  
+**최근작성일:** 2026.12.10 15:02:53
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.dev.vars.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -16,7 +16,7 @@
 - [x] M2 DB·서비스 전환: `src/app.js`(`createHandler`)·`functions/[[path]].js`, 인증·서비스 async(D1 API), tx 12곳 → `batch()`(로그인 UPSERT, 부서·팀 검증 조회 → 쓰기 batch, 메뉴 문장 목록), 게스트 만료·세션 정리를 로그인·세션 연장 때, Caddy 보안 헤더를 공통 응답 헤더로, `CF-Connecting-IP`, rate limiter·백업·`server.js` 삭제, 테스트 helpers 를 `handle()` 직접 호출로, await 정적 검사·거부 시 DB 불변 테스트 (`npm test` 117개)
 - [x] M3 시딩 방식 B: `npm run seed -- [--remote] [-f] [--dry-run]`, D1 스냅샷(9개 표) → 메모리 SQLite 에서 `seed()` → 쓰기 문장 SQL 파일 → `wrangler d1 execute --file`. 운영은 계정 표시·확인 입력(`-f` 는 DB 이름)·경쟁 확인·`-f` 전 export. 로컬 D1 에 실제 `seed/` 로 dry-run·기본·재실행(건너뜀 42, 문장 7)·`-f` dry-run·`-f`(덮어씀 42, 백업 생성) 확인, 결과 건수 users 42·departments 5·teams 8·excluded 7·restaurant 100·menu 181·review 116·likes 30·tutorial 11·admins 5 (`test/seed.test.js`: 직렬화·재생 동일성)
 - [x] M4 CI/CD: `ci.yml`(PR·재사용: `npm test`·`npm run build`·`npm run smoke`), `deploy.yml`(`main` push: CI → Pages 프로젝트 확인 → D1 확인·ID 대조(자리표시자면 이번 실행만 치환 + 경고) → 마이그레이션 → 시크릿 bulk → `pages deploy dist --branch=main` → `/healthz`), `scripts/smoke.sh`(임시 상태 폴더, 로컬 통과). YAML 파싱·각 run 단계 `bash -n` 통과(actionlint 는 이 환경에서 받지 못해 미실행)
-- [ ] M4 사용자: 푸시·PR·머지 → 첫 배포 로그 확인 → D1 ID 커밋 PR → 운영 시드
+- [x] M4 첫 배포·시딩(2026-12-10): PR #4 머지 → Deploy 성공(Pages 프로젝트·D1 생성, `0001_init.sql` 적용, 시크릿 5개, `/healthz` 200 — 첫 시도 522 후 재시도 ok). `--branch=main` 은 **Production** 으로 잡힘. PR #5 로 D1 ID 커밋 → 재배포 성공(ID 대조 통과, 남은 마이그레이션 없음). 운영 확인: `/login` 200(로고·Google 버튼, Fake 버튼 없음), 없는 주소 404 화면, RPC 세션 없음 401 JSON, 보안 헤더, `/auth/fake`·`/auth/callback/fake` 404(Fake 꺼짐). 첫 시드는 배포 직후 먼저 로그인한 1명의 튜토리얼 행과 CSV 가 UNIQUE 충돌해 dry-run 이 실패 → 튜토리얼 INSERT 를 `ON CONFLICT DO NOTHING` 으로(기존 행 유지, `test/seed.test.js`). 다시 dry-run: 사용자 신규 41 / 건너뜀 1(먼저 로그인한 SUPER_ADMIN) / 덮어씀 0, 문장 504 → `--remote` 적용, 실패 없음. 운영 건수 users 42(SUPER_ADMIN 1·ADMIN 4·GUEST 3, 전원 APPROVED)·departments 5·teams 8·excluded 7·restaurant 100·menu 181·review 116·likes 30·tutorial 11(CSV 11행 중 1행은 기존 행과 겹쳐 기존 유지)·세션 1 유지, 게스트 종료일 3명 모두 지정, 개발 조직은 솔루션개발본부만. 남은 것: 다른 사용자의 실제 Google 로그인, 대시보드 CPU·번들 지표
 - [x] M5 정리: Dockerfile·docker-compose.yml·Caddyfile·.dockerignore·`.env.example` 삭제, README 재작성(로컬 개발·시딩·배포·도메인·백업), design.md 를 v3 기준으로 정리(런타임·배포 정본은 design-v3), policy(백업 → Time Travel, rate limit, 시크릿), privacy.html(보관 위치 Cloudflare, 백업·세션 정리 문구), AGENTS.md `.env` 문구, 앱 버전 3.0.0. `wrangler pages dev` + 시드된 로컬 D1 에서 Playwright 스모크(목록·식당 모달·리뷰·찜·룰렛·누구랑 먹지·명예의 전당·마이페이지·관리자 승인·역할 변경·부서 추가·기본 제외 인원) 통과, 콘솔 오류 0
 
 ## 0. 문서
