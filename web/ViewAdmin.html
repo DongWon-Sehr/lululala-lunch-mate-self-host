@@ -157,7 +157,7 @@
       <ul v-if="orgList.length > 0" class="divide-y divide-gray-100 border border-gray-100 rounded-xl">
         <li v-for="(dept, i) in orgList" :key="dept.id" class="px-4 py-3">
           <div class="flex items-center gap-2">
-            <span class="font-bold text-gray-800 truncate">{{ dept.name }}</span>
+            <span class="font-bold text-gray-800 truncate" :title="dept.name">{{ dept.name }}</span>
             <span v-if="dept.is_dev" :class="['text-[10px] px-1.5 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span>
             <span class="text-xs text-gray-400 whitespace-nowrap">{{ dept.member_count }}명</span>
             <div class="ml-auto flex items-center">
@@ -269,7 +269,7 @@
       </div>
     </div>
 
-    <!-- 부서·팀 추가/이름 수정 form (same frame as ModalAlert) -->
+    <!-- 부서·팀 추가/수정 form: 이름 + 개발 조직 (same frame as ModalAlert) -->
     <div
       v-if="orgForm.visible"
       class="fixed inset-0 bg-black bg-opacity-50 z-[10000] flex items-center justify-center p-4 backdrop-blur-sm animate-fade-in"
