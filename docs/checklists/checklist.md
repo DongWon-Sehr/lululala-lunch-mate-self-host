@@ -2,13 +2,21 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.15  
-**최근작성일:** 2026.12.10 14:14:10
+**버전:** Draft 0.16  
+**최근작성일:** 2026.12.10 14:29:27
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
 
 ---
+
+## v3. Cloudflare 전환 진행 ([design-v3-cloudflare.md](../architecture/design-v3-cloudflare.md) 11장)
+
+- [x] M1 기반: `wrangler` devDependency(4.172.1 고정), `wrangler.toml`(D1 ID 자리표시자), `migrations/0001_init.sql`, `scripts/build.js`(web → `src/generated/pages.js`·`dist/`), `scripts/sqlite.js`, `test/d1.js`(D1 모양 shim), `.dev.vars.example`, `.gitignore`. 미확인 9개 로컬 확인 → design-v3 2.1
+- [ ] M2 DB·서비스 전환: 인증·서비스 async, tx → batch, 정리 작업 요청 시점, rate limiter·백업·`server.js` 삭제, 테스트 helpers 전환, await 정적 검사
+- [ ] M3 시딩 방식 B: 로컬·운영 D1 스냅샷 → 메모리 SQLite 에서 `seed()` → 쓰기 문장 SQL 파일 → `wrangler d1 execute --file`
+- [ ] M4 CI/CD: `ci.yml`(테스트·빌드·`wrangler pages dev` 스모크), `deploy.yml`(프로젝트·D1 확인 → 마이그레이션 → 시크릿 → 배포 → `/healthz`). 푸시·머지·첫 배포는 사용자
+- [ ] M5 정리: Docker·Caddy·`.env.example` 삭제, 문서 갱신, 앱 버전 3.0.0
 
 ## 0. 문서
 

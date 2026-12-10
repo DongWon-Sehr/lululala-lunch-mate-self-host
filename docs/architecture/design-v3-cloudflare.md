@@ -2,10 +2,10 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 전환 설계 (Node 서버 + Docker·Caddy → Cloudflare Pages + Pages Functions + D1)  
-**버전:** Draft 0.1  
-**최근작성일:** 2026.12.10 14:15:27  
+**버전:** Draft 0.2  
+**최근작성일:** 2026.12.10 14:29:27  
 **관련 문서:** [design.md](./design.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
-**상태:** 검토용 초안. 이 문서만 추가하고 코드는 고치지 않았다. `design.md` 는 전환 개발 때 이 문서 내용으로 통합한다.
+**상태:** 사용자 승인(열린 질문 10개 모두 권장안, 14장). 개발 진행 중 — M1 에서 미확인 항목을 로컬로 확인해 2.1 에 기록했다.
 
 ---
 
@@ -89,6 +89,28 @@
 | API 토큰 | Account › Cloudflare Pages › Edit + D1 Edit. 그 밖의 권한(Account Settings Read 등) 필요 여부 미확인 | https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/ · https://developers.cloudflare.com/fundamentals/api/reference/permissions/ |
 | 계정 선택 | `account_id` 설정 또는 `CLOUDFLARE_ACCOUNT_ID` 환경변수. `wrangler whoami` 는 인증 방식·이메일 표시(계정 이름·ID 목록 출력 여부 미확인) | https://developers.cloudflare.com/workers/wrangler/commands/general/ · https://developers.cloudflare.com/workers/wrangler/system-environment-variables/ |
 | 테스트 도구 | 공식 권장은 `@cloudflare/vitest-plugin`(구 `vitest-pool-workers`), `applyD1Migrations` 제공. Pages Functions 구체 설정은 미확인 | https://developers.cloudflare.com/workers/testing/vitest-integration/ |
+
+### 2.1 M1 로컬 확인 결과 (2026-12-10, wrangler 4.172.1, `wrangler pages dev` + 로컬 D1)
+
+계정에 닿는 명령(`--remote`, `login`, `deploy`)은 쓰지 않았다. 로컬은 workerd + SQLite 라 운영과 다를 수 있는 항목은 "운영 미확인" 으로 남긴다.
+
+| # | 항목 | 결과 | 근거 |
+|---|---|---|---|
+| 1 | 루트 catch-all `functions/[[path]].js` | 확인됨 | `/`, `/healthz`, `/a/b/c`(404 오류 화면) 모두 Function 이 응답 |
+| 2 | 직접 둔 `dist/_routes.json` 이 우선 | 확인됨 | `/assets/favicon.svg` 200 에 `_headers` 의 `Cache-Control`·`nosniff` 가 붙고 Function 공통 헤더(`X-Robots-Tag`)는 없음, `/assets/nope.svg` 404 도 Function 을 거치지 않음 |
+| 3 | 로컬 D1 은 `database_id` 와 무관 | 확인됨 | 자리표시자 `00000000-…` 로 `migrations apply --local`·`pages dev` 정상 |
+| 4 | 로컬 `CF-Connecting-IP` | 확인됨(채워짐) | 로컬 로그인 세션의 `ip` = `::1`. 운영은 문서대로 실제 클라이언트 IP |
+| 5 | `AbortSignal.timeout` | 확인됨 | Function 안에서 호출 정상(`oauth.js` 그대로 둠) |
+| 6 | `?NNN` 번호 바인딩 | 확인됨 | `SELECT ?1 AS a, ?1 AS b, ?2 AS c` → `{a:1,b:1,c:2}`, 정리 SQL(4.4)이 로그인 batch 에서 오류 없이 실행 |
+| 7 | `nodejs_compat` 의 `node:crypto`(`createHmac`·`createHash`·`randomBytes`·`randomUUID`·`timingSafeEqual`)·`Buffer` | 확인됨 | Function 안에서 다섯 함수 모두 동작, Fake 로그인 왕복(state HMAC·세션 해시) 성공. Pages 에서 플래그 없이 켜지는지는 보지 않음 — 플래그를 명시하므로 무관 |
+| 8 | `d1 export --local` | 확인됨 | 기본 위치(`.wrangler/state`)에서 SQL 파일 생성. 단 `export` 는 `--persist-to` 를 받지 않는다(다름: execute·migrations 는 받음) |
+| 9 | `d1 execute --file` 원자성 | 로컬: 원자적 / 운영 미확인 | 로컬에서 둘째 문장 UNIQUE 위반 → 첫 문장도 남지 않음, `defer_foreign_keys` 후 끝에서 FK 위반 → 전부 취소. 운영 `--remote` 는 여전히 미확인이라 8.3 의 재실행·Time Travel 안내를 유지 |
+
+`wrangler whoami` 는 실행하지 않았지만(계정 API 호출) 설치된 wrangler 4.172.1 소스에서 "Account Name / Account ID" 표를 출력함을 확인했다 → 시드의 계정 표시(8.2-2)에 그대로 쓴다.
+
+함께 확인: `batch()` 는 중간 문장 실패 시 앞 문장까지 취소(FK 위반으로 확인), `undefined` 바인딩은 `D1_TYPE_ERROR`, `RETURNING`·`->>`·`json_each(?) ORDER BY key` 동작. 로컬은 batch 60문장도 받았다 — 운영의 "호출당 50" 에 batch 안 문장이 들어가는지는 여전히 미확인이라 6.4 의 문장 수 고정을 유지.
+
+운영(첫 배포)에서만 확인할 수 있어 남은 것: `--branch=main` 이 프로덕션 배포인지, API 토큰 추가 권한, 번들 크기 한도(현재 index HTML 약 290 KB), `--remote --file` 원자성.
 
 참고: Cloudflare 문서는 새 프로젝트에 Pages 대신 "Workers + 정적 자산" 을 권하는 흐름이다(Cron·Rate Limiting 이 Workers 전용). 이번에는 확정 조건대로 Pages 를 쓰고 열린 질문 12장 Q7 로 남긴다.
 

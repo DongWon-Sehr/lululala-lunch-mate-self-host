@@ -1,0 +1,17 @@
+# 로컬 전용(npm run dev = wrangler pages dev). 복사: cp .dev.vars.example .dev.vars — .dev.vars 는 커밋하지 않는다.
+# 운영 값은 GitHub environment prod 의 시크릿·변수가 배포 때 Cloudflare 로 넘어간다(docs/architecture/design-v3-cloudflare.md 9장).
+# Cloudflare 토큰·계정 ID 는 여기 두지 않는다(로컬은 npx wrangler login).
+NODE_ENV=development
+APP_ORIGIN=http://localhost:8788
+# 32자 이상 랜덤 (openssl rand -base64 48). 로컬도 필수
+APP_SECRET=
+# 쉼표 구분. 로그인 때 role SUPER_ADMIN 부여(강등하지 않음), 앱에서 변경 불가
+SUPER_ADMIN_EMAILS=
+# 비우면 Google 로그인 버튼이 숨겨진다. 로컬에서 Google 로그인을 쓰려면 콘솔에 http://localhost:8788/auth/callback/google 등록
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+# 로컬 전용. APP_ORIGIN 이 localhost·127.0.0.1 이 아니거나 NODE_ENV=production 이면 모든 요청 거부
+OAUTH_FAKE_ENABLED=true
+
+# 시드 전용 값(DEPARTMENT_ORDER, DEV_ORGS)은 이 파일이 아니라 시드 실행 때 셸에서 넘긴다:
+#   DEPARTMENT_ORDER=임원,경영지원본부,사업개발본부 DEV_ORGS=솔루션개발본부 npm run seed
