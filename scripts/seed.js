@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDateString } from '../src/auth/session.js';
-import { openDb, tx } from '../src/db.js';
-import { ensureDepartment, ensureTeam, ORG_JOIN } from '../src/services/org.js';
+import { ORG_JOIN } from '../src/services/org.js';
+import { openSqlite, tx } from './sqlite.js';
 
 /** RFC4180-ish: quoted fields may hold commas, quotes ("") and newlines. Returns array of row objects. */
 export function parseCsv(text) {
@@ -65,6 +65,20 @@ export const splitDepartment = (value, fallback) => {
   const i = s.indexOf('/');
   return i < 0 ? { department: s, team: '' } : { department: s.slice(0, i), team: s.slice(i + 1) };
 };
+
+/** Finds or creates a department by name (new ones go last). The app does the same in SQL (src/services/org.js orgWrites). */
+function ensureDepartment(db, name) {
+  const found = db.prepare('SELECT id FROM departments WHERE name = ?').get(name);
+  if (found) return found.id;
+  const next = db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM departments').get().n;
+  return Number(db.prepare('INSERT INTO departments (name, sort_order) VALUES (?, ?)').run(name, next).lastInsertRowid);
+}
+
+function ensureTeam(db, departmentId, name) {
+  const found = db.prepare('SELECT id FROM teams WHERE department_id = ? AND name = ?').get(departmentId, name);
+  if (found) return found.id;
+  return Number(db.prepare('INSERT INTO teams (department_id, name) VALUES (?, ?)').run(departmentId, name).lastInsertRowid);
+}
 
 const findFile = (files, suffix) => files.find((f) => f.endsWith(suffix));
 
@@ -264,7 +278,7 @@ if (import.meta.main) {
     console.error(`${e.message}\n${USAGE}`);
     process.exit(2);
   }
-  const db = openDb(process.env.DB_PATH || './data/app.db');
+  const db = openSqlite(process.env.DB_PATH || './data/app.db');
   const list = (v) => (v || '').split(',').map((s) => s.replace(/\s/g, '')).filter(Boolean);
   const { userRows, ...counts } = seed(db, args.seedDir, list(process.env.DEPARTMENT_ORDER), { force: args.force, devOrgs: list(process.env.DEV_ORGS) });
   console.log(counts);

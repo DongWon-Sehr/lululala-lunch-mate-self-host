@@ -22,7 +22,7 @@ test('RPC without session → 401; wrong or missing Origin → 403; Referer fall
   assert.equal((await app.rpc('apiGetCurrentUser', [], '')).status, 401);
   assert.equal((await app.rpc('apiGetCurrentUser', [], s.member, 'https://evil.example.com')).status, 403);
   assert.equal((await app.rpc('apiGetCurrentUser', [], s.member, null)).status, 403);
-  const viaReferer = await fetch(`${app.base}/api/rpc/apiGetCurrentUser`, {
+  const viaReferer = await app.fetch(`/api/rpc/apiGetCurrentUser`, {
     method: 'POST',
     headers: { cookie: s.member, referer: `${app.env.appOrigin}/somewhere`, 'Content-Type': 'application/json' },
     body: '{"args":[]}',

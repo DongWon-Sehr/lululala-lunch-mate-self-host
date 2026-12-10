@@ -6,13 +6,14 @@ import { ok } from './util.js';
 const BAYESIAN_M = 5;
 const MIN_REVIEWS_FOR_RESTAURANT_STATS = 3;
 
-export function apiGetHallOfFame({ db }) {
-  const allRestaurants = db.prepare('SELECT id, name, category, enabled, created_by FROM restaurant ORDER BY rowid').all();
+export async function apiGetHallOfFame({ db }) {
+  const all = async (sql) => (await db.prepare(sql).all()).results;
+  const allRestaurants = await all('SELECT id, name, category, enabled, created_by FROM restaurant ORDER BY rowid');
   const restaurants = allRestaurants.filter((r) => r.enabled === 1);
   const deletedRestaurants = allRestaurants.filter((r) => r.enabled !== 1);
-  const menus = db.prepare('SELECT created_by FROM menu WHERE enabled = 1').all();
-  const reviews = db.prepare('SELECT restaurant_id, rate, user_email, created_at FROM review WHERE enabled = 1').all();
-  const likes = db.prepare('SELECT user_email FROM likes WHERE enabled = 1').all();
+  const menus = await all('SELECT created_by FROM menu WHERE enabled = 1');
+  const reviews = await all('SELECT restaurant_id, rate, user_email, created_at FROM review WHERE enabled = 1');
+  const likes = await all('SELECT user_email FROM likes WHERE enabled = 1');
 
   // --- Per-user contribution aggregation (SYSTEM and blank authors excluded) ---
   const contrib = {};
@@ -34,7 +35,7 @@ export function apiGetHallOfFame({ db }) {
   likes.forEach((l) => { const c = touch(l.user_email); if (c) c.likeCount++; });
 
   // Names come from users in any status (incl. DELETED) so past contributors keep their place; unknown emails get none.
-  const people = Object.fromEntries(db.prepare(`SELECT u.id, u.email, u.name, u.role, u.status, u.photo_url, ${ORG_COLUMNS} FROM users u ${ORG_JOIN}`).all().map((u) => [u.email, u]));
+  const people = Object.fromEntries((await all(`SELECT u.id, u.email, u.name, u.role, u.status, u.photo_url, ${ORG_COLUMNS} FROM users u ${ORG_JOIN}`)).map((u) => [u.email, u]));
   const users = Object.values(contrib).map((c) => ({
     email: c.email,
     ...(people[c.email] && {

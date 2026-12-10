@@ -33,17 +33,17 @@ for (const [label, patch, re] of [
 
 for (const origin of ['https://lunch.example.com', 'http://lunch.example.com', 'http://localhost.example.com', 'http://127.0.0.1.nip.io:3000']) {
   test(`fake refused on non-local origin regardless of NODE_ENV: ${origin}`, () => {
-    assert.throws(() => loadEnv({ NODE_ENV: 'development', OAUTH_FAKE_ENABLED: 'true', APP_ORIGIN: origin }), /OAUTH_FAKE_ENABLED/);
+    assert.throws(() => loadEnv({ NODE_ENV: 'development', OAUTH_FAKE_ENABLED: 'true', APP_ORIGIN: origin, APP_SECRET: 's' }), /OAUTH_FAKE_ENABLED/);
   });
 }
 
 test('fake allowed on local origins', () => {
   for (const origin of [undefined, 'http://localhost', 'http://127.0.0.1:8080/']) {
-    assert.deepEqual(loadEnv({ OAUTH_FAKE_ENABLED: 'true', APP_ORIGIN: origin }).providers, ['fake']);
+    assert.deepEqual(loadEnv({ OAUTH_FAKE_ENABLED: 'true', APP_ORIGIN: origin, APP_SECRET: 's' }).providers, ['fake']);
   }
 });
 
-test('dev gets a random secret', () => {
-  const env = loadEnv({});
-  assert.ok(env.appSecret.length >= 32);
+test('APP_SECRET is required outside production too (isolates cannot share a made-up one)', () => {
+  assert.throws(() => loadEnv({}), /APP_SECRET/);
+  assert.equal(loadEnv({ APP_SECRET: 's' }).appOrigin, 'http://localhost:8788');
 });

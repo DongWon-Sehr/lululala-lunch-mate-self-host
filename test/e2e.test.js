@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { readFileSync, readdirSync } from 'node:fs';
-import http from 'node:http';
-import { VIEW_PATHS, assembleIndex } from '../server.js';
+import { cpSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { VIEW_PATHS } from '../src/app.js';
+import { assembleIndex, build } from '../scripts/build.js';
 import { addUser, startApp } from './helpers.js';
 
 test('E2E: unauthenticated → /login, fake login → assembled index → RPC round trip', async (t) => {
@@ -73,7 +75,7 @@ test('누구랑 먹지? dev mix uses the isDev flag, no department-name keywords
   assert.doesNotMatch(js, /devKeywords|'Solution Development'|includes\(k\)/);
 });
 
-test('missing web/index.html → GET / is 503 but server still serves RPC', async (t) => {
+test('missing web/index.html → GET / is 503 but the app still serves RPC', async (t) => {
   const { mkdtempSync, copyFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -85,7 +87,7 @@ test('missing web/index.html → GET / is 503 but server still serves RPC', asyn
   const { session } = await app.login('member@example.com');
   assert.equal((await app.get('/', session)).status, 503);
   // No error.html in this web dir either → short text even for a page request.
-  const page = await fetch(`${app.base}/`, { headers: { cookie: session, accept: 'text/html' } });
+  const page = await app.fetch(`/`, { headers: { cookie: session, accept: 'text/html' } });
   assert.deepEqual([page.status, await page.text()], [503, 'Service Unavailable']);
   assert.equal((await app.rpc('apiGetCurrentUser', [], session)).status, 200);
 });
@@ -99,43 +101,31 @@ test('real web/index.html assembles with no template tags left', () => {
   assert.ok(html.includes(`const APP_VERSION = "v${version}";`), 'header version comes from package.json');
 });
 
-test('backup: VACUUM INTO dated file, same-day overwrite, keeps newest N', async () => {
-  const { mkdtempSync, readdirSync, statSync, writeFileSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const { backup } = await import('../server.js');
-  const { makeDb } = await import('./helpers.js');
-  const dir = mkdtempSync(join(tmpdir(), 'llm-bk-'));
-  for (const d of ['20260101', '20260102', '20260103']) writeFileSync(join(dir, `app-${d}.db`), '');
-  const db = makeDb();
-  const now = new Date(2026, 11, 10, 9, 0, 0);
-  assert.equal(backup(db, dir, 2, now), join(dir, 'app-20261210.db'));
-  backup(db, dir, 2, now);
-  assert.deepEqual(readdirSync(dir).sort(), ['app-20260103.db', 'app-20261210.db']);
-  // A failed VACUUM INTO must not cost the day's existing backup.
-  const size = statSync(join(dir, 'app-20261210.db')).size;
-  db.close();
-  assert.throws(() => backup(db, dir, 2, now));
-  assert.deepEqual(readdirSync(dir).sort(), ['app-20260103.db', 'app-20261210.db']);
-  assert.equal(statSync(join(dir, 'app-20261210.db')).size, size);
-});
+test('assets: build copies web/assets to dist with _routes.json/_headers; /favicon.ico via ASSETS; favicon links on every page', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'llm-build-'));
+  cpSync(fileURLToPath(new URL('../web/', import.meta.url)), join(root, 'web'), { recursive: true });
+  build(root);
+  assert.deepEqual(readdirSync(join(root, 'dist/assets')).sort(), ['apple-touch-icon.png', 'favicon-32.png', 'favicon.svg']);
+  // Static /assets/* never reach the Function (no session, no per-request cost); everything else does.
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'dist/_routes.json'), 'utf8')), { version: 1, include: ['/*'], exclude: ['/assets/*'] });
+  assert.match(readFileSync(join(root, 'dist/_headers'), 'utf8'), /^\/assets\/\*\n {2}Cache-Control: public, max-age=\d{6,}\n {2}X-Content-Type-Options: nosniff\n$/);
+  assert.match(readFileSync(join(root, 'src/generated/pages.js'), 'utf8'), /^\/\/ .*\nexport default \{"indexHtml":/);
 
-test('assets: favicon without session, allow-list only, no traversal; favicon links on every page', async (t) => {
   const app = await startApp({ webDir: fileURLToPath(new URL('../web/', import.meta.url)) });
   t.after(app.close);
-  const svg = await app.get('/assets/favicon.svg');
-  assert.equal(svg.status, 200);
-  assert.equal(svg.headers.get('content-type'), 'image/svg+xml');
-  assert.match(svg.headers.get('cache-control'), /max-age=\d{6,}/);
   const ico = await app.get('/favicon.ico');
   assert.deepEqual([ico.status, ico.headers.get('content-type')], [200, 'image/png']);
-  assert.equal((await app.get('/assets/apple-touch-icon.png')).status, 200);
-  assert.equal((await app.get('/assets/nope.svg')).status, 404);
-  assert.equal((await app.get('/assets/.hidden.svg')).status, 404);
-  assert.equal((await app.get('/assets/x.html')).status, 404);
-  // Raw paths, not normalized by fetch.
-  const raw = (path) => new Promise((resolve) => http.get(app.base + path, (r) => { r.resume(); resolve(r.statusCode); }));
-  for (const p of ['/assets/../package.json', '/assets/..%2fpackage.json', '/assets/%2e%2e/server.js']) assert.equal(await raw(p), 404, p);
+  assert.equal(ico.headers.get('x-content-type-options'), 'nosniff');
   for (const p of ['/login', '/privacy', '/pending']) assert.match(await (await app.get(p)).text(), /<link rel="icon" type="image\/svg\+xml" href="\/assets\/favicon\.svg" \/>/, p);
   for (const p of ['/login', '/pending']) assert.match(await (await app.get(p)).text(), /<img class="logo" src="\/assets\/favicon\.svg" alt="" width="60" height="60" \/>/, p);
+});
+
+test('common security headers on every Function response (Caddy used to add them)', async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  for (const res of [await app.get('/login'), await app.get('/healthz'), await app.get('/nope'), await app.rpc('apiGetCurrentUser')]) {
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+  }
 });

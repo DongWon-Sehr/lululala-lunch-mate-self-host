@@ -1,11 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { ok } from './util.js';
 
-export function apiGetAllMenus({ db }) {
-  const menus = db
-    .prepare('SELECT id, restaurant_id, name, price, is_signature FROM menu WHERE enabled = 1 ORDER BY rowid')
-    .all()
-    .map((m) => ({ ...m, is_signature: m.is_signature === 1 }));
+export async function apiGetAllMenus({ db }) {
+  const menus = (await db.prepare('SELECT id, restaurant_id, name, price, is_signature FROM menu WHERE enabled = 1 ORDER BY rowid').all()).results.map((m) => ({ ...m, is_signature: m.is_signature === 1 }));
   return ok(menus, null);
 }
 
@@ -32,22 +29,29 @@ export function calculateAveragePrice(menus) {
 
 /**
  * Overwrite strategy (policy 3.2): reuse rows in rowid order, soft-delete leftovers, insert the rest.
- * Caller must run this inside its transaction. Returns the average price.
+ * Reads the current menu ids, then returns { statements, price }: the caller runs the statements in its batch (design-v3 6.4 #11).
+ * New menus go in as one json_each INSERT so a long menu list stays within D1's 50-queries-per-call limit.
  */
-export function updateMenus(db, restaurantId, menuForms, userEmail, now) {
-  const rows = db.prepare('SELECT id FROM menu WHERE restaurant_id = ? ORDER BY rowid').all(restaurantId);
+export async function updateMenus(db, restaurantId, menuForms, userEmail, now) {
+  const rows = (await db.prepare('SELECT id FROM menu WHERE restaurant_id = ? ORDER BY rowid').bind(restaurantId).all()).results;
   const valid = (menuForms || []).filter((m) => m.name && String(m.name).trim() !== '');
-  const reuse = db.prepare('UPDATE menu SET name = ?, price = ?, is_signature = ?, enabled = 1, updated_at = ? WHERE id = ?');
-  const retire = db.prepare('UPDATE menu SET enabled = 0, is_signature = 0, updated_at = ? WHERE id = ?');
-  const insert = db.prepare(
-    `INSERT INTO menu (id, restaurant_id, name, price, is_signature, enabled, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+  const row = (m) => [String(m.name), validPrice(m.price), m.is_signature === true ? 1 : 0];
+  const statements = rows.map((r, i) =>
+    valid[i]
+      ? db.prepare('UPDATE menu SET name = ?, price = ?, is_signature = ?, enabled = 1, updated_at = ? WHERE id = ?').bind(...row(valid[i]), now, r.id)
+      : db.prepare('UPDATE menu SET enabled = 0, is_signature = 0, updated_at = ? WHERE id = ?').bind(now, r.id),
   );
-  for (let i = 0; i < Math.max(rows.length, valid.length); i++) {
-    const m = valid[i];
-    if (i < rows.length && m) reuse.run(String(m.name), validPrice(m.price), m.is_signature === true ? 1 : 0, now, rows[i].id);
-    else if (i < rows.length) retire.run(now, rows[i].id);
-    else insert.run(randomUUID(), restaurantId, String(m.name), validPrice(m.price), m.is_signature === true ? 1 : 0, userEmail || 'SYSTEM', now, now);
+  const added = valid.slice(rows.length).map((m) => [randomUUID(), ...row(m)]);
+  if (added.length) {
+    // json_each keeps array order, so new rows get rowids in form order.
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO menu (id, restaurant_id, name, price, is_signature, enabled, created_by, created_at, updated_at)
+           SELECT value ->> 0, ?, value ->> 1, value ->> 2, value ->> 3, 1, ?, ?, ? FROM json_each(?) ORDER BY key`,
+        )
+        .bind(restaurantId, userEmail || 'SYSTEM', now, now, JSON.stringify(added)),
+    );
   }
-  return calculateAveragePrice(valid);
+  return { statements, price: calculateAveragePrice(valid) };
 }
