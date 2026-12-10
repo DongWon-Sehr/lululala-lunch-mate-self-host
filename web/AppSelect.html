@@ -98,6 +98,8 @@
       placeholder: { type: String, default: '선택' },
       align: { type: String, default: 'left' },
       size: { type: String, default: 'md' },
+      uniformWidth: Boolean, // 버튼 폭을 가장 긴 옵션에 맞춘다(표 열처럼 행마다 폭이 같아야 할 때)
+      borderless: Boolean, // 테두리·배경 없이 배지+화살표만(hover 옅은 배경, 키보드 focus 링)
     },
     emits: ['update:modelValue'],
     setup(props, { emit }) {
@@ -147,11 +149,18 @@
           :aria-activedescendant="open ? id + '-' + active : undefined"
           @click="toggle"
           @keydown="onKeydown"
-          :class="['w-full min-h-[40px] inline-flex items-center gap-2 bg-white border rounded font-normal focus:outline-none focus:border-orange-500 disabled:opacity-50 disabled:cursor-not-allowed',
+          :class="['w-full min-h-[40px] inline-flex items-center gap-2 rounded font-normal disabled:opacity-50 disabled:cursor-not-allowed',
+                   borderless ? 'hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500' : 'bg-white border focus:outline-none focus:border-orange-500',
                    size === 'sm' ? 'px-2 text-xs' : 'px-3 text-sm',
                    align === 'center' ? 'justify-center' : 'justify-between text-left']"
         >
-          <span v-if="selected" :class="['whitespace-nowrap', selected.class ? 'text-[10px] px-2 py-0.5 ' + selected.class : '']">{{ selected.label }}</span>
+          <!-- uniformWidth: every label in one grid cell sizes the button to the longest; only the selected one shows -->
+          <span v-if="uniformWidth && items.length" class="grid justify-items-center items-center">
+            <span v-for="(o, i) in items" :key="String(o.value)" :aria-hidden="i === selectedIndex ? undefined : 'true'"
+                  :class="['col-start-1 row-start-1 whitespace-nowrap', i === selectedIndex ? '' : 'invisible', o.class ? 'text-[10px] px-2 py-0.5 ' + o.class : '']">{{ o.label }}</span>
+            <span v-if="!selected" class="col-start-1 row-start-1 whitespace-nowrap text-gray-400">{{ placeholder }}</span>
+          </span>
+          <span v-else-if="selected" :class="['whitespace-nowrap', selected.class ? 'text-[10px] px-2 py-0.5 ' + selected.class : '']">{{ selected.label }}</span>
           <span v-else class="whitespace-nowrap text-gray-400">{{ placeholder }}</span>
           <i class="ph ph-caret-down text-gray-400" aria-hidden="true"></i>
         </button>

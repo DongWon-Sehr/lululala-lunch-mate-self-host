@@ -407,7 +407,7 @@
       const isAdminLoading = ref(false);
       const adminUsers = ref([]);
       const pendingAdminUsers = computed(() => approvalQueue(adminUsers.value)); // 승인 대기 표 and the tab badge count
-      // 전체 사용자 표 "삭제 포함"·"거절 포함" and sort state: kept across tabs, reset on reload, not put in the URL.
+      // 전체 사용자 표 "삭제 포함"·"승인 거절 포함" and sort state: kept across tabs, reset on reload, not put in the URL.
       const includeDeleted = ref(false);
       const includeRejected = ref(false);
       const listedAdminUsers = computed(() => adminUserList(adminUsers.value, { deleted: includeDeleted.value, rejected: includeRejected.value }));

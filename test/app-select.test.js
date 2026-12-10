@@ -12,7 +12,8 @@ vm.runInNewContext(script('AppMenu.html'), ctx);
 const { appPopupKey: key, appPopupPlace: place, AppSelect, AppMenu } = ctx;
 
 test('component shape: small API only', () => {
-  assert.deepEqual(Object.keys(AppSelect.props).sort(), ['align', 'disabled', 'modelValue', 'options', 'placeholder', 'size']);
+  assert.deepEqual(Object.keys(AppSelect.props).sort(), ['align', 'borderless', 'disabled', 'modelValue', 'options', 'placeholder', 'size', 'uniformWidth']);
+  assert.match(AppSelect.template, /v-if="uniformWidth[^"]*"[\s\S]*?:aria-hidden="i === selectedIndex \? undefined : 'true'"[\s\S]*?'invisible'/); // hidden sizing labels stay out of the a11y tree
   assert.match(AppSelect.template, /<Teleport to="body">/);
   assert.match(AppSelect.template, /role="listbox"/);
   assert.match(AppSelect.template, /aria-haspopup="listbox"/);
