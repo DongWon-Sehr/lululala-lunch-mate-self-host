@@ -3,6 +3,21 @@
   class="h-full flex flex-col p-4 max-w-7xl mx-auto w-full"
 >
   <div class="bg-white p-4 rounded-lg shadow mb-4">
+    <!-- 상호명 검색: 접힘과 무관하게 항상 보인다. 접었다 폈다 하는 것은 아래 필터만. -->
+    <div class="relative mb-3">
+      <i
+        class="ph ph-magnifying-glass absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"
+        aria-hidden="true"
+      ></i>
+      <input
+        type="text"
+        :value="searchQuery"
+        @input="searchQuery = $event.target.value"
+        placeholder="상호명 검색..."
+        aria-label="상호명 검색"
+        class="w-full border rounded pl-10 pr-3 py-2 text-sm focus:outline-none focus:border-orange-500"
+      />
+    </div>
     <h3>
       <button
         type="button"
@@ -12,7 +27,7 @@
         class="w-full flex justify-between items-center cursor-pointer rounded-md px-2 py-1 hover:bg-orange-50 transition text-left"
       >
         <span class="font-bold text-gray-700">
-          검색 및 필터
+          필터
           <span v-if="!isFilterOpen && activeFilterCount" class="ml-2 text-[10px] px-2 py-0.5 rounded-full font-bold bg-orange-100 text-orange-700">{{ activeFilterCount }}개 적용 중</span>
         </span>
         <i
@@ -120,27 +135,13 @@
         </div>
       </div>
 
-      <div v-if="isFilterOpen" class="mt-4 pt-3 border-t">
-        <div class="relative">
-          <i
-            class="ph ph-magnifying-glass absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"
-          ></i>
-          <input
-            type="text"
-            :value="searchQuery"
-            @input="searchQuery = $event.target.value"
-            placeholder="상호명 검색..."
-            class="w-full border rounded pl-10 pr-3 py-2 text-sm focus:outline-none focus:border-orange-500"
-          />
-        </div>
-        <div class="flex justify-end text-xs text-gray-500 mt-2">
-          <span
-            >총
-            <strong class="text-orange-600"
-              >{{ filteredRestaurants.length }}</strong
-            >개의 매장이 검색되었습니다.</span
-          >
-        </div>
+      <div v-if="isFilterOpen" class="mt-4 pt-3 border-t flex justify-end text-xs text-gray-500">
+        <span
+          >총
+          <strong class="text-orange-600"
+            >{{ filteredRestaurants.length }}</strong
+          >개의 매장이 검색되었습니다.</span
+        >
       </div>
     </div>
   </div>

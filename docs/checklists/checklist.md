@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.22  
-**최근작성일:** 2026.12.10 15:09:19  
+**버전:** Draft 0.23  
+**최근작성일:** 2026.12.10 15:21:26  
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.dev.vars.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -100,7 +100,12 @@
 - [x] 로그인·승인 대기 화면 로고(`/assets/favicon.svg` 60px, 장식 `alt=""`, 제목 위 가운데): 스크래치 서버 1440·390 에서 로고 → 제목 16px → "간편 로그인" 24px → Google 버튼 8px, 카드 위아래 여백 같음(화면 가운데), 390 에서 카드 좌우 16px 여백(`body` padding 추가, 전엔 화면 끝에 붙음). 로고 경로는 `test/e2e.test.js`
 - [x] 공통 오류 화면 `web/error.html`(`sendError`): 스크래치 서버 1440·390 에서 `/no-such-page` → 404 화면(로고·큰 상태 코드·제목·설명, 카드 가운데, 버튼 두 개 한 줄 50px, 가로 넘침 없음), [홈으로]·[이전으로] 동작. 404·429·500(예외 문구 없음)·503(템플릿 없으면 텍스트)·경로 되비춤 없음·RPC JSON 유지는 `test/error-page.test.js`·`test/e2e.test.js`
 - [ ] 프로필 사진: 헤더·마이페이지·누구랑 먹지?·명예의 전당에 Google 사진 또는 기본 아바타(이니셜 없음), 깨진 사진 폴백, 결과 이미지 캡처의 아바타 — 코드 완료, 브라우저 확인 대기 — 미확인: 기본 아바타 표시만 봄, Google 사진·깨진 사진 폴백은 못 봄 — 최종 UI 검증(스크래치 서버·새 시드, 1440·1280·390 × 슈퍼관리자·멤버·게스트): 기본 아바타 69/69 로드. Google 사진은 Fake 로그인이라 볼 수 없음
-- [x] 식당 메뉴 상한 15·메뉴 보기 접기(v3.0.1, design 5장 17): 스크래치 서버(포트 8795, Fake 로그인, 가짜 식당 메뉴 15개·3개) 1440·390 에서 보기 화면 대표 2 + 1개와 `더보기 (+12)` → 펼침 15개·`접기`(`aria-expanded` true/false) → 닫고 다시 열면 접힘, 3개 식당은 버튼 없음, 수정 화면 `15/15`·[메뉴 추가] 비활성·안내 문구, 16번째 행을 강제로 넣어 저장 → "처리 실패 / 메뉴는 최대 15개까지 등록할 수 있습니다.", 16개 식당 추가 RPC 거절
+- [x] 식당 메뉴 상한 15·메뉴 보기 접기(v3.1.0, design 5장 17): 스크래치 서버(포트 8795, Fake 로그인, 가짜 식당 메뉴 15개·3개) 1440·390 에서 보기 화면 대표 2 + 1개와 `더보기 (+12)` → 펼침 15개·`접기`(`aria-expanded` true/false) → 닫고 다시 열면 접힘, 3개 식당은 버튼 없음, 수정 화면 `15/15`·[메뉴 추가] 비활성·안내 문구, 16번째 행을 강제로 넣어 저장 → "처리 실패 / 메뉴는 최대 15개까지 등록할 수 있습니다.", 16개 식당 추가 RPC 거절
+- [x] 관리자 사용자 표 프로필 이미지(v3.1.0, design 5장 8): `apiAdminListUsers` 에 `thumbnailPhotoUrl`(`photoUrlOf`), 승인 대기·전체 표 이름 왼쪽 24px 원형(`alt=""`·`loading="lazy"`·`referrerpolicy="no-referrer"`). CSP 헤더 없음(img-src 제한 없음). 스크래치 서버 1440·390: 사진 없음 → `/avatar/<id>.svg`, 가짜 Google URL → 응답값 그대로·화면은 전역 error 리스너가 `/avatar/fallback.svg` 로 대체, 이름 줄바꿈 없음. 1440 에서 이름이 이메일처럼 긴 행이 있으면 전체 표가 28px 가로 스크롤(한글 세 글자 이름이면 넘침 없음) (`test/admin-users.test.js`)
+- [x] 부서·팀 순서 끌어 놓기·팀 부서 이동(v3.1.0, policy 2.3, design 5장 8): `migrations/0002_team_sort_order.sql`(기존 팀 이름순으로 채움), `apiAdminMoveDepartment` → `apiAdminReorderDepartments(ids)`, 신규 `apiAdminReorderTeams([{department_id, team_ids}])`(이동 팀 소속 `users.department_id` 같은 batch, 같은 이름 팀 거절), 새 팀은 부서 맨 뒤(서비스·시드), `apiGetAllUsers.teamOrder` → 누구랑 먹지? 팀 순서. 화면: ⋮⋮ 핸들(pointer events, `touch-action: none`), 팀 세로 목록, 다른 부서로 놓으면 확인창(인원·개발 판정 변경). 스크래치 서버에서 마우스 부서·팀 끌기, 다른 부서(빈 부서)로 팀 이동 + 확인창, 터치(CDP touch, 390) 팀 부서 이동·부서 끌기, 키보드 ↑↓(포커스 유지, 경계에서 이웃 부서로 + 확인창·취소 시 불변), 새로고침 후 유지, 사용자 표 부서/팀·누구랑 먹지? 순서 반영, 콘솔 오류 0 (`test/org.test.js`: 정상·누락/중복/모르는 id·두 팀 이동·이름 충돌·비관리자 거절과 DB 불변, 마이그레이션 순서 보존, `test/department-order.test.js`)
+- [x] 누구랑 먹지? 섞기 옵션(v3.1.0, policy 3.9): "기본 랜덤 섞기"(이전 "전체 랜덤 섞기", 위·기본 선택) → "개발/비개발 골고루 섞기"(아래). 내부 값 `random`/`dev` 그대로, 저장 없음(매번 기본값). 1440·390 확인
+- [x] 식당 리스트 상호명 검색 항상 표시(v3.1.0, design 5장 14): 검색 입력을 접힘 영역 밖(카드 맨 위)으로, 바 제목 "검색 및 필터" → "필터", "N개 적용 중" 에서 검색어 제외. 1440·390 접힘 상태에서 검색 → 결과 1개, 펼쳐도 검색어 유지
+- [x] CI 액션 v5: `ci.yml`·`deploy.yml` 의 `actions/checkout@v5`·`actions/setup-node@v5`(Node 24 런타임). `cache: npm` 을 이미 명시하고 `package.json` 에 `packageManager` 가 없어 setup-node v5 의 자동 캐시 변경은 영향 없음. YAML 파싱만 확인(실행은 PR CI)
 - [x] ModalTutorial·ModalAlert·토스트, 로딩 문구 (Playwright 1440·1280·390. 390 폭에서 토스트 "결과 이미지 클립보드 복사 완료" 가 두 줄로 접힘은 레거시 동일)
 
 ## 5. 테스트 (`node:test`, 임시 DB 파일)

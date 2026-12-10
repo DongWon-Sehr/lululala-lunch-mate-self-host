@@ -170,7 +170,7 @@
       const windowWidth = ref(window.innerWidth);
       const currentUser = ref({ email: "", profileUrl: "", isAdmin: false });
       const allUsers = ref([]);
-      const lunchMateConfig = ref({ mode: "size", value: 4, mixMode: "dev" });
+      const lunchMateConfig = ref({ mode: "size", value: 4, mixMode: "random" }); // not persisted: every visit starts here
       const selectedUserEmails = ref(new Set());
       const customUsersMap = ref({}); // Custom per-department users: { deptName: [name1, name2] }
       const lunchMateTeams = ref([]); // Final team assignment (shown in full after the animation completes)
@@ -474,7 +474,7 @@
           .apiGetAllUsers();
       });
       const USER_CHANGING_RPCS = new Set(['apiAdminPreapproveUser', 'apiAdminSetUserStatus', 'apiAdminSetUserRole', 'apiAdminUpdateUser', 'apiAdminDeleteUser',
-        'apiAdminSaveDepartment', 'apiAdminSaveTeam', 'apiAdminMoveDepartment', 'apiAdminDeleteDepartment', 'apiAdminDeleteTeam']);
+        'apiAdminSaveDepartment', 'apiAdminSaveTeam', 'apiAdminReorderDepartments', 'apiAdminDeleteDepartment', 'apiAdminDeleteTeam']);
 
       // google.script.run as a promise; resolves null on transport failure. Successful user changes reload allUsers.
       const runAdmin = (name, ...args) => new Promise((resolve) => {
@@ -520,7 +520,110 @@
         f.saving = false;
         if (afterOrgChange(res, '저장')) f.visible = false;
       };
-      const moveDepartment = async (dept, direction) => afterOrgChange(await runAdmin('apiAdminMoveDepartment', dept.id, direction), '순서 변경');
+      // 부서·팀 순서: drag the ⋮⋮ handle (pointer events, so mouse and touch alike) or focus it and press ↑/↓.
+      // The new order shows at once; a failed save puts the old order back.
+      const orgDrag = ref(null); // { kind: 'dept'|'team', id, x, y, moved, target: { deptId?, index } | null }
+      const focusOrgHandle = (kind, id) => nextTick(() => document.querySelector(`[data-org-handle="${kind}-${id}"]`)?.focus());
+      const saveOrgOrder = async (next, rpc, args, kind, id) => {
+        const prev = orgList.value;
+        orgList.value = next;
+        focusOrgHandle(kind, id);
+        const res = await runAdmin(rpc, ...args);
+        if (!res || !res.success) orgList.value = prev;
+        afterOrgChange(res, '순서 변경');
+        focusOrgHandle(kind, id);
+      };
+      const moveDeptTo = (id, index) => {
+        const dept = orgList.value.find((d) => d.id === id);
+        const next = orgList.value.filter((d) => d.id !== id);
+        next.splice(index, 0, dept);
+        if (next.every((d, i) => d === orgList.value[i])) return;
+        saveOrgOrder(next, 'apiAdminReorderDepartments', [next.map((d) => d.id)], 'dept', id);
+      };
+      const moveTeamTo = async (id, toDeptId, index) => {
+        const from = orgList.value.find((d) => d.teams.some((t) => t.id === id));
+        const to = orgList.value.find((d) => d.id === toDeptId);
+        if (!from || !to) return;
+        const team = from.teams.find((t) => t.id === id);
+        const toTeams = to.teams.filter((t) => t.id !== id);
+        toTeams.splice(index, 0, team);
+        if (from === to && toTeams.every((t, i) => t === from.teams[i])) return;
+        if (from !== to) {
+          // Members move with the team; the team's own DEV flag stays, but inheriting from the department can change.
+          const devBefore = from.is_dev || team.is_dev, devAfter = to.is_dev || team.is_dev;
+          const lines = [`${team.name} 팀을 ${to.name} 부서로 옮기시겠습니까?`];
+          if (team.member_count) lines.push(`${team.member_count}명의 부서가 ${to.name}(으)로 바뀝니다.`);
+          if (devBefore !== devAfter) lines.push(`개발 조직 판정이 바뀝니다: ${devBefore ? '개발 → 비개발' : '비개발 → 개발'}.`);
+          if (!(await showConfirm(lines.join('\n'), '팀 부서 이동'))) { focusOrgHandle('team', id); return; }
+        }
+        const next = orgList.value.map((d) => (d === to ? { ...d, teams: toTeams } : d === from ? { ...d, teams: d.teams.filter((t) => t.id !== id) } : d));
+        const lists = [{ department_id: to.id, team_ids: toTeams.map((t) => t.id) }];
+        if (from !== to) lists.push({ department_id: from.id, team_ids: from.teams.filter((t) => t.id !== id).map((t) => t.id) });
+        saveOrgOrder(next, 'apiAdminReorderTeams', [lists], 'team', id);
+      };
+      // Rows above the pointer's y (by their middle), not counting the dragged one = the drop index.
+      const dropIndexAt = (rows, y) => rows.filter((r) => { const b = r.getBoundingClientRect(); return b.top + b.height / 2 < y; }).length;
+      const startOrgDrag = (e, kind, id) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        orgDrag.value = { kind, id, x: e.clientX, y: e.clientY, moved: false, target: null };
+      };
+      const moveOrgDrag = (e) => {
+        const d = orgDrag.value;
+        if (!d || (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4)) return;
+        d.moved = true;
+        if (d.kind === 'dept') {
+          const rows = [...document.querySelectorAll('[data-dept-row]')].filter((r) => Number(r.dataset.deptRow) !== d.id);
+          d.target = { index: dropIndexAt(rows, e.clientY) };
+          return;
+        }
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        const box = el && (el.closest('[data-team-list]') || el.closest('[data-dept-row]')?.querySelector('[data-team-list]'));
+        if (!box) { d.target = null; return; }
+        const rows = [...box.querySelectorAll('[data-team-row]')].filter((r) => Number(r.dataset.teamRow) !== d.id);
+        d.target = { deptId: Number(box.dataset.teamList), index: dropIndexAt(rows, e.clientY) };
+      };
+      const endOrgDrag = () => {
+        const d = orgDrag.value;
+        orgDrag.value = null;
+        if (!d || !d.moved || !d.target) return;
+        if (d.kind === 'dept') moveDeptTo(d.id, d.target.index);
+        else moveTeamTo(d.id, d.target.deptId, d.target.index);
+      };
+      const cancelOrgDrag = () => { orgDrag.value = null; };
+      // Drop marker: an orange line above the row the item would land before, or below the last row.
+      const orgDropLine = (kind, items, item, deptId = null) => {
+        const d = orgDrag.value;
+        if (!d || !d.moved || d.kind !== kind || !d.target || item.id === d.id || (kind === 'team' && d.target.deptId !== deptId)) return '';
+        const others = items.filter((x) => x.id !== d.id);
+        const k = others.indexOf(item);
+        if (k === d.target.index) return 'shadow-[inset_0_3px_0_0_#f97316]';
+        return k === others.length - 1 && d.target.index === others.length ? 'shadow-[inset_0_-3px_0_0_#f97316]' : '';
+      };
+      // A department with no other team: the whole (empty) team area lights up as the drop target.
+      const orgEmptyDrop = (dept) => {
+        const d = orgDrag.value;
+        return !!(d && d.moved && d.kind === 'team' && d.target && d.target.deptId === dept.id && !dept.teams.some((t) => t.id !== d.id));
+      };
+      const isOrgDragging = (kind, id) => !!(orgDrag.value && orgDrag.value.moved && orgDrag.value.kind === kind && orgDrag.value.id === id);
+      // ↑/↓ on a focused handle: one step. A team at the edge of its department goes to the end/start of the neighbour.
+      const onOrgHandleKey = (e, kind, id) => {
+        const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const depts = orgList.value;
+        if (kind === 'dept') {
+          const j = depts.findIndex((d) => d.id === id) + step;
+          if (j >= 0 && j < depts.length) moveDeptTo(id, j);
+          return;
+        }
+        const di = depts.findIndex((d) => d.teams.some((t) => t.id === id));
+        const j = depts[di].teams.findIndex((t) => t.id === id) + step;
+        if (j >= 0 && j < depts[di].teams.length) { moveTeamTo(id, depts[di].id, j); return; }
+        const near = depts[di + step];
+        if (near) moveTeamTo(id, near.id, step < 0 ? near.teams.length : 0);
+      };
       const deleteDepartment = async (dept) => {
         if (!(await showConfirm(`${dept.name} 부서를 삭제하시겠습니까?${dept.teams.length ? '\n인원이 없는 팀도 함께 삭제됩니다.' : ''}`, "부서 삭제"))) return;
         afterOrgChange(await runAdmin('apiAdminDeleteDepartment', dept.id), '삭제');
@@ -841,9 +944,10 @@
       const listRangeText = computed(() => listRangeLabel(currentPage.value, pageSize.value, filteredRestaurants.value.length));
       const rowNumber = (index) => listRowNumber(currentPage.value, pageSize.value, index);
       // Conditions set inside the (possibly collapsed) filter panel, shown on its bar.
+      // 접힌 필터 바의 "N개 적용 중". 상호명 검색은 바 위에 항상 보이므로 세지 않는다.
       const activeFilterCount = computed(() =>
         [filters.value.categories.length, filters.value.tags.length, filters.value.minRate > 0, filters.value.maxPrice > 0,
-         searchQuery.value.trim(), showLikeFilter.value, showMyReviewsFilter.value, showPendingReviewsFilter.value].filter(Boolean).length);
+         showLikeFilter.value, showMyReviewsFilter.value, showPendingReviewsFilter.value].filter(Boolean).length);
       const paginatedRestaurants = computed(() => {
         const start = (currentPage.value - 1) * pageSize.value;
         const end = start + pageSize.value;
@@ -877,7 +981,7 @@
            groups[dept].custom = customUsersMap.value[dept];
         });
 
-        return Object.keys(groups).sort(makeDepartmentCompare(departmentOrderOf(allUsers.value))).reduce((acc, key) => {
+        return Object.keys(groups).sort(makeDepartmentCompare(departmentOrderOf(allUsers.value), teamOrderOf(allUsers.value))).reduce((acc, key) => {
           acc[key] = groups[key];
           return acc;
         }, {});
@@ -3120,7 +3224,14 @@
         orgForm,
         openOrgForm,
         submitOrgForm,
-        moveDepartment,
+        startOrgDrag,
+        moveOrgDrag,
+        endOrgDrag,
+        cancelOrgDrag,
+        orgDropLine,
+        orgEmptyDrop,
+        isOrgDragging,
+        onOrgHandleKey,
         deleteTeam,
         deptMenu,
         adminTab,

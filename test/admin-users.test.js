@@ -319,3 +319,12 @@ test('rejected users can be approved again through apiAdminSetUserStatus with th
   assert.equal((await call('admin', 'apiAdminSetUserStatus', u.admin.id, 'APPROVED')).success, false); // not on oneself
   assert.equal((await call('member', 'apiAdminSetUserStatus', rejected.id, 'APPROVED')).success, false);
 });
+
+test('admin user list carries the profile photo: stored Google photo, else the generated avatar', async (t) => {
+  const { app, u, call } = await setup(t);
+  const photo = 'https://lh3.googleusercontent.com/a/test-photo';
+  app.db.prepare('UPDATE users SET photo_url = ? WHERE id = ?').run(photo, u.member.id);
+  const list = Object.fromEntries((await call('admin', 'apiAdminListUsers')).data.map((r) => [r.email, r.thumbnailPhotoUrl]));
+  assert.equal(list['member@example.com'], photo);
+  assert.equal(list['admin2@example.com'], `/avatar/${u.admin2.id}.svg`);
+});

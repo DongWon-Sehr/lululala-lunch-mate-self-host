@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 전환 설계 (Node 서버 + Docker·Caddy → Cloudflare Pages + Pages Functions + D1)  
-**버전:** Draft 0.4  
-**최근작성일:** 2026.12.10 15:04:26  
+**버전:** Draft 0.5  
+**최근작성일:** 2026.12.10 15:21:26  
 **관련 문서:** [design.md](./design.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **상태:** 사용자 승인(열린 질문 10개 모두 권장안, 14장). M1~M5 로컬 구현 완료(2.1 로컬 확인, 15장 설계와 달라진 점). 첫 배포(M4 사용자 단계) 전.
 
@@ -15,7 +15,7 @@
 |---|---|
 | 호스팅 | Cloudflare Pages(개인 계정) 프로젝트 `lululala-lunchmate`, 주소 `https://lululala-lunchmate.pages.dev` |
 | 서버 코드 위치 | `functions/[[path]].js` 하나(catch-all)가 `src/app.js` 의 `handle(request, env)` 를 부른다. `/assets/*` 만 Pages 정적 파일 |
-| DB | D1 1개(이름 `lululala-lunchmate`, 바인딩 `DB`). 스키마는 `migrations/0001_init.sql` |
+| DB | D1 1개(이름 `lululala-lunchmate`, 바인딩 `DB`). 스키마는 `migrations/0001_init.sql` + 이후 마이그레이션(`0002_team_sort_order.sql`, v3.1.0). 운영 적용은 배포 워크플로의 `wrangler d1 migrations apply --remote`(코드 배포 전) |
 | DB 코드 | 서비스 함수 전부 `async`. `tx()` 는 없애고 `DB.batch()`(원자적)로. 중간 조회로 분기하던 곳은 "검증 조회 → 쓰기 batch" 로 나눈다(6.4) |
 | HTML 조립 | 빌드 시점(`scripts/build.js`)에 `index.html` include·버전 치환을 끝내 JS 모듈로 만든다. `/login`·`/pending` 블록 선택만 요청 시점 |
 | 예약 작업 | 백업 → D1 Time Travel. 게스트 만료·세션 정리는 요청 시점 지연 처리(로그인·세션 연장 때 같은 batch 에 붙임) |
@@ -337,7 +337,7 @@ D1 은 외래 키를 항상 강제하고 끌 수 없다. 지금 코드도 `forei
 | 3 | `admin.js` `apiAdminSetUserStatus`(승인 외) | 상태 UPDATE + 세션 폐기 | 아니오(조회·검증은 tx 밖에서 이미 끝남) | batch 2문장 |
 | 4 | `admin.js` `apiAdminDeleteUser` | 소프트 삭제 + 세션 폐기 + excluded 삭제 | 아니오 | batch 3문장 |
 | 5·6 | `admin.js` `withOrg` → `apiAdminUpdateUser`, `apiAdminPreapproveUser` | `resolveOrg`(id 확인, 이름으로 부서·팀 찾기/만들기) 후 사용자 UPDATE/INSERT. 검증 실패 시 방금 만든 부서·팀을 롤백 | 예 | 두 단계로 나눈다. (1) 검증 조회만: id 존재, 팀-부서 소속, 이름 규칙, 이미 등록된 이메일. 실패면 아무것도 안 씀(롤백할 것이 생기지 않음). (2) 쓰기 batch: `INSERT INTO departments(name, sort_order) SELECT ?, COALESCE(MAX(sort_order),0)+1 FROM departments WHERE NOT EXISTS (SELECT 1 FROM departments WHERE name=?)`, `INSERT INTO teams(department_id, name) SELECT d.id, ? FROM departments d WHERE d.name=? AND NOT EXISTS (…)`, 사용자 쓰기는 `department_id = (SELECT id FROM departments WHERE name=?)`, `team_id = (SELECT t.id FROM teams t JOIN departments d … )` 처럼 이름으로 참조. (1)과 (2) 사이에 다른 관리자가 부서를 지우면 외래 키·NOT NULL 오류로 batch 전체가 취소되고 "다시 시도" 를 돌려준다 |
-| 7 | `org.js` `apiAdminMoveDepartment` | 전체 순서 다시 매기기 | 아니오(목록은 tx 밖에서 읽음) | batch `UPDATE departments SET sort_order = CASE id WHEN … END` 한 문장(부서 수와 무관하게 1문장) |
+| 7 | `org.js` `apiAdminMoveDepartment`(v3.1.0 → `apiAdminReorderDepartments`, 팀은 `apiAdminReorderTeams` batch) | 전체 순서 다시 매기기 | 아니오(목록은 tx 밖에서 읽음) | batch `UPDATE departments SET sort_order = CASE id WHEN … END` 한 문장(부서 수와 무관하게 1문장) |
 | 8 | `org.js` `apiAdminDeleteDepartment` | (소속 인원 0 확인은 tx 밖) 삭제된 사용자 연결 끊기 → 팀 삭제 → 부서 삭제 | 아니오 | batch 3문장. 확인과 삭제 사이에 누가 배정되면 외래 키 오류로 batch 취소(안전) |
 | 9 | `org.js` `apiAdminDeleteTeam` | 같은 패턴 | 아니오 | batch 2문장 |
 | 10 | `restaurant.js` `apiAddRestaurant` | 식당 INSERT + 메뉴 INSERT 들 | 아니오(새 식당이라 기존 메뉴 없음) | batch. 메뉴가 49개를 넘으면 호출당 쿼리 50개 한도에 걸릴 수 있음 → 메뉴 INSERT 를 `json_each` 한 문장으로 |
@@ -591,7 +591,7 @@ OAUTH_FAKE_ENABLED=true
 | 새 부서 `sort_order` | `INSERT … SELECT MAX(sort_order)+1 FROM departments WHERE NOT EXISTS …` | `INSERT … SELECT ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM departments) WHERE NOT EXISTS …` | 집계 SELECT 는 WHERE 가 거짓이어도 한 행을 내서 중복 INSERT 가 생김 |
 | 부서 순서 변경 | `CASE` 문 | `json_each` 로 한 UPDATE | 바인딩 수가 부서 수에 비례하지 않음 |
 | `withOrg` 경쟁 실패 | "다시 시도" 문구 | 공통 시스템 오류 문구 | batch 실패 원인을 구분하지 않음(40명 규모 수용) |
-| 메뉴 수정 | 문장 수 고정 | 새 메뉴는 `json_each` 한 문장, 기존 메뉴 재사용·폐기는 메뉴당 한 문장 | 한 식당 메뉴가 약 48개를 넘으면 D1 호출당 쿼리 한도(50)에 걸릴 수 있음(batch 문장이 한도에 세는지 미확인) → v3.0.1 에서 식당당 메뉴 상한 15로 해소(`MAX_MENUS_PER_RESTAURANT`, policy 3.2) |
+| 메뉴 수정 | 문장 수 고정 | 새 메뉴는 `json_each` 한 문장, 기존 메뉴 재사용·폐기는 메뉴당 한 문장 | 한 식당 메뉴가 약 48개를 넘으면 D1 호출당 쿼리 한도(50)에 걸릴 수 있음(batch 문장이 한도에 세는지 미확인) → v3.1.0 에서 식당당 메뉴 상한 15로 해소(`MAX_MENUS_PER_RESTAURANT`, policy 3.2) |
 | 시드 스냅샷 | 5개 표 | 9개 표(식당·메뉴·리뷰·찜·튜토리얼 포함) | 요약 건수와 "식당 표가 비었을 때만" 판단을 정확히 |
 | 스모크 설정 | `.dev.vars.example` 복사 | `wrangler pages dev --binding` 플래그 | 사용자 `.dev.vars` 와 무관하게, 임시 상태 폴더 사용 |
 | HTML 주입 | `src/app.js` 가 생성 파일 import | `createHandler({ pages, adapters })`, `functions/` 가 `src/generated/pages.js` 를 넘김 | 테스트가 빌드 없이 `web/` 에서 조립한 pages 를 넘길 수 있게 |

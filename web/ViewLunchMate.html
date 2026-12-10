@@ -49,15 +49,15 @@
             <i class="ph ph-sliders"></i> 섞기 옵션
           </label>
           <div class="flex flex-col gap-2">
+            <button @click="lunchMateConfig.mixMode = 'random'"
+              :class="['w-full py-2 px-3 text-xs font-bold rounded-xl border text-left flex items-center gap-2 transition-all', lunchMateConfig.mixMode === 'random' ? 'bg-orange-50 border-orange-200 text-orange-700' : 'bg-white border-gray-200 text-gray-500 hover:bg-gray-50']">
+              <i :class="lunchMateConfig.mixMode === 'random' ? 'ph-fill ph-radio-button' : 'ph ph-circle'"></i>
+              기본 랜덤 섞기
+            </button>
             <button @click="lunchMateConfig.mixMode = 'dev'"
               :class="['w-full py-2 px-3 text-xs font-bold rounded-xl border text-left flex items-center gap-2 transition-all', lunchMateConfig.mixMode === 'dev' ? 'bg-orange-50 border-orange-200 text-orange-700' : 'bg-white border-gray-200 text-gray-500 hover:bg-gray-50']">
               <i :class="lunchMateConfig.mixMode === 'dev' ? 'ph-fill ph-radio-button' : 'ph ph-circle'"></i>
               개발/비개발 골고루 섞기
-            </button>
-            <button @click="lunchMateConfig.mixMode = 'random'"
-              :class="['w-full py-2 px-3 text-xs font-bold rounded-xl border text-left flex items-center gap-2 transition-all', lunchMateConfig.mixMode === 'random' ? 'bg-orange-50 border-orange-200 text-orange-700' : 'bg-white border-gray-200 text-gray-500 hover:bg-gray-50']">
-              <i :class="lunchMateConfig.mixMode === 'random' ? 'ph-fill ph-radio-button' : 'ph ph-circle'"></i>
-              전체 랜덤 섞기
             </button>
           </div>
         </div>

@@ -63,7 +63,7 @@
           <tbody>
             <tr v-for="user in pendingAdminUsers" :key="user.id" class="border-b last:border-0 border-gray-100">
               <td class="align-middle px-4 py-3 font-medium whitespace-nowrap">
-                {{ user.name }}
+                <span class="inline-flex items-center gap-2"><img :src="user.thumbnailPhotoUrl" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-6 h-6 rounded-full object-cover shrink-0 bg-gray-200" />{{ user.name }}</span>
               </td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.email }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.provider }}</td>
@@ -112,7 +112,7 @@
           <tbody>
             <!-- 삭제 행: 흐리게, 읽기 전용(역할 드롭다운·종료일 버튼·케밥 없음 — the server marks it not manageable/editable) -->
             <tr v-for="user in sortedAdminUsers" :key="user.id" :class="['border-b last:border-0 border-gray-100', user.status === 'DELETED' ? 'opacity-50' : '']">
-              <td class="align-middle px-4 py-3 font-medium whitespace-nowrap">{{ user.name }}</td>
+              <td class="align-middle px-4 py-3 font-medium whitespace-nowrap"><span class="inline-flex items-center gap-2"><img :src="user.thumbnailPhotoUrl" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-6 h-6 rounded-full object-cover shrink-0 bg-gray-200" />{{ user.name }}</span></td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.email }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.dept || 'Not Assigned' }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.team || '' }}</td>
@@ -161,28 +161,38 @@
           <i class="ph-bold ph-plus"></i> 부서 추가
         </button>
       </div>
-      <p class="text-sm text-gray-500 mb-4">순서는 누구랑 먹지? 의 부서 순서입니다. 소속 인원이 있는 부서·팀은 삭제할 수 없습니다.</p>
+      <p class="text-sm text-gray-500 mb-4">순서는 누구랑 먹지? 의 부서·팀 순서입니다. 왼쪽 <i class="ph-bold ph-dots-six-vertical" aria-hidden="true"></i> 를 끌거나 누른 뒤 ↑↓ 키로 옮깁니다. 팀은 다른 부서로 끌어 옮길 수 있습니다. 소속 인원이 있는 부서·팀은 삭제할 수 없습니다.</p>
       <ul v-if="orgList.length > 0" class="divide-y divide-gray-100 border border-gray-100 rounded-xl">
-        <li v-for="(dept, i) in orgList" :key="dept.id" class="px-4 py-3">
+        <li v-for="dept in orgList" :key="dept.id" :data-dept-row="dept.id" :class="['pl-2 pr-4 py-3', orgDropLine('dept', orgList, dept), isOrgDragging('dept', dept.id) ? 'opacity-50 bg-orange-50' : '']">
           <div class="flex items-center gap-2">
+            <button type="button" :data-org-handle="'dept-' + dept.id" :aria-label="dept.name + ' 순서 변경'" title="끌어서 순서 변경 (↑↓ 키)"
+                @pointerdown="startOrgDrag($event, 'dept', dept.id)" @pointermove="moveOrgDrag" @pointerup="endOrgDrag" @pointercancel="cancelOrgDrag" @keydown="onOrgHandleKey($event, 'dept', dept.id)"
+                class="w-8 h-10 shrink-0 rounded-lg inline-flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400" style="touch-action: none"><i class="ph-bold ph-dots-six-vertical"></i></button>
             <span class="font-bold text-gray-800 truncate" :title="dept.name">{{ dept.name }}</span>
             <span v-if="dept.is_dev" :class="['text-[10px] px-1.5 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span>
             <span class="text-xs text-gray-400 whitespace-nowrap">{{ dept.member_count }}명</span>
             <div class="ml-auto flex items-center">
-              <button type="button" @click="moveDepartment(dept, 'up')" :disabled="i === 0" :aria-label="dept.name + ' 위로'" title="위로"
-                class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent"><i class="ph ph-arrow-up"></i></button>
-              <button type="button" @click="moveDepartment(dept, 'down')" :disabled="i === orgList.length - 1" :aria-label="dept.name + ' 아래로'" title="아래로"
-                class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent"><i class="ph ph-arrow-down"></i></button>
               <app-menu :items="deptMenu(dept)" :label="dept.name + ' 관리'"></app-menu>
             </div>
           </div>
-          <div v-if="dept.teams.length" class="flex flex-wrap gap-2 mt-2">
-            <span v-for="team in dept.teams" :key="team.id" class="px-2 py-1 rounded-lg text-xs flex items-center gap-1 border shadow-sm whitespace-nowrap bg-orange-50 text-orange-700 border-orange-100">
-              {{ team.name }}<span v-if="dept.is_dev || team.is_dev" :class="['text-[9px] px-1 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span><span class="text-[10px] text-gray-400">{{ team.member_count }}명</span>
-              <button type="button" @click="openOrgForm('team', team, dept)" :aria-label="team.name + ' 팀 수정'" class="ml-1 hover:text-gray-900"><i class="ph-bold ph-pencil-simple"></i></button>
-              <button type="button" @click="deleteTeam(team)" :aria-label="team.name + ' 팀 삭제'" class="hover:text-red-700"><i class="ph-bold ph-x"></i></button>
-            </span>
-          </div>
+          <!-- 팀: 세로 목록. 다른 부서 팀으로 끌어 놓으면 부서 이동(확인창). 팀이 없는 부서도 빈 칸에 놓을 수 있다. -->
+          <ul :data-team-list="dept.id" :class="['ml-8 mt-1 rounded-lg', orgEmptyDrop(dept) ? 'ring-2 ring-orange-400 bg-orange-50' : '']">
+            <li v-for="team in dept.teams" :key="team.id" :data-team-row="team.id" :class="['flex items-center gap-2 rounded-lg', orgDropLine('team', dept.teams, team, dept.id), isOrgDragging('team', team.id) ? 'opacity-50 bg-orange-50' : '']">
+              <button type="button" :data-org-handle="'team-' + team.id" :aria-label="team.name + ' 팀' + ' 순서 변경'" title="끌어서 순서 변경 (↑↓ 키)"
+                @pointerdown="startOrgDrag($event, 'team', team.id)" @pointermove="moveOrgDrag" @pointerup="endOrgDrag" @pointercancel="cancelOrgDrag" @keydown="onOrgHandleKey($event, 'team', team.id)"
+                class="w-8 h-10 shrink-0 rounded-lg inline-flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400" style="touch-action: none"><i class="ph-bold ph-dots-six-vertical"></i></button>
+              <span class="text-sm text-gray-700 truncate" :title="team.name">{{ team.name }}</span>
+              <span v-if="dept.is_dev || team.is_dev" :class="['text-[9px] px-1 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span>
+              <span class="text-xs text-gray-400 whitespace-nowrap">{{ team.member_count }}명</span>
+              <div class="ml-auto flex items-center">
+                <button type="button" @click="openOrgForm('team', team, dept)" :aria-label="team.name + ' 팀 수정'" title="수정"
+                  class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-gray-800 hover:bg-gray-100"><i class="ph-bold ph-pencil-simple"></i></button>
+                <button type="button" @click="deleteTeam(team)" :aria-label="team.name + ' 팀 삭제'" title="삭제"
+                  class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-red-700 hover:bg-red-50"><i class="ph-bold ph-x"></i></button>
+              </div>
+            </li>
+            <li v-if="!dept.teams.length" class="text-xs text-gray-400 py-2 pl-2">팀 없음</li>
+          </ul>
         </li>
       </ul>
       <div v-else class="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-lg border border-dashed border-gray-200">

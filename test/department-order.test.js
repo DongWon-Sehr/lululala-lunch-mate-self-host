@@ -29,3 +29,10 @@ test('order comes from the users list (deptOrder), one entry per department', ()
   ];
   assert.deepEqual(Array.from(ctx.departmentOrderOf(users)), ['다본부', '가본부']);
 });
+
+test('teams inside a department follow teamOrder (teams.sort_order); teams without one fall back to 가나다순 after', () => {
+  const users = [{ department: '나본부/B', teamOrder: 1 }, { department: '나본부/A', teamOrder: 2 }, { department: '나본부', teamOrder: null }];
+  const teamOrder = ctx.teamOrderOf(users);
+  assert.deepEqual(Array.from([...['나본부/A', '나본부/C', '나본부', '나본부/B']].sort(ctx.makeDepartmentCompare(['나본부'], teamOrder))),
+    ['나본부', '나본부/B', '나본부/A', '나본부/C']);
+});

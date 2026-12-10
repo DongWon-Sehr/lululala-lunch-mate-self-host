@@ -6,7 +6,7 @@ const MAX_LEN = 50;
 
 /** Columns that turn users.department_id / team_id into names; use as `SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN}`. */
 // is_dev: the user counts as a developer when their department or their team is flagged (policy 2.3).
-export const ORG_COLUMNS = 'd.name AS dept_name, t.name AS team_name, d.sort_order AS dept_order, (COALESCE(d.is_dev, 0) OR COALESCE(t.is_dev, 0)) AS is_dev';
+export const ORG_COLUMNS = 'd.name AS dept_name, t.name AS team_name, d.sort_order AS dept_order, t.sort_order AS team_order, (COALESCE(d.is_dev, 0) OR COALESCE(t.is_dev, 0)) AS is_dev';
 export const ORG_JOIN = 'LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN teams t ON t.id = u.team_id';
 
 /** Legacy views group and show one `부서/팀` string. Unassigned: 'Guest' for guests, else 'Not Assigned' (as before). */
@@ -32,6 +32,8 @@ function readIsDev(v) {
 // New departments go last. A scalar subquery, not `INSERT … SELECT … FROM departments WHERE NOT EXISTS`: an aggregate yields a
 // row even when WHERE filters everything, which would insert a duplicate.
 const NEXT_SORT_ORDER = '(SELECT COALESCE(MAX(sort_order), 0) + 1 FROM departments)';
+/** New teams go last in their department; `dept` is the SQL expression for the department id. */
+const nextTeamOrder = (dept) => `(SELECT COALESCE(MAX(sort_order), 0) + 1 FROM teams WHERE department_id = ${dept})`;
 
 /**
  * Org fields of a user form → { departmentId?, … } plan or { error }. Ids win; otherwise a name picks an existing row or is
@@ -82,8 +84,8 @@ export function orgWrites(db, { dept, team }) {
   if (team?.name != null) {
     statements.push(
       db
-        .prepare(`INSERT INTO teams (department_id, name) SELECT ${d[0]}, ? WHERE NOT EXISTS (SELECT 1 FROM teams WHERE department_id = ${d[0]} AND name = ?)`)
-        .bind(...d[1], team.name, ...d[1], team.name),
+        .prepare(`INSERT INTO teams (department_id, name, sort_order) SELECT ${d[0]}, ?, ${nextTeamOrder(d[0])} WHERE NOT EXISTS (SELECT 1 FROM teams WHERE department_id = ${d[0]} AND name = ?)`)
+        .bind(...d[1], team.name, ...d[1], ...d[1], team.name),
     );
   }
   return { statements, dept: d, team: t };
@@ -99,7 +101,7 @@ export async function apiAdminListOrg({ db }) {
     Object.fromEntries((await all(`SELECT ${column} AS id, COUNT(*) AS n FROM users WHERE status <> 'DELETED' AND ${column} IS NOT NULL GROUP BY ${column}`)).map((r) => [r.id, r.n]));
   const deptCounts = await counts('department_id');
   const teamCounts = await counts('team_id');
-  const teams = await all('SELECT id, department_id, name, is_dev FROM teams ORDER BY name');
+  const teams = await all('SELECT id, department_id, name, is_dev FROM teams ORDER BY sort_order, id');
   const list = (await all('SELECT id, name, sort_order, is_dev FROM departments ORDER BY sort_order, id')).map((d) => ({
     id: d.id,
     name: d.name,
@@ -143,25 +145,55 @@ export async function apiAdminSaveTeam({ db }, input = {}) {
   const dept = await db.prepare('SELECT id FROM departments WHERE id = ?').bind(Number(input.department_id)).first();
   if (!dept) return fail('없는 부서입니다.');
   if (await db.prepare('SELECT 1 FROM teams WHERE department_id = ? AND name = ?').bind(dept.id, name).first()) return fail('이 부서에 이미 있는 팀 이름입니다.');
-  const { id } = await db.prepare('INSERT INTO teams (department_id, name, is_dev) VALUES (?, ?, ?) RETURNING id').bind(dept.id, name, dev.value ?? 0).first();
+  const { id } = await db.prepare(`INSERT INTO teams (department_id, name, is_dev, sort_order) VALUES (?1, ?2, ?3, ${nextTeamOrder('?1')}) RETURNING id`).bind(dept.id, name, dev.value ?? 0).first();
   return ok({ id, department_id: dept.id, name }, '팀을 추가했습니다.');
 }
 
-/** Swaps sort_order with the neighbour above ('up') or below ('down'). */
-export async function apiAdminMoveDepartment({ db }, id, direction) {
-  const list = (await db.prepare('SELECT id, sort_order FROM departments ORDER BY sort_order, id').all()).results;
-  const i = list.findIndex((d) => d.id === Number(id));
-  if (i < 0) return fail('없는 부서입니다.');
-  const j = direction === 'up' ? i - 1 : direction === 'down' ? i + 1 : -1;
-  if (j < 0 || j >= list.length) return fail('더 옮길 수 없습니다.');
-  // Renumber so equal sort_order values (if any) cannot make the swap a no-op. One statement whatever the department count.
-  const order = list.map((d) => d.id);
-  [order[i], order[j]] = [order[j], order[i]];
+/** Saves the whole department order; ids must be exactly the current departments (no missing, duplicate or unknown id). */
+export async function apiAdminReorderDepartments({ db }, ids) {
+  const current = (await db.prepare('SELECT id FROM departments').all()).results.map((d) => d.id);
+  const order = Array.isArray(ids) ? ids : [];
+  const set = new Set(current);
+  if (order.length !== current.length || new Set(order).size !== order.length || !order.every((id) => set.has(id))) {
+    return fail('부서 목록이 바뀌었습니다. 새로고침 후 다시 시도하세요.');
+  }
+  // One statement whatever the department count.
   await db
     .prepare('UPDATE departments SET sort_order = (SELECT key + 1 FROM json_each(?1) WHERE value = departments.id) WHERE id IN (SELECT value FROM json_each(?1))')
     .bind(JSON.stringify(order))
     .run();
   return ok(null, '순서를 바꿨습니다.');
+}
+
+/**
+ * Saves team order for one department, or for two when a team moves: lists = [{ department_id, team_ids }]. Together the lists
+ * must hold exactly the current teams of those departments with at most one team changing department. A moved team takes its
+ * members' users.department_id along (same batch, so department and team never disagree); its own is_dev stays.
+ */
+export async function apiAdminReorderTeams({ db }, lists) {
+  const stale = fail('팀 목록이 바뀌었습니다. 새로고침 후 다시 시도하세요.');
+  if (!Array.isArray(lists) || lists.length < 1 || lists.length > 2) return stale;
+  const deptIds = lists.map((l) => l?.department_id);
+  if (new Set(deptIds).size !== deptIds.length || !lists.every((l) => Array.isArray(l.team_ids))) return stale;
+  const teams = (await db.prepare('SELECT id, department_id, name FROM teams WHERE department_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(deptIds)).all()).results;
+  const depts = (await db.prepare('SELECT id FROM departments WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(deptIds)).all()).results;
+  if (depts.length !== deptIds.length) return stale;
+  const given = lists.flatMap((l) => l.team_ids);
+  const byId = new Map(teams.map((t) => [t.id, t]));
+  if (given.length !== teams.length || new Set(given).size !== given.length || !given.every((id) => byId.has(id))) return stale;
+  const moved = lists.flatMap((l) => l.team_ids.filter((id) => byId.get(id).department_id !== l.department_id).map((id) => ({ team: byId.get(id), to: l.department_id })));
+  if (moved.length > 1) return stale;
+  const m = moved[0];
+  if (m && teams.some((t) => t.department_id === m.to && t.name === m.team.name)) return fail(`옮길 부서에 같은 이름의 팀(${m.team.name})이 있습니다.`);
+  await db.batch([
+    ...lists.map((l) =>
+      db
+        .prepare('UPDATE teams SET department_id = ?1, sort_order = (SELECT key + 1 FROM json_each(?2) WHERE value = teams.id) WHERE id IN (SELECT value FROM json_each(?2))')
+        .bind(l.department_id, JSON.stringify(l.team_ids)),
+    ),
+    ...(m ? [db.prepare('UPDATE users SET department_id = ?, updated_at = ? WHERE team_id = ?').bind(m.to, nowIso(), m.team.id)] : []),
+  ]);
+  return ok(null, m ? '팀을 옮겼습니다.' : '순서를 바꿨습니다.');
 }
 
 /** Refused while a non-deleted user belongs to it. Its (then empty) teams go with it. */
