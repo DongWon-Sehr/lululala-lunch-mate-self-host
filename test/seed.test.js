@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, parseBool, parseCsv, parseKstDate, parsePrice, seed, splitDepartment, toDepartment, unescapeText } from '../scripts/seed.js';
+import { inlineParams, loadSnapshot, parseArgs, parseBool, parseCsv, parseKstDate, parsePrice, planSeed, seed, SNAPSHOT_TABLES, splitDepartment, sqlLiteral, toDepartment, unescapeText } from '../scripts/seed.js';
 import { makeDb } from './helpers.js';
 
 test('parseKstDate: KST → UTC, 오전/오후 12시', () => {
@@ -157,12 +157,56 @@ test('seed DEV_ORGS: 부서 / 부서/팀 entries, unknown names warned; default 
 });
 
 test('seed CLI arguments', () => {
-  assert.deepEqual({ ...parseArgs([]) }, { force: false, seedDir: './seed' });
-  assert.deepEqual({ ...parseArgs(['-f', 'x']) }, { force: true, seedDir: 'x' });
-  assert.deepEqual({ ...parseArgs(['--force']) }, { force: true, seedDir: './seed' });
+  const base = { remote: false, force: false, dryRun: false, seedDir: './seed' };
+  assert.deepEqual({ ...parseArgs([]) }, base);
+  assert.deepEqual({ ...parseArgs(['-f', 'x']) }, { ...base, force: true, seedDir: 'x' });
+  assert.deepEqual({ ...parseArgs(['--force']) }, { ...base, force: true });
+  assert.deepEqual({ ...parseArgs(['--remote', '--dry-run']) }, { ...base, remote: true, dryRun: true });
   assert.throws(() => parseArgs(['--nope']), /알 수 없는 옵션/);
   assert.throws(() => parseArgs(['a', 'b']), /인자가 너무 많습니다/);
   const r = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/seed.js', import.meta.url)), '--nope'], { encoding: 'utf8' });
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /Usage: node scripts\/seed\.js \[-f\|--force\]/);
+  assert.match(r.stderr, /Usage: node scripts\/seed\.js \[--remote\] \[-f\|--force\] \[--dry-run\]/);
+});
+
+test('SQL file: literals (quotes, NULL, newline, numbers), ? inside quotes untouched, arity checked', () => {
+  assert.equal(sqlLiteral("O'Brien"), "'O''Brien'");
+  assert.equal(sqlLiteral(null), 'NULL');
+  assert.equal(sqlLiteral(12), '12');
+  assert.equal(sqlLiteral('줄\n바꿈; --x'), "'줄\n바꿈; --x'");
+  assert.equal(inlineParams("UPDATE t SET a = ?, b = '?' WHERE c = ?", ['x', 2]), "UPDATE t SET a = 'x', b = '?' WHERE c = 2");
+  assert.throws(() => inlineParams('SELECT ?', []), /인자 수/);
+  assert.throws(() => sqlLiteral(Infinity), /숫자/);
+});
+
+test('method B: seed planned on a snapshot, replayed from the SQL file, gives the same database as seeding directly', () => {
+  const dir = seedDir();
+  writeFileSync(join(dir, 'X - review.csv'), `id,restaurant_id,rate,comment,user_name,user_email,enabled,created_at,updated_at\nv1,r1,4,"it's ""quoted""; \\n줄",닉,A@example.com,TRUE,2026. 7. 29 오후 5:12:40,2026. 7. 29 오후 5:12:40\n`);
+  const dump = (db) => SNAPSHOT_TABLES.map((t) => db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all().map((r) => ({ ...r })));
+  const snapshotOf = (db) => Object.fromEntries(SNAPSHOT_TABLES.map((t, i) => [t, dump(db)[i]]));
+
+  for (const force of [false, true]) {
+    // A prior state (an app-made department and a renamed user) so re-runs and -f have something to keep or overwrite.
+    const direct = makeDb();
+    seed(direct, dir);
+    direct.prepare(`INSERT INTO departments (name, sort_order) VALUES ('앱부서', 9)`).run();
+    direct.prepare(`UPDATE users SET name = '바뀜' WHERE email = 'a@example.com'`).run();
+    const snapshot = snapshotOf(direct);
+    const replayed = loadSnapshot(snapshot);
+    const plan = planSeed(snapshot, dir, [], { force, devOrgs: ['개발본부'] });
+    seed(direct, dir, [], { force, devOrgs: ['개발본부'] });
+    assert.ok(plan.sql.startsWith('PRAGMA defer_foreign_keys = true;\n'));
+    assert.doesNotMatch(plan.sql, /BEGIN|COMMIT|\?/);
+    replayed.exec(plan.sql);
+    // updated_at/approved_at use the run's clock; compare everything else.
+    const strip = (rows) => JSON.stringify(rows, (k, v) => (/_at$/.test(k) ? undefined : v));
+    assert.equal(strip(dump(replayed)), strip(dump(direct)), `force=${force}`);
+    assert.equal(plan.userRows.skipped + plan.userRows.overwritten, 3);
+  }
+  // Nothing to do → no statements.
+  const db = makeDb();
+  seed(db, dir);
+  const again = planSeed(snapshotOf(db), dir, [], {});
+  assert.ok(again.statements > 0); // excluded is INSERT OR IGNORE: re-sent but harmless
+  assert.deepEqual(again.userRows, { inserted: 0, skipped: 3, overwritten: 0 });
 });

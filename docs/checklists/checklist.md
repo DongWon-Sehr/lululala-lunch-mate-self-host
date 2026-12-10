@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.17  
-**최근작성일:** 2026.12.10 14:30:23
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.10 14:33:24
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -14,7 +14,7 @@
 
 - [x] M1 기반: `wrangler` devDependency(4.172.1 고정), `wrangler.toml`(D1 ID 자리표시자), `migrations/0001_init.sql`, `scripts/build.js`(web → `src/generated/pages.js`·`dist/`), `scripts/sqlite.js`, `test/d1.js`(D1 모양 shim), `.dev.vars.example`, `.gitignore`. 미확인 9개 로컬 확인 → design-v3 2.1
 - [x] M2 DB·서비스 전환: `src/app.js`(`createHandler`)·`functions/[[path]].js`, 인증·서비스 async(D1 API), tx 12곳 → `batch()`(로그인 UPSERT, 부서·팀 검증 조회 → 쓰기 batch, 메뉴 문장 목록), 게스트 만료·세션 정리를 로그인·세션 연장 때, Caddy 보안 헤더를 공통 응답 헤더로, `CF-Connecting-IP`, rate limiter·백업·`server.js` 삭제, 테스트 helpers 를 `handle()` 직접 호출로, await 정적 검사·거부 시 DB 불변 테스트 (`npm test` 117개)
-- [ ] M3 시딩 방식 B: 로컬·운영 D1 스냅샷 → 메모리 SQLite 에서 `seed()` → 쓰기 문장 SQL 파일 → `wrangler d1 execute --file`
+- [x] M3 시딩 방식 B: `npm run seed -- [--remote] [-f] [--dry-run]`, D1 스냅샷(9개 표) → 메모리 SQLite 에서 `seed()` → 쓰기 문장 SQL 파일 → `wrangler d1 execute --file`. 운영은 계정 표시·확인 입력(`-f` 는 DB 이름)·경쟁 확인·`-f` 전 export. 로컬 D1 에 실제 `seed/` 로 dry-run·기본·재실행(건너뜀 42, 문장 7)·`-f` dry-run·`-f`(덮어씀 42, 백업 생성) 확인, 결과 건수 users 42·departments 5·teams 8·excluded 7·restaurant 100·menu 181·review 116·likes 30·tutorial 11·admins 5 (`test/seed.test.js`: 직렬화·재생 동일성)
 - [ ] M4 CI/CD: `ci.yml`(테스트·빌드·`wrangler pages dev` 스모크), `deploy.yml`(프로젝트·D1 확인 → 마이그레이션 → 시크릿 → 배포 → `/healthz`). 푸시·머지·첫 배포는 사용자
 - [ ] M5 정리: Docker·Caddy·`.env.example` 삭제, 문서 갱신, 앱 버전 3.0.0
 
