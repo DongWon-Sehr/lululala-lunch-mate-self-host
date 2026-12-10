@@ -192,9 +192,10 @@ test('hall of fame: score order and restaurant stats', async (t) => {
     await call(who, 'apiAddReview', { restaurant_id: b, rate: who === 'admin' ? 1 : 3, user_name: who, comment: 'c' });
   }
   await call('other', 'apiToggleLike', a);
+  await call('other', 'apiUpdateRestaurant', { id: b, name: 'B', category: '한식', menus: [{ name: 'm', price: 1000 }] });
   const hof = (await call('member', 'apiGetHallOfFame')).data;
-  // member: 1 restaurant*10 + 2 reviews*5 = 20; other: 10 + 0.5; admin: 10 (email tiebreak not needed)
-  assert.deepEqual(hof.users.map((u) => [u.email, u.score]), [['member@example.com', 20], ['other@example.com', 10.5], ['admin@example.com', 10]]);
+  // member: 1 restaurant*10 + 2 reviews*5 = 20; other: 10 + 1 menu*1 + 0.5; admin: 10 (email tiebreak not needed)
+  assert.deepEqual(hof.users.map((u) => [u.email, u.score]), [['member@example.com', 20], ['other@example.com', 11.5], ['admin@example.com', 10]]);
   assert.equal(hof.users.some((u) => u.email === 'system'), false);
   assert.equal(hof.topRated[0].id, a);
   assert.equal(hof.controversial[0].id, b);
@@ -208,6 +209,39 @@ test('menu price: non-finite values are stored as 0', async (t) => {
   const r = (await call('member', 'apiAddRestaurant', { name: 'inf', category: '한식', tags: [], menus: [{ name: 'a', price: '1e400' }, { name: 'b', price: 'Infinity' }] })).data;
   assert.deepEqual(app.db.prepare('SELECT price FROM menu WHERE restaurant_id = ? ORDER BY rowid').all(r.id).map((m) => m.price), [0, 0]);
   assert.equal(r.price, 0);
+});
+
+test('menu cap 15: add/update refuse growth past 15, DB unchanged; mixed delete+add ok; over-cap restaurant may still save', async (t) => {
+  const { app, call } = await setup(t);
+  const MSG = '메뉴는 최대 15개까지 등록할 수 있습니다.';
+  const menus = (n, p = 'm') => Array.from({ length: n }, (_, i) => ({ name: `${p}${i + 1}`, price: 1000 }));
+  const names = (id) => app.db.prepare('SELECT name FROM menu WHERE restaurant_id = ? AND enabled = 1 ORDER BY rowid').all(id).map((m) => m.name);
+
+  const r = (await call('member', 'apiAddRestaurant', { name: '열다섯', category: '한식', menus: menus(15) })).data;
+  assert.equal(names(r.id).length, 15);
+
+  const add16 = await call('member', 'apiAddRestaurant', { name: '열여섯', category: '한식', menus: menus(16) });
+  assert.deepEqual([add16.success, add16.message], [false, MSG]);
+  assert.equal(app.db.prepare("SELECT COUNT(*) AS n FROM restaurant WHERE name = '열여섯'").get().n, 0);
+
+  const before = app.db.prepare('SELECT * FROM menu WHERE restaurant_id = ? ORDER BY rowid').all(r.id);
+  const upd16 = await call('member', 'apiUpdateRestaurant', { id: r.id, name: '바뀜', category: '한식', menus: menus(16) });
+  assert.deepEqual([upd16.success, upd16.message], [false, MSG]);
+  assert.deepEqual(app.db.prepare('SELECT * FROM menu WHERE restaurant_id = ? ORDER BY rowid').all(r.id), before);
+  assert.equal(app.db.prepare('SELECT name FROM restaurant WHERE id = ?').get(r.id).name, '열다섯');
+
+  // delete two, add two → still 15
+  const mixed = [...menus(15).slice(2), { name: 'x1', price: 1 }, { name: 'x2', price: 1 }];
+  assert.equal((await call('member', 'apiUpdateRestaurant', { id: r.id, name: '열다섯', category: '한식', menus: mixed })).success, true);
+  assert.deepEqual(names(r.id), mixed.map((m) => m.name));
+
+  // a restaurant already over the cap (pre-cap data) can save without growing, not grow further
+  const legacy = addRestaurant(app.db, { name: '옛날' });
+  const ins = app.db.prepare("INSERT INTO menu (id, restaurant_id, name, price, is_signature, enabled, created_by, created_at, updated_at) VALUES (?, ?, ?, 0, 0, 1, 'SYSTEM', '', '')");
+  for (let i = 1; i <= 17; i++) ins.run(`legacy-${i}`, legacy, `o${i}`);
+  assert.equal((await call('member', 'apiUpdateRestaurant', { id: legacy, name: '옛날2', category: '한식', menus: menus(17, 'o') })).success, true);
+  assert.equal((await call('member', 'apiUpdateRestaurant', { id: legacy, name: '옛날3', category: '한식', menus: menus(18, 'o') })).message, MSG);
+  assert.equal((await call('member', 'apiUpdateRestaurant', { id: legacy, name: '옛날4', category: '한식', menus: menus(16, 'o') })).success, true);
 });
 
 test('unexpected service exception → fixed message, no internals leaked', async (t) => {

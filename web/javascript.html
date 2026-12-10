@@ -21,6 +21,70 @@
   };
   // #/list-range
 
+  // #menu-preview: 메뉴 보기 화면은 앞 3개(대표 메뉴 먼저, 그다음 등록 순)만, 나머지는 더보기 (pure; test/menu-preview.test.js loads this block).
+  const MENU_PREVIEW_COUNT = 3;
+  const menuPreview = (menus, expanded) => ({
+    shown: expanded ? menus : menus.slice(0, MENU_PREVIEW_COUNT),
+    hidden: Math.max(0, menus.length - MENU_PREVIEW_COUNT),
+  });
+  // #/menu-preview
+
+  // #wheel: 오늘 뭐먹지? 원판 (pure; test/wheel.test.js loads this block). 칸 i 는 각도 i·step 부터 시계 방향,
+  // 포인터는 위(1.5π). 회전 rotation(라디안, 시계 방향 누적)에서 포인터 아래 칸 번호.
+  const wheelIndexAt = (rotation, n) => {
+    const step = (2 * Math.PI) / n;
+    const a = (((1.5 * Math.PI - rotation) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    return Math.floor(a / step) % n;
+  };
+  // 3색 반복, 마지막 칸이 첫 칸과 같은 색이 되면 가운데 색으로 바꿔 이웃 칸이 늘 다르다.
+  const wheelColorIndex = (i, n) => (n > 1 && i === n - 1 && i % 3 === 0 ? 1 : i % 3);
+  // 라벨 글자 크기(px, 400 기준 원판): 칸 폭(라벨 위치의 호 길이)에 맞추고 14~9px, 너무 좁으면 0(라벨 생략).
+  const wheelFontSize = (n) => {
+    const fit = Math.floor(((2 * Math.PI * 120) / n) * 0.62);
+    return fit < 7 ? 0 : Math.max(9, Math.min(15, fit));
+  };
+  // 핀(물방울) 흔들림: 칸 경계마다 원판 테 위의 못이 핀 끝을 회전 방향으로 밀다가(접촉 구간 w 동안 0 → PUSH 도)
+  // 지나치면 놓고, 핀은 감쇠 스프링으로 돌아온다. 빠르면 돌아오기 전에 다음 못이 와서 젖힌 채 잘게 떨리고,
+  // 느리면 크게 젖혀졌다 흔들리며 복귀한다. 1ms 고정 소스텝 적분이라 프레임레이트와 무관.
+  // pin = { deg, vel(도/초) }, rot0→rot1 은 이 프레임의 원판 회전(라디안), dt 초. 양수 deg = 핀 끝이 회전 방향(오른쪽)으로.
+  const WHEEL_PIN = { push: 22, max: 30, min: -12, k: 420, c: 9 }; // 강성 k(1/s²), 감쇠 c(1/s): ω≈20.5rad/s, ζ≈0.22
+  const wheelPegWidth = (n) => Math.min(0.12, ((2 * Math.PI) / n) * 0.45); // 못이 핀을 미는 구간(라디안)
+  // 멈춘 자리에서 못이 아직 핀을 누르고 있으면, 핀 스프링이 원판을 그만큼 되밀어 못이 핀에서 떨어진 자리.
+  // 되미는 방향은 지나온 경계에서 멀어지는 쪽이라 포인터 아래 칸은 바뀌지 않는다.
+  const wheelRockBack = (rotation, n) => {
+    const step = (2 * Math.PI) / n;
+    const gap = ((((1.5 * Math.PI - rotation) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) % step;
+    const w = wheelPegWidth(n);
+    return gap < w ? rotation - (w - gap) : rotation;
+  };
+  const wheelPinStep = (pin, rot0, rot1, dt, n, contact = true) => {
+    const step = (2 * Math.PI) / n;
+    const w = wheelPegWidth(n);
+    const subs = Math.max(1, Math.ceil(Math.min(dt, 0.05) / 0.001));
+    const h = Math.min(dt, 0.05) / subs;
+    let { deg, vel } = pin;
+    let prevForced = null;
+    for (let s = 1; s <= subs; s++) {
+      vel += (-WHEEL_PIN.k * deg - WHEEL_PIN.c * vel) * h;
+      deg += vel * h;
+      if (contact) {
+        const rot = rot0 + ((rot1 - rot0) * s) / subs;
+        const a = (((1.5 * Math.PI - rot) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        const gap = a % step; // 다음 못이 핀 축 왼쪽으로 떨어진 각도
+        const forced = gap < w ? WHEEL_PIN.push * (1 - gap / w) : null;
+        if (forced !== null && deg < forced) {
+          vel = prevForced === null ? Math.max(vel, 0) : Math.max(vel, (forced - prevForced) / h);
+          deg = forced;
+        }
+        prevForced = forced;
+      }
+      if (deg > WHEEL_PIN.max) { deg = WHEEL_PIN.max; vel = Math.min(vel, 0); }
+      if (deg < WHEEL_PIN.min) { deg = WHEEL_PIN.min; vel = Math.max(vel, 0); }
+    }
+    return { deg, vel };
+  };
+  // #/wheel
+
   // #admin-sort: 관리자 전체 사용자 표의 열 정렬 (pure; test/admin-sort.test.js loads this block).
   // Empty values always go last whatever the direction; ties fall back to name (가나다순).
   const ADMIN_ROLE_RANK = { GUEST: 0, MEMBER: 1, ADMIN: 2, SUPER_ADMIN: 3 };
@@ -130,6 +194,8 @@
 
       // --- Constants ---
       const APP_VERSION = "v<?!= APP_VERSION ?>"; // injected from package.json by scripts/build.js
+      const MAX_MENUS = <?!= MAX_MENUS_PER_RESTAURANT ?>; // injected from src/services/menu.js by scripts/build.js
+      const MENU_LIMIT_MESSAGE = "<?!= MENU_LIMIT_MESSAGE ?>";
       const appElement = document.getElementById("app");
       const BASE_WEBAPP_URL = appElement ? appElement.dataset.appUrl : "";
 
@@ -160,7 +226,7 @@
       const windowWidth = ref(window.innerWidth);
       const currentUser = ref({ email: "", profileUrl: "", isAdmin: false });
       const allUsers = ref([]);
-      const lunchMateConfig = ref({ mode: "size", value: 4, mixMode: "dev" });
+      const lunchMateConfig = ref({ mode: "size", value: 4, mixMode: "random" }); // not persisted: every visit starts here
       const selectedUserEmails = ref(new Set());
       const customUsersMap = ref({}); // Custom per-department users: { deptName: [name1, name2] }
       const lunchMateTeams = ref([]); // Final team assignment (shown in full after the animation completes)
@@ -396,6 +462,7 @@
       const wheelItems = ref([]);
       const wheelSearch = ref("");
       const isSpinning = ref(false);
+      const wheelResultOpen = ref(false); // 결과 오버레이(원판 위)
       const winner = ref(null);
       const isWheelListExpanded = ref(true);
       const isComposing = ref(false);
@@ -413,6 +480,14 @@
       const listedAdminUsers = computed(() => adminUserList(adminUsers.value, { deleted: includeDeleted.value, rejected: includeRejected.value }));
       const adminUserSort = ref({ key: null, dir: null });
       const sortedAdminUsers = computed(() => sortAdminUsers(listedAdminUsers.value, adminUserSort.value, orgList.value.map((d) => d.name)));
+      // 모바일 카드 목록의 정렬 셀렉트: 표 머리(AppSortHeader)와 같은 adminUserSort 를 'key:dir' 문자열로 읽고 쓴다.
+      const adminSortOptions = [{ value: '', label: '기본 순서' }].concat(
+        [['name', '이름'], ['email', '이메일'], ['dept', '부서'], ['team', '팀'], ['role', '역할'], ['status', '상태'], ['expires_on', '종료일']]
+          .flatMap(([k, l]) => [{ value: k + ':asc', label: l + ' 오름차순' }, { value: k + ':desc', label: l + ' 내림차순' }]));
+      const adminUserSortChoice = computed({
+        get: () => (adminUserSort.value.key && adminUserSort.value.dir ? adminUserSort.value.key + ':' + adminUserSort.value.dir : ''),
+        set: (v) => { const [key, dir] = v ? v.split(':') : [null, null]; adminUserSort.value = { key, dir }; },
+      });
       const USER_STATUS_BADGES = {
         // Labels describe the account as it is now (an approved person is "활성"); actions keep their verbs ([승인], "다시 승인").
         PENDING: { label: '대기', class: 'bg-yellow-100 text-yellow-700 rounded-full font-bold' },
@@ -464,7 +539,7 @@
           .apiGetAllUsers();
       });
       const USER_CHANGING_RPCS = new Set(['apiAdminPreapproveUser', 'apiAdminSetUserStatus', 'apiAdminSetUserRole', 'apiAdminUpdateUser', 'apiAdminDeleteUser',
-        'apiAdminSaveDepartment', 'apiAdminSaveTeam', 'apiAdminMoveDepartment', 'apiAdminDeleteDepartment', 'apiAdminDeleteTeam']);
+        'apiAdminSaveDepartment', 'apiAdminSaveTeam', 'apiAdminReorderDepartments', 'apiAdminDeleteDepartment', 'apiAdminDeleteTeam']);
 
       // google.script.run as a promise; resolves null on transport failure. Successful user changes reload allUsers.
       const runAdmin = (name, ...args) => new Promise((resolve) => {
@@ -510,7 +585,110 @@
         f.saving = false;
         if (afterOrgChange(res, '저장')) f.visible = false;
       };
-      const moveDepartment = async (dept, direction) => afterOrgChange(await runAdmin('apiAdminMoveDepartment', dept.id, direction), '순서 변경');
+      // 부서·팀 순서: drag the ⋮⋮ handle (pointer events, so mouse and touch alike) or focus it and press ↑/↓.
+      // The new order shows at once; a failed save puts the old order back.
+      const orgDrag = ref(null); // { kind: 'dept'|'team', id, x, y, moved, target: { deptId?, index } | null }
+      const focusOrgHandle = (kind, id) => nextTick(() => document.querySelector(`[data-org-handle="${kind}-${id}"]`)?.focus());
+      const saveOrgOrder = async (next, rpc, args, kind, id) => {
+        const prev = orgList.value;
+        orgList.value = next;
+        focusOrgHandle(kind, id);
+        const res = await runAdmin(rpc, ...args);
+        if (!res || !res.success) orgList.value = prev;
+        afterOrgChange(res, '순서 변경');
+        focusOrgHandle(kind, id);
+      };
+      const moveDeptTo = (id, index) => {
+        const dept = orgList.value.find((d) => d.id === id);
+        const next = orgList.value.filter((d) => d.id !== id);
+        next.splice(index, 0, dept);
+        if (next.every((d, i) => d === orgList.value[i])) return;
+        saveOrgOrder(next, 'apiAdminReorderDepartments', [next.map((d) => d.id)], 'dept', id);
+      };
+      const moveTeamTo = async (id, toDeptId, index) => {
+        const from = orgList.value.find((d) => d.teams.some((t) => t.id === id));
+        const to = orgList.value.find((d) => d.id === toDeptId);
+        if (!from || !to) return;
+        const team = from.teams.find((t) => t.id === id);
+        const toTeams = to.teams.filter((t) => t.id !== id);
+        toTeams.splice(index, 0, team);
+        if (from === to && toTeams.every((t, i) => t === from.teams[i])) return;
+        if (from !== to) {
+          // Members move with the team; the team's own DEV flag stays, but inheriting from the department can change.
+          const devBefore = from.is_dev || team.is_dev, devAfter = to.is_dev || team.is_dev;
+          const lines = [`${team.name} 팀을 ${to.name} 부서로 옮기시겠습니까?`];
+          if (team.member_count) lines.push(`${team.member_count}명의 부서가 ${to.name}(으)로 바뀝니다.`);
+          if (devBefore !== devAfter) lines.push(`개발 조직 판정이 바뀝니다: ${devBefore ? '개발 → 비개발' : '비개발 → 개발'}.`);
+          if (!(await showConfirm(lines.join('\n'), '팀 부서 이동'))) { focusOrgHandle('team', id); return; }
+        }
+        const next = orgList.value.map((d) => (d === to ? { ...d, teams: toTeams } : d === from ? { ...d, teams: d.teams.filter((t) => t.id !== id) } : d));
+        const lists = [{ department_id: to.id, team_ids: toTeams.map((t) => t.id) }];
+        if (from !== to) lists.push({ department_id: from.id, team_ids: from.teams.filter((t) => t.id !== id).map((t) => t.id) });
+        saveOrgOrder(next, 'apiAdminReorderTeams', [lists], 'team', id);
+      };
+      // Rows above the pointer's y (by their middle), not counting the dragged one = the drop index.
+      const dropIndexAt = (rows, y) => rows.filter((r) => { const b = r.getBoundingClientRect(); return b.top + b.height / 2 < y; }).length;
+      const startOrgDrag = (e, kind, id) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        orgDrag.value = { kind, id, x: e.clientX, y: e.clientY, moved: false, target: null };
+      };
+      const moveOrgDrag = (e) => {
+        const d = orgDrag.value;
+        if (!d || (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4)) return;
+        d.moved = true;
+        if (d.kind === 'dept') {
+          const rows = [...document.querySelectorAll('[data-dept-row]')].filter((r) => Number(r.dataset.deptRow) !== d.id);
+          d.target = { index: dropIndexAt(rows, e.clientY) };
+          return;
+        }
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        const box = el && (el.closest('[data-team-list]') || el.closest('[data-dept-row]')?.querySelector('[data-team-list]'));
+        if (!box) { d.target = null; return; }
+        const rows = [...box.querySelectorAll('[data-team-row]')].filter((r) => Number(r.dataset.teamRow) !== d.id);
+        d.target = { deptId: Number(box.dataset.teamList), index: dropIndexAt(rows, e.clientY) };
+      };
+      const endOrgDrag = () => {
+        const d = orgDrag.value;
+        orgDrag.value = null;
+        if (!d || !d.moved || !d.target) return;
+        if (d.kind === 'dept') moveDeptTo(d.id, d.target.index);
+        else moveTeamTo(d.id, d.target.deptId, d.target.index);
+      };
+      const cancelOrgDrag = () => { orgDrag.value = null; };
+      // Drop marker: an orange line above the row the item would land before, or below the last row.
+      const orgDropLine = (kind, items, item, deptId = null) => {
+        const d = orgDrag.value;
+        if (!d || !d.moved || d.kind !== kind || !d.target || item.id === d.id || (kind === 'team' && d.target.deptId !== deptId)) return '';
+        const others = items.filter((x) => x.id !== d.id);
+        const k = others.indexOf(item);
+        if (k === d.target.index) return 'shadow-[inset_0_3px_0_0_#f97316]';
+        return k === others.length - 1 && d.target.index === others.length ? 'shadow-[inset_0_-3px_0_0_#f97316]' : '';
+      };
+      // A department with no other team: the whole (empty) team area lights up as the drop target.
+      const orgEmptyDrop = (dept) => {
+        const d = orgDrag.value;
+        return !!(d && d.moved && d.kind === 'team' && d.target && d.target.deptId === dept.id && !dept.teams.some((t) => t.id !== d.id));
+      };
+      const isOrgDragging = (kind, id) => !!(orgDrag.value && orgDrag.value.moved && orgDrag.value.kind === kind && orgDrag.value.id === id);
+      // ↑/↓ on a focused handle: one step. A team at the edge of its department goes to the end/start of the neighbour.
+      const onOrgHandleKey = (e, kind, id) => {
+        const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const depts = orgList.value;
+        if (kind === 'dept') {
+          const j = depts.findIndex((d) => d.id === id) + step;
+          if (j >= 0 && j < depts.length) moveDeptTo(id, j);
+          return;
+        }
+        const di = depts.findIndex((d) => d.teams.some((t) => t.id === id));
+        const j = depts[di].teams.findIndex((t) => t.id === id) + step;
+        if (j >= 0 && j < depts[di].teams.length) { moveTeamTo(id, depts[di].id, j); return; }
+        const near = depts[di + step];
+        if (near) moveTeamTo(id, near.id, step < 0 ? near.teams.length : 0);
+      };
       const deleteDepartment = async (dept) => {
         if (!(await showConfirm(`${dept.name} 부서를 삭제하시겠습니까?${dept.teams.length ? '\n인원이 없는 팀도 함께 삭제됩니다.' : ''}`, "부서 삭제"))) return;
         afterOrgChange(await runAdmin('apiAdminDeleteDepartment', dept.id), '삭제');
@@ -717,15 +895,6 @@
       };
 
       let wheelRotation = 0;
-      let wheelVelocity = 0;
-      let animationId = null;
-      let prevIndex = 0;
-      let pinAngle = 0;
-      let pinVelocity = 0;
-      let pinSpring = 0.2;
-      let pinDamping = 0.94;
-      let pinKick = 0.15;
-      let pinDrag = 0.8;
 
       // --- Computed ---
       const uniqueCategories = computed(() => {
@@ -831,9 +1000,10 @@
       const listRangeText = computed(() => listRangeLabel(currentPage.value, pageSize.value, filteredRestaurants.value.length));
       const rowNumber = (index) => listRowNumber(currentPage.value, pageSize.value, index);
       // Conditions set inside the (possibly collapsed) filter panel, shown on its bar.
+      // 접힌 필터 바의 "N개 적용 중". 상호명 검색은 바 위에 항상 보이므로 세지 않는다.
       const activeFilterCount = computed(() =>
         [filters.value.categories.length, filters.value.tags.length, filters.value.minRate > 0, filters.value.maxPrice > 0,
-         searchQuery.value.trim(), showLikeFilter.value, showMyReviewsFilter.value, showPendingReviewsFilter.value].filter(Boolean).length);
+         showLikeFilter.value, showMyReviewsFilter.value, showPendingReviewsFilter.value].filter(Boolean).length);
       const paginatedRestaurants = computed(() => {
         const start = (currentPage.value - 1) * pageSize.value;
         const end = start + pageSize.value;
@@ -867,7 +1037,7 @@
            groups[dept].custom = customUsersMap.value[dept];
         });
 
-        return Object.keys(groups).sort(makeDepartmentCompare(departmentOrderOf(allUsers.value))).reduce((acc, key) => {
+        return Object.keys(groups).sort(makeDepartmentCompare(departmentOrderOf(allUsers.value), teamOrderOf(allUsers.value))).reduce((acc, key) => {
           acc[key] = groups[key];
           return acc;
         }, {});
@@ -1007,6 +1177,8 @@
           return b.is_signature - a.is_signature;
         });
       });
+      const menusExpanded = ref(false);
+      const menuView = computed(() => menuPreview(sortedMenus.value, menusExpanded.value));
 
       const calculatedPriceDisplay = computed(() => {
         return calculateAvgPrice(restaurantForm.value.menus);
@@ -1483,6 +1655,7 @@
       };
 
       const addMenuInput = () => {
+        if (restaurantForm.value.menus.length >= MAX_MENUS) return;
         restaurantForm.value.menus.push({
           name: "",
           price: "",
@@ -1546,6 +1719,7 @@
           (a, b) => (b.is_signature === true) - (a.is_signature === true)
         );
         selectedRestaurant.value.menus = cachedMenus;
+        menusExpanded.value = false;
 
         reviewForm.value = {
           rate: 0,
@@ -1574,6 +1748,7 @@
           (a, b) => (b.is_signature === true) - (a.is_signature === true)
         );
         selectedRestaurant.value.menus = cachedMenus;
+        menusExpanded.value = false;
 
         reviewForm.value = {
           rate: 0,
@@ -1853,7 +2028,7 @@
             } else {
               bumpMyHofStats({ restaurant: -(hofDelta.restaurant || 0), menu: -(hofDelta.menu || 0) });
               isSubmitting.value = false;
-              showAlert("식당 정보 저장에 실패했습니다.", "처리 실패");
+              showAlert(res.message === MENU_LIMIT_MESSAGE ? res.message : "식당 정보 저장에 실패했습니다.", "처리 실패");
             }
           })
           [apiFunc](payload);
@@ -2177,144 +2352,206 @@
       };
       const resetWheel = () => {
         winner.value = null;
-        wheelRotation = 0;
-        pinAngle = 0;
         drawWheel();
       };
 
+      // 원판은 회전 0 으로 캔버스에 그리고, 회전은 #wheelDisc 의 CSS transform 으로 한다(spinWheel 이 매 프레임 갱신).
+      // 당첨은 그 회전값으로 calculateWinner 가 정하므로 화면의 포인터 칸과 같다.
+      const WHEEL_COLORS = [
+        { bg: "#f97316", fg: "#ffffff" }, // orange-500
+        { bg: "#ffedd5", fg: "#9a3412" }, // orange-100
+        { bg: "#ffffff", fg: "#c2410c" },
+      ];
+      const WHEEL_SPIN_MS = 5200;
+      let wheelDrawQueued = false;
       const drawWheel = () => {
+        if (wheelDrawQueued) return;
+        wheelDrawQueued = true;
+        requestAnimationFrame(() => {
+          wheelDrawQueued = false;
+          paintWheel();
+        });
+      };
+      document.fonts?.ready.then(() => drawWheel()); // 라벨을 Noto Sans KR 로 다시 그림
+      const fitWheelLabel = (ctx, text, maxWidth) => {
+        if (ctx.measureText(text).width <= maxWidth) return text;
+        let lo = 0, hi = text.length;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          if (ctx.measureText(text.slice(0, mid) + "…").width <= maxWidth) lo = mid;
+          else hi = mid - 1;
+        }
+        return lo ? text.slice(0, lo) + "…" : "";
+      };
+      const paintWheel = () => {
         const canvas = document.getElementById("wheelCanvas");
         if (!canvas) return;
+        const size = 400;
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        if (canvas.width !== size * dpr) canvas.width = canvas.height = size * dpr;
         const ctx = canvas.getContext("2d");
-        const width = canvas.width,
-          height = canvas.height;
-        const verticalOffset = 20;
-        const radius = width / 2 - 30;
-        const centerX = width / 2,
-          centerY = height / 2 + verticalOffset;
-        ctx.clearRect(0, 0, width, height);
-        if (wheelItems.value.length === 0) {
-          ctx.fillStyle = "#f3f4f6";
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, size, size);
+        const c = size / 2;
+        const radius = c - 4;
+        const hub = 38;
+        const items = wheelItems.value;
+        const n = items.length;
+        ctx.save();
+        ctx.translate(c, c);
+        if (n === 0) {
           ctx.beginPath();
-          ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI);
+          ctx.arc(0, 0, radius, 0, 2 * Math.PI);
+          ctx.fillStyle = "#f9fafb";
           ctx.fill();
-          ctx.fillStyle = "#9ca3af";
-          ctx.font = "20px sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText("후보 리스트를 추가하세요", centerX, centerY);
+          ctx.setLineDash([6, 6]);
+          ctx.strokeStyle = "#d1d5db";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius - 24, 0, 2 * Math.PI);
+          ctx.stroke();
+          ctx.restore();
           return;
         }
-        const step = (2 * Math.PI) / wheelItems.value.length;
-        const colors = [
-          "#fca5a5",
-          "#fdba74",
-          "#fcd34d",
-          "#86efac",
-          "#93c5fd",
-          "#c4b5fd",
-          "#f9a8d4",
-        ];
-        ctx.save();
-        ctx.translate(centerX, centerY);
-        ctx.rotate(wheelRotation);
-        for (let i = 0; i < wheelItems.value.length; i++) {
-          const angle = i * step;
+        const step = (2 * Math.PI) / n;
+        const win = winner.value ? items.findIndex((w) => w.id === winner.value.id) : -1;
+        const fontSize = wheelFontSize(n);
+        const labelOuter = radius - 20;
+        const labelInner = Math.max(hub + 10, (fontSize * 1.15 * n) / (2 * Math.PI));
+        ctx.font = `700 ${fontSize}px "Noto Sans KR", sans-serif`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        for (let i = 0; i < n; i++) {
+          const color = WHEEL_COLORS[wheelColorIndex(i, n)];
+          const a = i * step;
           ctx.beginPath();
           ctx.moveTo(0, 0);
-          ctx.arc(0, 0, radius, angle, angle + step);
-          ctx.fillStyle = colors[i % colors.length];
+          ctx.arc(0, 0, radius, a, a + step);
+          ctx.closePath();
+          ctx.fillStyle = color.bg;
           ctx.fill();
-          ctx.stroke();
-          ctx.save();
-          ctx.rotate(angle);
+          if (win >= 0 && i !== win) {
+            ctx.fillStyle = "rgba(255,255,255,0.6)";
+            ctx.fill();
+          }
+          if (n > 1) {
+            ctx.strokeStyle = "#fdba74"; // orange-300
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+          if (fontSize && labelOuter - labelInner > fontSize) {
+            ctx.save();
+            ctx.rotate(a + step / 2);
+            ctx.fillStyle = color.fg;
+            ctx.globalAlpha = win >= 0 && i !== win ? 0.45 : 1;
+            ctx.fillText(fitWheelLabel(ctx, items[i].name, labelOuter - labelInner), labelOuter, 0);
+            ctx.restore();
+          }
+        }
+        // 칸 경계의 못(핀 끝이 걸리는 곳)
+        if (n > 1) {
+          for (let i = 0; i < n; i++) {
+            ctx.beginPath();
+            ctx.arc(Math.cos(i * step) * (radius - 9), Math.sin(i * step) * (radius - 9), n > 40 ? 2 : 3.5, 0, 2 * Math.PI);
+            ctx.fillStyle = "#ffffff";
+            ctx.fill();
+            ctx.strokeStyle = "#9a3412"; // orange-800
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+          }
+        }
+        if (win >= 0) {
           ctx.beginPath();
-          ctx.arc(radius, 0, 3, 0, 2 * Math.PI);
-          ctx.fillStyle = "white";
-          ctx.fill();
-          ctx.strokeStyle = "#d1d5db";
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, radius - 2, win * step, (win + 1) * step);
+          ctx.closePath();
+          ctx.strokeStyle = "#c2410c"; // orange-700
+          ctx.lineWidth = 3;
+          ctx.lineJoin = "round";
           ctx.stroke();
-          ctx.restore();
-          ctx.save();
-          ctx.rotate(angle + step / 2);
-          ctx.textAlign = "right";
-          ctx.fillStyle = "#374151";
-          ctx.font = "bold 14px sans-serif";
-          ctx.fillText(wheelItems.value[i].name, radius - 20, 5);
-          ctx.restore();
         }
         ctx.restore();
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, 5, 0, 2 * Math.PI);
-        ctx.fillStyle = "#6b7280";
-        ctx.fill();
-        ctx.save();
-        ctx.translate(centerX, 5 + verticalOffset);
-        ctx.rotate(pinAngle);
-        ctx.beginPath();
-        ctx.arc(0, 0, 8, Math.PI, 0);
-        ctx.lineTo(0, 30);
-        ctx.lineTo(-8, 0);
-        ctx.closePath();
-        ctx.fillStyle = "#dc2626";
-        ctx.fill();
-        ctx.strokeStyle = "#991b1b";
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(0, 0, 3, 0, 2 * Math.PI);
-        ctx.fillStyle = "#fca5a5";
-        ctx.fill();
-        ctx.restore();
       };
 
+      // 원판 회전은 JS 가 매 프레임 구동한다(감속 easeOutCubic). 같은 각도로 핀 물리(wheelPinStep)를 돌린다.
+      const WHEEL_ROCK_MS = 380;
+      let wheelPin = { deg: 0, vel: 0 };
+      let wheelSpinId = 0;
       const spinWheel = () => {
         if (isSpinning.value || wheelItems.value.length === 0) return;
+        const disc = document.getElementById("wheelDisc");
+        if (!disc) return;
+        const pointer = document.getElementById("wheelPointer");
         isSpinning.value = true;
+        wheelResultOpen.value = false;
         winner.value = null;
-        wheelVelocity = 0.4 + Math.random() * 0.1;
-        const segAngle = (2 * Math.PI) / wheelItems.value.length;
-        const pointerAngle = 1.5 * Math.PI;
-        prevIndex = 0;
-        const animate = () => {
-          wheelVelocity *= 0.99;
-          wheelRotation += wheelVelocity;
-          const normalizedRot = wheelRotation % (2 * Math.PI);
-          const currentRelativeAngle =
-            (pointerAngle - normalizedRot + 2 * Math.PI) % (2 * Math.PI);
-          const currentIndex = Math.floor(currentRelativeAngle / segAngle);
-          if (currentIndex !== prevIndex) {
-            pinVelocity -= pinKick;
-          }
-          prevIndex = currentIndex;
-          pinVelocity += (0 - pinAngle) * pinSpring;
-          pinVelocity *= pinDamping;
-          pinAngle += pinVelocity;
-          pinAngle = Math.max(-Math.PI / 18, Math.min(Math.PI / 3, pinAngle));
+        drawWheel();
+        const n = wheelItems.value.length;
+        const start = wheelRotation;
+        const setRot = (r) => {
+          wheelRotation = r;
+          disc.style.transform = `rotate(${r}rad)`;
+        };
+        const finish = () => {
+          calculateWinner();
           drawWheel();
-          if (wheelVelocity < 0.002) {
-            isSpinning.value = false;
-            cancelAnimationFrame(animationId);
-            calculateWinner();
-            pinAngle = 0;
-            drawWheel();
-          } else {
-            animationId = requestAnimationFrame(animate);
+        };
+        // 핀이 안착한 뒤 결과를 띄우고 포커스를 카드 첫 버튼으로
+        const openResult = () => {
+          isSpinning.value = false;
+          wheelResultOpen.value = true;
+          nextTick(() => document.getElementById("wheelResultFirst")?.focus());
+        };
+        // 최종 위치는 한 바퀴 안에서 균등 무작위
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          setRot(start + Math.random() * 2 * Math.PI);
+          finish();
+          openResult();
+          return;
+        }
+        const target = start + (5 + Math.floor(Math.random() * 2)) * 2 * Math.PI + Math.random() * 2 * Math.PI;
+        const rock = wheelRockBack(target, n);
+        const rockMs = rock === target ? 0 : WHEEL_ROCK_MS;
+        const id = ++wheelSpinId;
+        const t0 = performance.now();
+        let last = t0;
+        let prevRot = start;
+        let done = false;
+        const frame = (now) => {
+          if (id !== wheelSpinId) return;
+          const t = now - t0;
+          const dt = Math.max(0, now - last) / 1000;
+          last = now;
+          let r;
+          if (t < WHEEL_SPIN_MS) r = start + (target - start) * (1 - Math.pow(1 - t / WHEEL_SPIN_MS, 3));
+          else {
+            const q = rockMs ? Math.min(1, (t - WHEEL_SPIN_MS) / rockMs) : 1;
+            r = target + (rock - target) * (0.5 - Math.cos(Math.PI * q) / 2);
+          }
+          setRot(r);
+          wheelPin = wheelPinStep(wheelPin, prevRot, r, dt, n);
+          prevRot = r;
+          if (pointer) pointer.style.transform = `rotate(${-wheelPin.deg}deg)`;
+          if (!done && t >= WHEEL_SPIN_MS + rockMs) {
+            done = true;
+            finish();
+          }
+          if (!done || Math.abs(wheelPin.deg) > 0.05 || Math.abs(wheelPin.vel) > 1) requestAnimationFrame(frame);
+          else {
+            wheelPin = { deg: 0, vel: 0 };
+            if (pointer) pointer.style.transform = "";
+            setTimeout(() => id === wheelSpinId && openResult(), 250);
           }
         };
-        animate();
+        requestAnimationFrame(frame);
+      };
+      const closeWheelResult = () => {
+        wheelResultOpen.value = false;
+        nextTick(() => document.getElementById("wheelSpinButton")?.focus());
       };
       const calculateWinner = () => {
-        const normRot = wheelRotation % (2 * Math.PI);
-        const segAngle = (2 * Math.PI) / wheelItems.value.length;
-        let ptrAngle = 1.5 * Math.PI - normRot;
-        if (ptrAngle < 0) ptrAngle += 2 * Math.PI;
-        winner.value =
-          wheelItems.value[
-            Math.floor(ptrAngle / segAngle) % wheelItems.value.length
-          ];
+        winner.value = wheelItems.value[wheelIndexAt(wheelRotation, wheelItems.value.length)];
       };
-
       const formatDate = (dateStr) => {
         if (!dateStr) return "";
         const d = new Date(dateStr);
@@ -2461,7 +2698,7 @@
         u.reviewCount = Math.max(0, u.reviewCount + (delta.review || 0));
         u.likeCount = Math.max(0, u.likeCount + (delta.like || 0));
         u.avgRateGiven = u.reviewCount > 0 ? ratingSum / u.reviewCount : null;
-        u.score = u.restaurantCount * 10 + u.reviewCount * 5 + u.menuCount * 2 + u.likeCount * 0.5;
+        u.score = u.restaurantCount * 10 + u.reviewCount * 5 + u.menuCount + u.likeCount * 0.5;
         hallOfFame.value.users.sort((a, b) =>
           (b.score - a.score) ||
           (b.restaurantCount - a.restaurantCount) ||
@@ -2827,6 +3064,10 @@
         loadData();
         loadHallOfFame();
         window.addEventListener("resize", updateWidth);
+        // Mobile header tabs scroll sideways: keep the active one in view on entry and on every switch (no-op when it already fits)
+        const revealActiveTab = () => nextTick(() => document.querySelector('#gnbTabs [aria-current="page"]')?.scrollIntoView({ inline: "nearest", block: "nearest" }));
+        revealActiveTab();
+        watch(currentTab, revealActiveTab);
         watch(currentTab, (newVal) => {
           if (newVal === "wheel") nextTick(() => drawWheel());
           if (newVal === "halloffame") loadHallOfFame();
@@ -2856,7 +3097,7 @@
             else if (modalOpen.value) {
               if (modalMode.value === "view" || modalMode.value === "readonly")
                 closeModal();
-            }
+            } else if (wheelResultOpen.value && currentTab.value === "wheel") closeWheelResult();
           }
         });
 
@@ -2981,6 +3222,8 @@
         removeFromWheel,
         spinWheel,
         isSpinning,
+        wheelResultOpen,
+        closeWheelResult,
         winner,
         addCategoryToWheel,
         addAllToWheel,
@@ -3027,6 +3270,10 @@
         addMenuInput,
         removeMenuInput,
         sortedMenus,
+        MAX_MENUS,
+        MENU_LIMIT_MESSAGE,
+        menusExpanded,
+        menuView,
         handleMenuPriceInput,
         formatNumberWithCommas,
         calculatedPriceDisplay,
@@ -3091,6 +3338,8 @@
         USER_FORM_TITLES,
         orgList,
         adminUserSort,
+        adminSortOptions,
+        adminUserSortChoice,
         includeDeleted,
         includeRejected,
         listedAdminUsers,
@@ -3101,7 +3350,14 @@
         orgForm,
         openOrgForm,
         submitOrgForm,
-        moveDepartment,
+        startOrgDrag,
+        moveOrgDrag,
+        endOrgDrag,
+        cancelOrgDrag,
+        orgDropLine,
+        orgEmptyDrop,
+        isOrgDragging,
+        onOrgHandleKey,
         deleteTeam,
         deptMenu,
         adminTab,

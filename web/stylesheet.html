@@ -16,6 +16,30 @@
     animation: bounceIn 0.5s cubic-bezier(0.68, -0.55, 0.265, 1.55);
   }
 
+  /* 오늘 뭐먹지? 원판 결과 카드는 원판 위에 커지며 나타남 (핀 흔들림은 javascript.html 의 wheelPinStep) */
+  .wheel-result-in {
+    animation: wheelResultIn 0.35s ease-out;
+  }
+  @keyframes wheelResultIn {
+    from { opacity: 0; transform: scale(0.92); }
+    to { opacity: 1; transform: none; }
+  }
+  /* 회전 중 버튼의 북: 북 치듯 살짝 두드림 */
+  .wheel-drum {
+    display: inline-block;
+    animation: wheelDrum 0.36s ease-in-out infinite;
+  }
+  @keyframes wheelDrum {
+    0%, 100% { transform: rotate(0) scale(1); }
+    40% { transform: rotate(-10deg) scale(1.12); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wheel-drum,
+    .wheel-result-in {
+      animation: none;
+    }
+  }
+
   @keyframes fadeIn {
     from {
       opacity: 0;
@@ -142,6 +166,14 @@
   }
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
     background: #9ca3af;
+  }
+
+  /* Scrolls but shows no scrollbar (header menu tabs on mobile) */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 
   /* List transition */

@@ -1,11 +1,14 @@
 <script>
   // 부서 정렬(조직 순서). 순서는 DB departments.sort_order(관리자 설정 → 부서·팀 관리)이고 apiGetAllUsers 의 deptOrder 로 온다.
-  // 규칙: 순서가 있는 부서 순 → 없는 부서 가나다순 → 비조직 값(Not Assigned, Guest) 맨 뒤. 같은 부서 안에서는 직속(팀 없음) 먼저, 그다음 팀 가나다순.
+  // 규칙: 순서가 있는 부서 순 → 없는 부서 가나다순 → 비조직 값(Not Assigned, Guest) 맨 뒤. 같은 부서 안에서는 직속(팀 없음) 먼저, 그다음 팀 순서(teams.sort_order → teamOrder), 순서 없으면 가나다순.
   // 사용자 목록 → 부서 이름 순서 배열(부서는 `부서/팀` 의 `/` 앞).
   window.departmentOrderOf = (users) =>
     [...new Map(users.filter((u) => u.deptOrder != null).map((u) => [String(u.department).split('/')[0], u.deptOrder])).entries()]
       .sort((a, b) => a[1] - b[1]).map(([name]) => name);
-  window.makeDepartmentCompare = (order) => {
+  // 사용자 목록 → `부서/팀`(공백 제거) → 팀 순서.
+  window.teamOrderOf = (users) =>
+    new Map(users.filter((u) => u.teamOrder != null).map((u) => [String(u.department).replace(/\s/g, ''), u.teamOrder]));
+  window.makeDepartmentCompare = (order, teamOrder = new Map()) => {
     const strip = (s) => String(s ?? '').replace(/\s/g, '');
     const rank = new Map(order.map((hq, i) => [strip(hq), i]));
     const NON_ORG = new Set(['', 'NotAssigned', 'Guest']);
@@ -15,12 +18,13 @@
       const [hq, ...rest] = s.split('/');
       const team = rest.join('/');
       if (NON_ORG.has(s)) return { group: 2, idx: 0, hq: s, team: '' };
-      return rank.has(hq) ? { group: 0, idx: rank.get(hq), hq, team } : { group: 1, idx: 0, hq, team };
+      const t = teamOrder.get(s) ?? Infinity;
+      return rank.has(hq) ? { group: 0, idx: rank.get(hq), hq, team, t } : { group: 1, idx: 0, hq, team, t };
     };
     return (a, b) => {
       const x = key(a), y = key(b);
       return x.group - y.group || x.idx - y.idx || ko(x.hq, y.hq) ||
-        (x.team ? 1 : 0) - (y.team ? 1 : 0) || ko(x.team, y.team) || ko(String(a ?? ''), String(b ?? ''));
+        (x.team ? 1 : 0) - (y.team ? 1 : 0) || (x.t === y.t ? 0 : x.t < y.t ? -1 : 1) || ko(x.team, y.team) || ko(String(a ?? ''), String(b ?? ''));
     };
   };
 </script>

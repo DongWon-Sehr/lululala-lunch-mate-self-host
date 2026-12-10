@@ -47,7 +47,8 @@ export async function apiAddRestaurant({ db, user }, form) {
   const price = calculateAveragePrice(menus);
   const signature = signatureOf(menus);
   // A new restaurant has no menu rows yet, so updateMenus only builds inserts.
-  const { statements } = await updateMenus(db, id, menus, user.email, now);
+  const { statements, error } = await updateMenus(db, id, menus, user.email, now);
+  if (error) return fail(error);
   await db.batch([
     db
       .prepare(
@@ -71,7 +72,9 @@ export async function apiUpdateRestaurant({ db, user }, form) {
   let statements = [];
   if (form.menus) {
     // Menu ids are read before the batch; two people saving the same menu at once can interleave (last save wins, design-v3 6.4 #11).
-    ({ statements, price } = await updateMenus(db, String(form.id), form.menus, user.email, now));
+    let error;
+    ({ statements, price, error } = await updateMenus(db, String(form.id), form.menus, user.email, now));
+    if (error) return fail(error);
     signature = signatureOf(form.menus);
   }
   await db.batch([

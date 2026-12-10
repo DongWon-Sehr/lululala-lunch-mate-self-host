@@ -2,6 +2,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MAX_MENUS_PER_RESTAURANT, MENU_LIMIT_MESSAGE } from '../src/services/menu.js';
 
 /** The app version lives only in package.json; it is baked into the header at build time. */
 export const APP_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -14,6 +15,9 @@ export function assembleIndex(webDir) {
     .replace(/<\?!=\s*include\('([\w-]+)'\);?\s*\?>/g, (_, name) => readFileSync(join(webDir, `${name}.html`), 'utf8'))
     .replace(/<\?!=\s*BASE_WEBAPP_URL\s*\?>/g, '/')
     .replace(/<\?!=\s*APP_VERSION\s*\?>/g, APP_VERSION)
+    // The menu cap lives in src/services/menu.js only; the screen gets the same number and message.
+    .replace(/<\?!=\s*MAX_MENUS_PER_RESTAURANT\s*\?>/g, String(MAX_MENUS_PER_RESTAURANT))
+    .replace(/<\?!=\s*MENU_LIMIT_MESSAGE\s*\?>/g, MENU_LIMIT_MESSAGE)
     // HtmlService added these in legacy doGet (setTitle, addMetaTag).
     .replace(/<head>/, '<head>\n    <meta charset="utf-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1" />\n    <title>뉴슐랭 가이드</title>');
 }

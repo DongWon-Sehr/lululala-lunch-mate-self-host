@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { issueOAuthState, verifyOAuthState } from '../src/auth/oauth-state.js';
-import { FakeOAuthAdapter } from '../src/auth/oauth.js';
 import { createSession, loadUserBySessionToken, purgeExpiredSessions, revokeSession } from '../src/auth/session.js';
 import { d1 } from './d1.js';
-import { addUser, makeDb, startApp } from './helpers.js';
+import { addUser, makeDb, startApp, testGoogleAdapter } from './helpers.js';
 
 const SECRET = 's'.repeat(40);
 
@@ -12,7 +11,7 @@ test('state: valid, wrong provider, tampered, expired, wrong secret', () => {
   const now = Date.now();
   const { state } = issueOAuthState('google', now, SECRET);
   assert.ok(verifyOAuthState(state, 'google', now, SECRET));
-  assert.ok(!verifyOAuthState(state, 'fake', now, SECRET));
+  assert.ok(!verifyOAuthState(state, 'other', now, SECRET));
   assert.ok(!verifyOAuthState(state.slice(0, -2) + 'xx', 'google', now, SECRET));
   assert.ok(!verifyOAuthState(state, 'google', now + 11 * 60 * 1000, SECRET));
   assert.ok(!verifyOAuthState(state, 'google', now, 'other'.repeat(10)));
@@ -22,13 +21,12 @@ test('callback rejects forged state and missing state cookie', async (t) => {
   const app = await startApp();
   t.after(app.close);
   addUser(app.db, { email: 'member@example.com' });
-  const forged = await app.get('/auth/callback/fake?code=member@example.com&state=fake.n.9999999999.sig', 'llm_oauth_state=fake.n.9999999999.sig');
+  const forged = await app.get('/auth/callback/google?code=member@example.com&state=google.n.9999999999.sig', 'llm_oauth_state=google.n.9999999999.sig');
   assert.equal(forged.status, 302);
   assert.equal(forged.headers.get('location'), '/login');
   assert.equal(app.cookieOf(forged, 'llm_session'), undefined);
 
-  const start = await app.get('/auth/fake?email=member@example.com');
-  const noCookie = await app.get(new URL(start.headers.get('location')).pathname + new URL(start.headers.get('location')).search);
+  const noCookie = await app.get((await app.beginLogin()).callbackPath('member@example.com'));
   assert.equal(noCookie.headers.get('location'), '/login');
   assert.equal(app.cookieOf(noCookie, 'llm_session'), undefined);
 });
@@ -42,7 +40,7 @@ test('seeded user is approved at first login; session works', async (t) => {
   assert.ok(session);
   assert.match(res.headers.getSetCookie().join('\n'), /llm_session=[^;]+; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Lax/);
   const user = app.db.prepare(`SELECT provider, last_login_at FROM users WHERE email = 'member@example.com'`).get();
-  assert.equal(user.provider, 'fake');
+  assert.equal(user.provider, 'google');
   assert.ok(user.last_login_at);
   const hash = app.db.prepare('SELECT token_hash FROM sessions').get().token_hash;
   assert.notEqual(hash, session.split('=')[1]);
@@ -71,14 +69,9 @@ test('rejected and disabled users get the matching pending page', async (t) => {
 });
 
 test('unverified email is refused', async (t) => {
-  const fake = new FakeOAuthAdapter();
-  const unverified = {
-    buildAuthorizeUrl: fake.buildAuthorizeUrl,
-    exchangeCode: async () => ({ provider: 'google', providerUserId: '1', email: 'k@example.com', emailVerified: false, name: 'k' }),
-  };
-  const app = await startApp({ adapters: { google: unverified } });
+  const app = await startApp({ adapters: { google: testGoogleAdapter(() => ({ emailVerified: false })) } });
   t.after(app.close);
-  const { res, session } = await app.login('k@example.com', 'google');
+  const { res, session } = await app.login('k@example.com');
   assert.equal(res.headers.get('location'), '/pending?reason=no_email');
   assert.equal(session, undefined);
   assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0);
@@ -130,13 +123,14 @@ test('logout: form post revokes session and redirects to /login', async (t) => {
   assert.equal((await app.get('/', session)).headers.get('location'), '/login');
 });
 
-test('login page renders only enabled providers', async (t) => {
+test('no development login: only Google on the login page, /auth/fake and its callback are 404', async (t) => {
   const app = await startApp();
   t.after(app.close);
   const html = await (await app.get('/login')).text();
-  assert.match(html, /개발용 로그인\(Fake\)/);
-  assert.doesNotMatch(html, /href="\/auth\/google"|간편 로그인/);
-  assert.equal((await app.get('/auth/google')).status, 404);
+  assert.match(html, /href="\/auth\/google"/);
+  assert.doesNotMatch(html, /fake|개발용 로그인|<form|<input/i);
+  assert.equal((await app.get('/auth/fake?email=member%40example.com')).status, 404);
+  assert.equal((await app.get('/auth/callback/fake?code=member%40example.com&state=x')).status, 404);
 });
 
 test('login page with Google: "간편 로그인" label, icon + "Google" button with an accessible name, no old hint', async (t) => {

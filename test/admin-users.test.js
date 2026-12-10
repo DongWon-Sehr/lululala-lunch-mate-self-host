@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applySuperAdmins, createSession, disableExpiredGuests, isExpiredGuest, loadUserBySessionToken, todayKst } from '../src/auth/session.js';
-import { addRestaurant, addUser, startApp } from './helpers.js';
+import { addRestaurant, addUser, startApp, testGoogleAdapter } from './helpers.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const kstDate = (offsetDays) => todayKst(new Date(Date.now() + offsetDays * DAY));
@@ -88,7 +88,7 @@ test('soft delete: sessions end, records and names kept, re-login returns the sa
   app.db.prepare('UPDATE users SET approved_by = ? WHERE id = ?').run(u.member.id, u.admin2.id);
 
   assert.equal((await call('admin', 'apiAdminDeleteUser', u.member.id)).success, true);
-  const r = row('member@example.com'); // fake login replaced the local-part name with the profile name
+  const r = row('member@example.com'); // login replaced the local-part name with the profile name
   assert.deepEqual([r.status, r.name, r.provider_user_id, r.last_login_at], ['DELETED', 'member@example.com', null, null]);
   assert.equal((await app.rpc('apiGetCurrentUser', [], s.member)).status, 401);
   assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM review WHERE user_email = ?').get('member@example.com').n, 1);
@@ -134,12 +134,7 @@ test('pre-approve: first login gets a session at once; duplicates, rank and MEMB
   assert.equal((await call('admin', 'apiAdminPreapproveUser', { email: 'x@example.com', role: 'SUPER_ADMIN' })).message, '본인보다 높은 역할은 부여할 수 없습니다.');
   assert.equal((await call('member', 'apiAdminPreapproveUser', { email: 'y@example.com' })).success, false);
 
-  const adapters = {
-    fake: {
-      buildAuthorizeUrl: (_p, redirectUri, state, email) => `${redirectUri}?${new URLSearchParams({ code: email, state })}`,
-      exchangeCode: async (_p, code) => ({ provider: 'fake', providerUserId: code, email: code, emailVerified: true, name: `Google ${code}` }),
-    },
-  };
+  const adapters = { google: testGoogleAdapter((email) => ({ name: `Google ${email}` })) };
   const app2 = await startApp({ db: app.db, adapters });
   t.after(app2.close);
   assert.ok((await app2.login('new@example.com')).session);
@@ -220,12 +215,7 @@ test('profile photos: Google picture stored only from https googleusercontent; a
     'p2@example.com': 'https://evil.example.com/x.png',
     'p3@example.com': 'http://lh3.googleusercontent.com/a/abc',
   };
-  const adapters = {
-    fake: {
-      buildAuthorizeUrl: (_p, redirectUri, state, email) => `${redirectUri}?${new URLSearchParams({ code: email, state })}`,
-      exchangeCode: async (_p, code) => ({ provider: 'fake', providerUserId: code, email: code, emailVerified: true, name: code, picture: pictures[code] }),
-    },
-  };
+  const adapters = { google: testGoogleAdapter((email) => ({ picture: pictures[email] })) };
   const app2 = await startApp({ db: app.db, adapters });
   t.after(app2.close);
   for (const e of Object.keys(pictures)) addUser(app.db, { email: e });
@@ -318,4 +308,13 @@ test('rejected users can be approved again through apiAdminSetUserStatus with th
   assert.equal(row('rejsup@example.com').status, 'REJECTED');
   assert.equal((await call('admin', 'apiAdminSetUserStatus', u.admin.id, 'APPROVED')).success, false); // not on oneself
   assert.equal((await call('member', 'apiAdminSetUserStatus', rejected.id, 'APPROVED')).success, false);
+});
+
+test('admin user list carries the profile photo: stored Google photo, else the generated avatar', async (t) => {
+  const { app, u, call } = await setup(t);
+  const photo = 'https://lh3.googleusercontent.com/a/test-photo';
+  app.db.prepare('UPDATE users SET photo_url = ? WHERE id = ?').run(photo, u.member.id);
+  const list = Object.fromEntries((await call('admin', 'apiAdminListUsers')).data.map((r) => [r.email, r.thumbnailPhotoUrl]));
+  assert.equal(list['member@example.com'], photo);
+  assert.equal(list['admin2@example.com'], `/avatar/${u.admin2.id}.svg`);
 });

@@ -99,25 +99,25 @@ export async function handleAuth(app, request, url) {
   const secure = env.appOrigin.startsWith('https://');
   const cookieAttrs = { httpOnly: true, secure, sameSite: 'Lax', path: '/' };
 
-  if (get && path === '/login') return sendHtml(200, keepBlocks(pages.loginHtml, ['google', 'fake'], Object.keys(adapters)));
+  if (get && path === '/login') return sendHtml(200, keepBlocks(pages.loginHtml, ['google'], Object.keys(adapters)));
   if (get && path === '/privacy') return sendHtml(200, pages.privacyHtml);
   if (get && path === '/pending') {
     const reason = PENDING_REASONS.includes(url.searchParams.get('reason')) ? url.searchParams.get('reason') : 'pending';
     return sendHtml(200, keepBlocks(pages.pendingHtml, PENDING_REASONS, [reason]));
   }
 
-  const start = get && path.match(/^\/auth\/(google|fake)$/);
+  const start = get && path.match(/^\/auth\/(google)$/);
   if (start) {
     const provider = start[1];
     if (!adapters[provider]) return null;
     const { state, maxAgeSec } = issueOAuthState(provider, Date.now(), env.appSecret);
     const redirectUri = `${env.appOrigin}/auth/callback/${provider}`;
-    return redirect(adapters[provider].buildAuthorizeUrl(provider, redirectUri, state, url.searchParams.get('email') || ''), [
+    return redirect(adapters[provider].buildAuthorizeUrl(provider, redirectUri, state), [
       serializeCookie(STATE_COOKIE, state, { ...cookieAttrs, maxAge: maxAgeSec }),
     ]);
   }
 
-  const cb = get && path.match(/^\/auth\/callback\/(google|fake)$/);
+  const cb = get && path.match(/^\/auth\/callback\/(google)$/);
   if (cb) {
     const provider = cb[1];
     if (!adapters[provider]) return null;

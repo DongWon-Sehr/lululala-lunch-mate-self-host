@@ -6,48 +6,100 @@
     class="flex-1 bg-white rounded-lg shadow p-4 flex flex-col items-center justify-start relative bg-pattern min-h-[400px] h-auto pb-4 z-0"
   >
     <h2 class="text-2xl font-bold mb-4 text-orange-600">오늘 뭐먹지?</h2>
-    <div class="relative w-full flex justify-center z-10">
-      <canvas
-        id="wheelCanvas"
-        width="400"
-        height="400"
-        class="max-w-full h-auto transition-transform duration-100"
-      ></canvas>
-    </div>
-    <div
-      class="mt-4 w-full flex flex-col items-center justify-center min-h-[40px]"
-    >
-      <button
-        v-if="!isSpinning && !winner"
-        @click="spinWheel"
-        :disabled="wheelItems.length === 0"
-        :class="['font-bold py-3 px-8 rounded-full shadow-lg transform transition', wheelItems.length === 0 ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-orange-500 hover:bg-orange-600 text-white hover:scale-105']"
-      >
-        돌리기!
-      </button>
+    <div class="relative w-full max-w-[400px] z-10 pt-7">
+      <!-- 물방울 핀: 머리(원) 중심 (14,14) 이 회전 축, 끝은 원판 테의 못에 걸린다 -->
       <div
-        v-else-if="winner"
-        class="text-center animate-bounce-in flex flex-col items-center w-full"
+        id="wheelPointer"
+        class="absolute left-1/2 top-0 -ml-[14px] z-20 drop-shadow-md will-change-transform"
+        style="transform-origin: 14px 14px"
+        aria-hidden="true"
       >
-        <p class="text-sm text-gray-900 font-bold mb-1">당첨!</p>
-        <p
-          @click="openModal(winner.id)"
-          :class="['font-bold text-orange-600 my-2 cursor-pointer hover:text-orange-800 hover:scale-105 transition-all underline decoration-orange-500 decoration-2 underline-offset-4 flex items-center gap-2 group', winner.name && winner.name.length < 10 ? 'text-4xl md:text-6xl' : winner.name && winner.name.length < 15 ? 'text-3xl md:text-5xl' : 'text-2xl md:text-4xl']"
+        <svg width="28" height="48" viewBox="0 0 28 48" class="block">
+          <path d="M14 46 L3.67 17.78 A11 11 0 1 1 24.33 17.78 Z" fill="#1f2937" stroke="#fff" stroke-width="2" stroke-linejoin="round" />
+          <circle cx="14" cy="14" r="4" fill="#f97316" />
+        </svg>
+      </div>
+      <div class="relative aspect-square rounded-full bg-white p-2 shadow-lg ring-1 ring-gray-200">
+        <div
+          id="wheelDisc"
+          class="w-full h-full rounded-full overflow-hidden shadow-[inset_0_0_0_1px_rgba(0,0,0,0.04)]"
         >
-          {{ winner.name }}
+          <canvas
+            id="wheelCanvas"
+            role="img"
+            :aria-label="wheelItems.length ? `후보 ${wheelItems.length}개 원판` : '후보가 없는 빈 원판'"
+            class="w-full h-full block"
+          ></canvas>
+        </div>
+        <div
+          class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[19%] aspect-square rounded-full bg-white shadow-md ring-4 flex items-center justify-center pointer-events-none"
+          :class="wheelItems.length ? 'ring-orange-500 text-orange-500' : 'ring-gray-200 text-gray-300'"
+          aria-hidden="true"
+        >
+          <i class="ph-fill ph-fork-knife text-2xl md:text-3xl"></i>
+        </div>
+        <p
+          v-if="wheelItems.length === 0"
+          class="absolute inset-x-0 bottom-[18%] text-center text-sm text-gray-400"
+        >
+          후보 리스트에서 매장을 추가하세요
         </p>
-        <div class="flex gap-2 items-center mt-2">
+      </div>
+      <!-- 결과: 핀이 안착한 뒤 원판 위에 카드만 겹쳐 뜬다. X·Esc 로 닫으면 아래 [돌리기!] 가 다시 보인다. -->
+      <div
+        v-if="winner && wheelResultOpen"
+        class="absolute inset-x-0 bottom-0 top-7 z-30 flex items-center justify-center pointer-events-none"
+      >
+        <div
+          role="dialog"
+          aria-labelledby="wheelResultName"
+          :data-wheel-winner="winner.name"
+          class="wheel-result-in pointer-events-auto relative w-[74%] max-w-xs bg-white border border-orange-200 rounded-2xl shadow-xl px-4 py-4 md:px-5 text-center"
+        >
           <button
-            @click="resetWheel"
-            class="text-sm text-gray-900 font-bold border-b-2 border-gray-900 hover:text-orange-600 hover:border-orange-600 transition-colors"
+            type="button"
+            @click="closeWheelResult"
+            aria-label="결과 닫기"
+            class="absolute top-1.5 right-1.5 text-gray-500 hover:text-gray-700 p-1 rounded-full hover:bg-gray-100 transition"
           >
-            다시 하기
+            <i class="ph ph-x text-2xl"></i>
           </button>
+          <p class="text-xs font-bold text-orange-600 tracking-wide">오늘의 점심</p>
+          <p id="wheelResultName" class="mt-1 px-6 text-xl md:text-2xl font-bold text-gray-800 break-keep [overflow-wrap:anywhere]">
+            {{ winner.name }}
+          </p>
+          <p v-if="winner.category" class="text-sm text-gray-500 mt-0.5">{{ winner.category }}</p>
+          <div class="flex justify-center gap-2 mt-4">
+            <button
+              id="wheelResultFirst"
+              type="button"
+              @click="openModal(winner.id)"
+              class="rounded-full px-3 md:px-4 py-2 text-sm font-bold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+            >
+              상세 보기
+            </button>
+            <button
+              type="button"
+              @click="spinWheel"
+              class="rounded-full px-3 md:px-4 py-2 text-sm font-bold bg-orange-500 hover:bg-orange-600 text-white shadow-sm whitespace-nowrap"
+            >
+              다시 돌리기
+            </button>
+          </div>
         </div>
       </div>
-      <div v-else class="text-orange-500 font-bold animate-pulse">
-        두구두구두구...
-      </div>
+    </div>
+    <div class="mt-6 w-full flex justify-center">
+      <button
+        id="wheelSpinButton"
+        type="button"
+        @click="spinWheel"
+        :disabled="isSpinning || wheelItems.length === 0"
+        :class="['font-bold py-3 px-10 rounded-full shadow-md transition', { invisible: wheelResultOpen }, isSpinning ? 'bg-orange-500 text-white opacity-80 cursor-wait' : wheelItems.length === 0 ? 'bg-gray-200 text-gray-400 cursor-not-allowed shadow-none' : 'bg-orange-500 hover:bg-orange-600 active:scale-95 text-white']"
+      >
+        <template v-if="isSpinning"><span aria-hidden="true" class="wheel-drum">🥁</span> 두구두구두구…</template>
+        <template v-else>돌리기!</template>
+      </button>
     </div>
   </div>
 

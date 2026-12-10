@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.15  
-**최근작성일:** 2026.12.10 14:50:24  
+**버전:** Draft 0.19  
+**최근작성일:** 2026.12.10 16:16:10  
 **관련 문서:** [design-v3-cloudflare.md](./design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -46,7 +46,7 @@
 | 레거시 함수 | 신규 | 권한 | 응답 `data` / 비고 |
 |---|---|---|---|
 | `apiGetCurrentUser` | 이식+보강 | 로그인 | `{email, profileUrl, isAdmin, role, name, department, dept, team}`. `department` 는 레거시 화면용 합친 문자열(`부서/팀`, 팀 없으면 `부서`, 부서 없으면 `Not Assigned`, 게스트는 `Guest`), `dept`·`team` 은 따로(없으면 `null`). 마이페이지·헤더는 `name` 을 표시("아이디" 표시 제거). `isAdmin` = role이 ADMIN 이상(ADMIN·SUPER_ADMIN). `profileUrl` = Google 사진 또는 `/avatar/<id>.svg`(2.3). `role` 은 관리자 화면의 역할 선택지용 |
-| `apiGetAllUsers` | 이식 | 로그인 | `[{name,email,thumbnailPhotoUrl,department,deptOrder,isDev,isGuest,reviewCount,likeCount}]`. `isDev` = 부서 `is_dev` 또는 팀 `is_dev` 가 1(JOIN 으로 계산, 부서·팀 미지정은 `false`, policy 3.9). APPROVED 사용자만. `department` 는 합친 문자열, `deptOrder` 는 그 부서의 `sort_order`(없으면 `null`, 누구랑 먹지? 부서 순서). `isGuest` = `role='GUEST'`, `thumbnailPhotoUrl` 은 2.3 |
+| `apiGetAllUsers` | 이식 | 로그인 | `[{name,email,thumbnailPhotoUrl,department,deptOrder,teamOrder,isDev,isGuest,reviewCount,likeCount}]`. `isDev` = 부서 `is_dev` 또는 팀 `is_dev` 가 1(JOIN 으로 계산, 부서·팀 미지정은 `false`, policy 3.9). APPROVED 사용자만. `department` 는 합친 문자열, `deptOrder` 는 그 부서의 `sort_order`(없으면 `null`, 누구랑 먹지? 부서 순서), `teamOrder` 는 팀의 `sort_order`(팀 없으면 `null`). `isGuest` = `role='GUEST'`, `thumbnailPhotoUrl` 은 2.3 |
 | `apiGetUserPhotoDataUri(email)` | 변경 | 로그인 | 그 사용자의 기본 아바타 SVG 를 data URI 로 반환(결과 이미지 캡처용). Google 사진은 서버가 가져오지 않는다 |
 | `apiGetImageDataUri` | 스텁 | 로그인 | 항상 `{success:false,message:'No photo'}`. 외부 URL fetch(SSRF 위험) 제거 |
 | `apiGetAdminEmails`·`apiSaveAdminEmails`·`apiGetGuests`·`apiAddGuest`·`apiDeleteGuest` | 삭제 | — | 관리자 이메일 설정·게스트 관리 화면을 사용자 관리로 통합하며 제거(사전 계정 등록·역할 `GUEST` 가 대신함) |
@@ -69,16 +69,17 @@
 | `apiGetMyTutorials` | 이식 | 로그인 | dismissed feature 키 배열 |
 | `apiDismissTutorial(feature)` | 이식 | 로그인 | upsert, `{feature}` |
 | `apiGetHallOfFame` | 이식+보강 | 로그인 | `HallOfFameService.js` 계산식 그대로. `users[]` 에 `users` 테이블(상태 무관, DELETED 포함)에서 `name`·`department`·`isGuest`·`inactive`(APPROVED 아님)·`thumbnailPhotoUrl` 을 붙인다. `users` 에 없는 이메일은 이 필드가 없다 |
-| (신규) `apiAdminListUsers` | 추가 | ADMIN | `[{id,email,name,department,department_id,team_id,dept,team,status,role,provider,last_login_at,expires_on,created_at,manageable,editable}]`. DELETED 도 내려 주되 `manageable`·`editable` 은 `false`(읽기 전용, 관리 RPC 는 여전히 "사용자를 찾을 수 없습니다."). `manageable` = 역할·상태 변경·삭제 가능, `editable` = 이름·부서·팀 수정 가능(policy 2.1 규칙을 서버가 계산) |
+| (신규) `apiAdminListUsers` | 추가 | ADMIN | `[{id,email,name,department,department_id,team_id,dept,team,status,role,provider,last_login_at,expires_on,created_at,thumbnailPhotoUrl,manageable,editable}]`. `thumbnailPhotoUrl` = Google 사진 또는 `/avatar/<id>.svg`(`photoUrlOf`, `apiGetAllUsers` 와 같은 이름). DELETED 도 내려 주되 `manageable`·`editable` 은 `false`(읽기 전용, 관리 RPC 는 여전히 "사용자를 찾을 수 없습니다."). `manageable` = 역할·상태 변경·삭제 가능, `editable` = 이름·부서·팀 수정 가능(policy 2.1 규칙을 서버가 계산) |
 | (신규) `apiAdminSetUserStatus(userId, status, role?, expiresOn?)` | 추가 | ADMIN | `status` ∈ `APPROVED`·`REJECTED`·`DISABLED`. policy 2.1 관리 규칙. 승인 시 `role`·`expiresOn` 을 함께 지정할 수 있다(없으면 ADMIN 이상은 MEMBER 로, GUEST 는 그대로이며 기존 종료일 재검사). 승인 외 상태로 바꾸면 세션 전부 폐기 |
 | (신규) `apiAdminSetUserRole(userId, role, expiresOn?)` | 추가 | ADMIN | 관리 규칙 + 새 역할도 행위자 이하. GUEST 는 `expiresOn`(YYYY-MM-DD, 오늘 KST 이후) 필수, 다른 역할은 종료일을 지운다. APPROVED 사용자만. 세션 유지(요청마다 DB role 을 읽음) |
 | (신규) `apiAdminUpdateUser(userId, {name, department_id?, department_name?, team_id?, team_name?})` | 추가 | ADMIN | 이름은 trim, 빈 값 거부, 50자 이하. 부서·팀은 id 가 우선, 없으면 이름으로 찾고 없으면 같은 트랜잭션에서 만든다(policy 2.3 이름 규칙). 팀은 그 부서의 팀이어야 하고, 둘 다 비우면 미지정. 본인·환경 설정 최고 관리자도 허용, 대상 역할이 행위자 이하일 때만 |
 | (신규) `apiAdminDeleteUser(userId)` | 추가 | ADMIN | 관리 규칙. 소프트 삭제: `status='DELETED'`, 로그인 정보(`provider_user_id`·`slack_id`·`photo_url`·`approved_*`·`last_login_at`·`expires_on`) 비움, 세션 폐기, `excluded` 의 같은 이메일 삭제. id·이메일·이름·부서·팀과 작성 데이터는 남는다 |
 | (신규) `apiAdminPreapproveUser({email, name?, department_id?, department_name?, team_id?, team_name?, role?, expires_on?})` | 추가 | ADMIN | 사전 계정 등록. `status='APPROVED'` 행을 미리 만든다(시드 사용자와 같은 방식). 이미 있으면 "이미 등록된 사용자입니다.", DELETED 행이면 되살린다. 이름을 비우면 이메일 앞부분을 넣고 첫 로그인 때 Google 이름으로 바꾼다. 부서·팀은 `apiAdminUpdateUser` 와 같은 규칙(비우면 미지정), 역할 기본 MEMBER(행위자 이하, GUEST 면 종료일 필수) |
-| (신규) `apiAdminListOrg()` | 추가 | ADMIN | `[{id,name,sort_order,is_dev,member_count,teams:[{id,name,is_dev,member_count}]}]`(`is_dev` 는 불리언, 팀 값은 팀 자체 저장값), `sort_order` 순, 팀은 이름 순. `member_count` 는 DELETED 가 아닌 사용자 수 |
+| (신규) `apiAdminListOrg()` | 추가 | ADMIN | `[{id,name,sort_order,is_dev,member_count,teams:[{id,name,is_dev,member_count}]}]`(`is_dev` 는 불리언, 팀 값은 팀 자체 저장값), `sort_order` 순, 팀도 `sort_order` 순(v3.1.0, 전에는 이름 순). `member_count` 는 DELETED 가 아닌 사용자 수 |
 | (신규) `apiAdminSaveDepartment({id?, name, is_dev?})` | 추가 | ADMIN | id 가 없으면 추가(맨 뒤 `sort_order`), 있으면 이름(과 `is_dev`) 변경. `is_dev` 는 `true`/`false` 만(그 외 "개발 조직 값이 올바르지 않습니다."), 생략하면 기존 값 유지. 이름 규칙·중복 거부("이미 있는 부서 이름입니다.") |
 | (신규) `apiAdminSaveTeam({id?, department_id, name, is_dev?})` | 추가 | ADMIN | id 가 없으면 그 부서에 추가, 있으면 이름(과 `is_dev`) 변경(부서 이동 없음). `is_dev` 규칙은 부서와 같다. 같은 부서 안 중복 거부 |
-| (신규) `apiAdminMoveDepartment(id, direction)` | 추가 | ADMIN | `up`/`down` 으로 이웃과 순서 교환(전체를 1부터 다시 매김). 끝이면 "더 옮길 수 없습니다." |
+| (신규) `apiAdminReorderDepartments(ids)` | 추가 | ADMIN | 부서 id 전체 배열 순서대로 `sort_order` 를 1부터(`json_each` 한 문장). 현재 부서 id 집합과 정확히 같아야 하고 아니면 "부서 목록이 바뀌었습니다. 새로고침 후 다시 시도하세요."(policy 2.3). v3.1.0 에서 `apiAdminMoveDepartment(id, up/down)` 를 대신함 |
+| (신규) `apiAdminReorderTeams([{department_id, team_ids}])` | 추가 | ADMIN | v3.1.0. 한 부서(순서만) 또는 두 부서(한 팀 이동). 배열들 합이 그 부서들의 현재 팀과 정확히 같고 부서가 바뀐 팀은 하나 이하, 아니면 "팀 목록이 바뀌었습니다. …". 도착 부서 같은 이름 팀은 "옮길 부서에 같은 이름의 팀(이름)이 있습니다.". batch: 부서마다 `UPDATE teams SET department_id, sort_order`(`json_each`) + 이동한 팀 소속 `users.department_id` |
 | (신규) `apiAdminDeleteDepartment(id)` | 추가 | ADMIN | 소속 인원(DELETED 제외)이 있으면 "소속 인원 N명을 먼저 다른 부서로 옮기세요.". 없으면 DELETED 사용자의 연결을 비우고 그 부서의 팀(전부 빈 팀)과 함께 삭제 |
 | (신규) `apiAdminDeleteTeam(id)` | 추가 | ADMIN | 같은 규칙("…다른 팀으로 옮기세요.") |
 
@@ -137,7 +138,7 @@ lululala-lunch-mate-self-host/
 │   ├── db.js                 # nowIso
 │   ├── avatar.js             # 기본 아바타 SVG, Google 사진 URL 검증(2.3)
 │   ├── auth/
-│   │   ├── oauth.js          # HttpOAuthAdapter + FakeOAuthAdapter (wangbijib 이식)
+│   │   ├── oauth.js          # HttpOAuthAdapter (Google, wangbijib 이식)
 │   │   ├── oauth-state.js    # HMAC state (wangbijib 그대로)
 │   │   ├── cookies.js        # parseCookies/serializeCookie (wangbijib 그대로)
 │   │   ├── session.js        # 세션 생성·조회·폐기, 요청 시점 정리, 역할 비교, 게스트 종료일(KST)
@@ -148,6 +149,7 @@ lululala-lunch-mate-self-host/
 │       ├── admin.js  org.js(부서·팀)  user.js  restaurant.js  menu.js
 │       ├── review.js  like.js  tutorial.js  hallOfFame.js
 ├── migrations/0001_init.sql  # 6장 DDL (wrangler d1 migrations)
+├── migrations/0002_team_sort_order.sql  # teams.sort_order 추가, 기존 팀은 이름순으로 채움(v3.1.0)
 ├── web/                      # 레거시 src/*.html 복사본
 │   ├── index.html … ModalTutorial.html
 │   ├── gas-shim.html         # google.script.run shim (5장)
@@ -167,7 +169,7 @@ lululala-lunch-mate-self-host/
 ├── scripts/sqlite.js         # node:sqlite + migrations (테스트·시드용)
 ├── scripts/smoke.sh          # wrangler pages dev 스모크
 ├── test/*.test.js
-├── wrangler.toml  .dev.vars.example  .github/workflows/{ci,deploy}.yml  package.json  README.md
+├── wrangler.toml  .env.example  .github/workflows/{ci,deploy}.yml  package.json  README.md
 └── seed/                     # gitignore 대상. 개인정보 포함 CSV
 ```
 
@@ -181,7 +183,7 @@ lululala-lunch-mate-self-host/
 
 | wangbijib 파일 | 신규 파일 | 가져올 것 / 축소할 것 |
 |---|---|---|
-| `adapters/oauth/oauth.adapter.ts` | `src/auth/oauth.js` | `HttpOAuthAdapter` 는 Google 인가 URL, code 교환, userinfo 정규화만 남긴다. redirect URI는 env 대신 `${APP_ORIGIN}/auth/callback/<provider>` 로 계산. `FakeOAuthAdapter` 는 code를 이메일로 보고 `{provider:'fake', providerUserId:email, email, emailVerified:true}` 반환하도록 단순화 |
+| `adapters/oauth/oauth.adapter.ts` | `src/auth/oauth.js` | `HttpOAuthAdapter` 는 Google 인가 URL, code 교환, userinfo 정규화만 남긴다. redirect URI는 env 대신 `${APP_ORIGIN}/auth/callback/<provider>` 로 계산. 가짜 제공자는 v3.1.0 에서 제거(테스트 전용 어댑터는 `test/helpers.js`) |
 | `ports/oauth.port.ts` | (JSDoc 주석) | `OAuthUserProfile` 모양만 유지 |
 | `modules/auth/oauth-state.ts` | `src/auth/oauth-state.js` | 그대로(`APP_SECRET` 사용, TTL 10분) |
 | `infra/http/cookies.ts` | `src/auth/cookies.js` | 그대로 |
@@ -225,7 +227,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 ```
 
 - state 검증 실패, 제공자 오류 응답, code 교환 실패는 모두 302 `/login` 이다(세션 없음).
-- Fake: 로그인 화면 폼이 `GET /auth/fake?email=<입력값>` 으로 보내고, 서버는 state 쿠키를 발급한 뒤 `/auth/callback/fake?code=<이메일>&state=...` 로 302 한다. 이후 흐름은 실제 제공자와 같다.
+- 개발용 가짜 로그인(Fake, `/auth/fake`)은 v3.1.0 에서 제거했다. 로컬도 Google 로 로그인한다. 테스트는 `test/helpers.js` 의 `testGoogleAdapter`(code = 이메일)를 `createHandler({ adapters })` 로 주입한다(런타임 코드에는 없음).
 
 - 사용자 식별 키는 검증된 이메일이다. 계정 연결(linking) 기능은 없다. 같은 이메일이면 제공자가 달라도 같은 사용자다.
 - 쿠키: `llm_session` = 원문 토큰. `HttpOnly; SameSite=Lax; Path=/; Max-Age=30일`, `APP_ORIGIN` 이 `https` 이면 `Secure`.
@@ -240,7 +242,6 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 | 제공자 | 활성 조건 | 요청 scope / 동의항목 |
 |---|---|---|
 | Google | `GOOGLE_CLIENT_ID` 와 `GOOGLE_CLIENT_SECRET` 모두 설정 | `openid email profile`, `prompt=select_account` |
-| Fake | `OAUTH_FAKE_ENABLED=true` 이고 `APP_ORIGIN` 이 `http://localhost` 또는 `http://127.0.0.1`(포트 선택) | 로그인 화면에 이메일 입력칸. 로컬 개발·테스트 전용 |
 
 ### 4.5 로그인 화면 (`web/login.html`)
 
@@ -249,13 +250,12 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 | 블록 | 모양 |
 |---|---|
 | Google | 작은 회색 제목 "간편 로그인"(양옆 가는 선) 아래 전체 폭 버튼: 인라인 SVG 4색 "G" 로고(20px, `aria-hidden`) + 글자 `Google`, 흰 배경·회색 테두리·어두운 글자, hover 회색 배경, focus 주황 외곽선. 접근 가능한 이름은 `aria-label="Google 계정으로 로그인"`. 외부 이미지·아이콘 폰트를 쓰지 않는다 |
-| 개발용 로그인(Fake) | 이메일 입력 + 버튼, 아래 안내 "로컬 개발 전용 (이메일 입력)" |
 
 - 활성화된 제공자의 버튼과 문구만 렌더한다. 하나만 켜져 있으면 그 버튼 하나와 그 문구만 보인다. `login.html`·`pending.html` 은 각 블록을 `<!--google-->…<!--/google-->` 처럼 주석으로 감싸고, 서버가 남길 블록만 남긴다.
 - 제공자별로 로그인을 막는 검증은 없다(예전 "멤버 로그인 (회사 Google 계정 사용)" 안내는 지웠다). 게스트가 개인 gmail로 Google 로그인해도 되고, 판단은 4.3 승인제 규칙(이메일 일치 → 승인, 불일치 → PENDING) 하나로만 한다.
 - `/pending?reason=...` 화면 문구: `pending` "관리자 승인 대기 중입니다", `rejected` "가입이 거절되었습니다", `disabled` "비활성화된 계정입니다", `no_email` "이메일 인증이 완료된 계정으로 다시 로그인해 주세요", `expired` "이용 기간이 종료되었습니다. 관리자에게 문의해 주세요."(종료일 지난 게스트). 모두 [다른 계정으로 로그인] 링크(`/login`)를 둔다.
 
-기동 거부 조건(`src/env.js`, `NODE_ENV=production` 일 때): `OAUTH_FAKE_ENABLED=true`, 활성 실제 제공자 0개, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 `https://` 가 아님, `SUPER_ADMIN_EMAILS` 비어 있음. 위반 항목을 한 줄로 모두 로그에 남기고 모든 요청을 500 으로 응답한다(v3: 요청마다 env 를 읽음). `NODE_ENV` 와 무관하게 `OAUTH_FAKE_ENABLED=true` 인데 `APP_ORIGIN` 이 `http://localhost` 또는 `http://127.0.0.1`(포트 선택)이 아니어도 거부한다(`.dev.vars` 의 개발 값이 남은 채 공개 도메인으로 띄우는 사고 방지). `APP_SECRET` 은 개발 환경에서도 필수다(v3, isolate 마다 값이 달라지면 OAuth state 가 깨지므로).
+기동 거부 조건(`src/env.js`, `NODE_ENV=production` 일 때): Google 키 없음, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 `https://` 가 아님, `SUPER_ADMIN_EMAILS` 비어 있음. 위반 항목을 한 줄로 모두 로그에 남기고 모든 요청을 500 으로 응답한다(v3: 요청마다 env 를 읽음). `APP_SECRET` 은 개발 환경에서도 필수다(v3, isolate 마다 값이 달라지면 OAuth state 가 깨지므로). Google 키도 개발 환경에서 필수다(v3.1.0, 로그인 수단이 Google 하나뿐이라 없으면 "설정 거부: Google 로그인 키 없음").
 
 ---
 
@@ -266,7 +266,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
    - `/<\?!=\s*include\('([\w-]+)'\);?\s*\?>/g` → `web/$1.html` 내용
    - `/<\?!=\s*BASE_WEBAPP_URL\s*\?>/g` → `/`
    - `/<\?!=\s*APP_VERSION\s*\?>/g` → `package.json` 의 `version`(서버 시작 시 한 번 읽음). `javascript.html` 은 `const APP_VERSION = "v<?!= APP_VERSION ?>";` 로 받고 헤더·튜토리얼이 표시한다. 버전은 `package.json` 한 곳에서만 관리한다
-   - 부서 순서는 주입하지 않는다. `web/department-order.html`(include 한 줄)의 `departmentOrderOf(allUsers)` 가 `apiGetAllUsers` 의 `deptOrder`(DB `departments.sort_order`)로 순서를 만들고 `makeDepartmentCompare(order)` 로 정렬한다. 그래서 관리자 설정에서 순서·이름을 바꾸면 `allUsers` 를 다시 받는 즉시 누구랑 먹지? 에 반영된다(새로고침 없음). 규칙: 순서 있는 부서(`/` 앞) 순 → 나머지 가나다순 → `Not Assigned`·`Guest` 맨 뒤, 같은 부서 안에서는 직속 먼저 그다음 팀 가나다순, 공백 무시. 누구랑 먹지? 부서 그룹(`usersByDepartment`)이 쓴다(레거시는 `.sort()` 코드 단위 순). Dev Mix 의 개발 부서 판정(`includes`)과는 무관하다.
+   - 부서 순서는 주입하지 않는다. `web/department-order.html`(include 한 줄)의 `departmentOrderOf(allUsers)` 가 `apiGetAllUsers` 의 `deptOrder`(DB `departments.sort_order`)로 순서를 만들고 `makeDepartmentCompare(order, teamOrderOf(allUsers))` 로 정렬한다(팀 순서는 `teamOrder`, v3.1.0). 그래서 관리자 설정에서 순서·이름을 바꾸면 `allUsers` 를 다시 받는 즉시 누구랑 먹지? 에 반영된다(새로고침 없음). 규칙: 순서 있는 부서(`/` 앞) 순 → 나머지 가나다순 → `Not Assigned`·`Guest` 맨 뒤, 같은 부서 안에서는 직속 먼저 그다음 팀 `sort_order` 순(순서 없는 팀은 뒤에 가나다순), 공백 무시. 누구랑 먹지? 부서 그룹(`usersByDepartment`)이 쓴다(레거시는 `.sort()` 코드 단위 순). Dev Mix 의 개발 부서 판정(`includes`)과는 무관하다.
    - `<head>` 바로 뒤에 `<meta charset>`, viewport meta, `<title>뉴슐랭 가이드</title>` 를 넣는다(레거시 `doGet` 의 `setTitle`·`addMetaTag` 대체).
    - `web/index.html` 이 없으면 서버는 기동하되 `GET /` 가 503(공통 오류 화면, 7장)을 준다. `createApp({ webDir })` 로 경로를 바꿀 수 있다(테스트 픽스처용).
 3. `index.html` 의 `<?!= include('javascript'); ?>` 바로 앞에 `<?!= include('gas-shim'); ?>` 한 줄을 추가한다.
@@ -306,8 +306,8 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
    - 위치 정보 수정: 위 "관리자에게 문의" 문구 2곳(보기 화면 위치 칸, 수정 화면 지도 위)은 [위치 정보 수정하기] 버튼으로 바꿨다(읽기 전용 모드에서는 숨김, 지도가 없는 빈 상태에도 보임). 누르면 식당 모달 위에 두 번째 모달(`z-[70]`, `ModalAlert` 의 `z-[10000]` 아래)이 열린다: 따라 하기 5단계(1. Google 지도에서 식당 검색 + "Google 지도 열기" 새 탭 링크 `https://www.google.com/maps/search/?api=1&query=<식당 이름>`, `rel="noopener noreferrer"` / 2. **공유** / 3. **지도 퍼가기** (`&lt;&gt;`) / 4. **HTML 복사** / 5. 붙여넣기), "‘링크 복사’ 로 받은 주소(maps.app.goo.gl/…)는 사용할 수 없습니다." 안내, textarea(placeholder `<iframe src="https://www.google.com/maps/embed?pb=…"></iframe>`), 입력 즉시 검사 문구, 통과하면 미리보기, [저장](통과 전 비활성)·[취소], 값이 있으면 [위치 정보 삭제]. 브라우저 검사는 `javascript.html` `#map-embed` 블록(`src/mapEmbed.js` 의 사본, `test/map-embed.test.js` 가 같은 표로 둘 다 검사). Esc·바깥 클릭은 위 모달만 닫는다. 저장하면 새로고침 없이 열린 모달과 식당 목록의 `mapUrl` 을 바꾼다. 지도 iframe 은 모두 `:src="restaurantMapSrc(r)"`(검사 통과한 주소, 아니면 검색 임베드)·`loading="lazy"`·`referrerpolicy="no-referrer-when-downgrade"` 이고 `v-html` 은 쓰지 않는다.
 7. CDN(Tailwind, Vue, Phosphor, snapdom)은 그대로 쓴다.
 8. 관리자 설정 화면 `web/ViewAdmin.html`(신규, `index.html` 에 include 한 줄). 본문 위 가로 탭 사용자 관리(`/admin`, 승인 대기 수 배지)·부서·팀 관리(`/admin/org`)·기본 제외 인원(`/admin/excluded`). `role=tablist/tab/tabpanel`, `aria-selected`, ←→ 로 이동, 활성 탭은 주황 글자 + 주황 밑줄, 비활성은 회색, 좁은 화면에서는 탭 줄만 가로 스크롤(`overflow-y-hidden`, 회색 구분선은 안쪽 그림자로 그려 음수 여백 없이 1px 넘침을 없앰, 포커스 표시는 안쪽 링). 탭은 `v-show` 로 바꾸며 데이터는 공유하므로 한 탭의 변경이 다른 탭에 그대로 보인다. 진입은 헤더 프로필(아바타) 바로 왼쪽의 톱니바퀴 아이콘 버튼(`ph ph-gear`, ADMIN 이상만, `aria-label`·`title` "관리자 설정", 40px, 관리자 화면일 때 탭과 같은 주황 배경). 메뉴 탭은 4개 그대로이고, 기존 `currentTab` 값 `admin`(`/admin`)으로 전환. 마이페이지에는 내 정보·나의 리뷰·찜 리스트만 남는다. 섹션:
-   - 사용자 관리: [사전 계정 등록] 버튼, 승인 대기 목록(PENDING 만, 가입 최근 순 `approvalQueue`. [승인] → 승인 폼에서 역할·종료일 선택, [거절]. 탭 배지는 이 수), 전체 사용자 표(이름·이메일·부서·팀·역할·상태·종료일·관리). 전체 표는 기본으로 활성·비활성만 보이고(`adminUserList`), 제목 줄 오른쪽 체크박스 "삭제 포함"·"승인 거절 포함"(기본 해제, 탭을 옮겨도 유지, 새로고침하면 해제)으로 삭제·거절 행을 더한다. 제목의 인원 수는 지금 보이는 행 수. 거절된 사람의 재승인은 "승인 거절 포함" 을 켠 뒤 케밥 [다시 승인]. 삭제 행은 흐리게(`opacity-50`) 읽기 전용이다(역할 드롭다운·종료일 버튼·케밥 없음). 표는 내부 세로 스크롤 없이 페이지 스크롤로 보고(가로로 넓으면 표 상자만 가로 스크롤, `overflow-y-hidden`), 머리는 고정하지 않는다(가로 스크롤 상자 안에서는 페이지 기준 sticky 가 걸리지 않음). 관리 열을 뺀 모든 열에 `AppSortHeader` 정렬: 문자열 가나다순, 부서는 조직 순서, 팀은 부서 순서 다음 이름, 역할은 GUEST<MEMBER<ADMIN<SUPER_ADMIN, 상태는 활성<비활성<삭제<거절, 종료일은 날짜순, 빈 값은 방향과 무관하게 맨 뒤, 같으면 이름순(`#admin-sort` 블록의 `sortAdminUsers`, `test/admin-sort.test.js`). 정렬 상태는 탭을 옮겨도 유지되고 주소에는 넣지 않는다. 승인 대기 표는 정렬 없이 같은 머리 모양. `manageable` 행만 역할 드롭다운(`AppSelect`, 자기 역할 이하). 관리 열은 케밥(⋮) 버튼 하나(`AppMenu`)이고 메뉴에는 그 행에서 가능한 것만 나온다: [수정](`editable`, 이름·부서·팀, 관리 가능하면 역할·종료일), [비활성화]/[다시 승인]/[승인](`manageable`, 상태에 따라), 구분선 아래 빨간 [삭제](`manageable`, 확인창 "작성한 리뷰는 남습니다"). 할 수 있는 것이 없는 행에는 케밥을 그리지 않는다(`adminUserActions`). 승인 대기 표의 [승인]/[거절] 은 버튼 그대로. 승인·수정·사전 등록은 `ModalAlert` 와 같은 틀의 작은 폼 하나를 모드만 바꿔 쓴다. 부서·팀은 `AppCombobox`(옵션은 `apiAdminListOrg`, 팀 옵션은 고른 부서의 팀, 부서를 바꿔 팀이 그 부서에 없으면 팀을 비움, 목록에 없는 이름은 "새로 추가" 로 보내 서버가 만든다), GUEST 를 고르면 `<input type="date">` 종료일이 필수로 나온다. GUEST 종료일이 없으면 "종료일 미지정"(빨강), 7일 이내면 주황으로 표시.
-   - 부서·팀 관리: 부서 행(이름·`DEV` 배지·인원 수·↑↓·케밥[수정, 팀 추가, 삭제]) 아래에 팀 칩(이름·`DEV` 배지·인원 수·수정·삭제). 팀 칩의 `DEV` 는 개발로 판정되는 팀(자체 체크 또는 부서 승계)에 붙는다. 추가·수정은 `ModalAlert` 틀의 작은 폼(이름 + "개발 조직" 체크박스. 부서가 개발 조직이면 팀 폼의 체크박스는 체크된 채 비활성이고 "부서 설정을 따릅니다." 를 보이며 팀 저장값은 그대로 둔다), 삭제는 확인창. 소속 인원이 있으면 서버 메시지("소속 인원 N명을 먼저 …")를 알림으로 보인다. 변경이 성공하면 조직 목록·관리자 사용자 표·`allUsers`(`refreshAllUsers`)를 다시 받는다.
+   - 사용자 관리: [사전 계정 등록] 버튼, 승인 대기 목록(PENDING 만, 가입 최근 순 `approvalQueue`. [승인] → 승인 폼에서 역할·종료일 선택, [거절]. 탭 배지는 이 수), 전체 사용자 표(이름·이메일·부서·팀·역할·상태·종료일·관리). 두 표 모두 이름 왼쪽에 24px 원형 프로필 이미지(`thumbnailPhotoUrl`, `alt=""` 장식, `loading="lazy"`, `referrerpolicy="no-referrer"`, 이름과 `inline-flex` 한 줄이라 줄바꿈 없음, v3.1.0). Google 사진이 깨지면 `javascript.html` 의 전역 error 리스너가 `/avatar/fallback.svg` 로 바꾼다. 전체 표는 기본으로 활성·비활성만 보이고(`adminUserList`), 제목 줄 오른쪽 체크박스 "삭제 포함"·"승인 거절 포함"(기본 해제, 탭을 옮겨도 유지, 새로고침하면 해제)으로 삭제·거절 행을 더한다. 제목의 인원 수는 지금 보이는 행 수. 거절된 사람의 재승인은 "승인 거절 포함" 을 켠 뒤 케밥 [다시 승인]. 삭제 행은 흐리게(`opacity-50`) 읽기 전용이다(역할 드롭다운·종료일 버튼·케밥 없음). 표는 내부 세로 스크롤 없이 페이지 스크롤로 보고(가로로 넓으면 표 상자만 가로 스크롤, `overflow-y-hidden`), 머리는 고정하지 않는다(가로 스크롤 상자 안에서는 페이지 기준 sticky 가 걸리지 않음). 관리 열을 뺀 모든 열에 `AppSortHeader` 정렬: 문자열 가나다순, 부서는 조직 순서, 팀은 부서 순서 다음 이름, 역할은 GUEST<MEMBER<ADMIN<SUPER_ADMIN, 상태는 활성<비활성<삭제<거절, 종료일은 날짜순, 빈 값은 방향과 무관하게 맨 뒤, 같으면 이름순(`#admin-sort` 블록의 `sortAdminUsers`, `test/admin-sort.test.js`). 정렬 상태는 탭을 옮겨도 유지되고 주소에는 넣지 않는다. 승인 대기 표는 정렬 없이 같은 머리 모양. `manageable` 행만 역할 드롭다운(`AppSelect`, 자기 역할 이하). 관리 열은 케밥(⋮) 버튼 하나(`AppMenu`)이고 메뉴에는 그 행에서 가능한 것만 나온다: [수정](`editable`, 이름·부서·팀, 관리 가능하면 역할·종료일), [비활성화]/[다시 승인]/[승인](`manageable`, 상태에 따라), 구분선 아래 빨간 [삭제](`manageable`, 확인창 "작성한 리뷰는 남습니다"). 할 수 있는 것이 없는 행에는 케밥을 그리지 않는다(`adminUserActions`). 승인 대기 표의 [승인]/[거절] 은 버튼 그대로. 승인·수정·사전 등록은 `ModalAlert` 와 같은 틀의 작은 폼 하나를 모드만 바꿔 쓴다. 부서·팀은 `AppCombobox`(옵션은 `apiAdminListOrg`, 팀 옵션은 고른 부서의 팀, 부서를 바꿔 팀이 그 부서에 없으면 팀을 비움, 목록에 없는 이름은 "새로 추가" 로 보내 서버가 만든다), GUEST 를 고르면 `<input type="date">` 종료일이 필수로 나온다. GUEST 종료일이 없으면 "종료일 미지정"(빨강), 7일 이내면 주황으로 표시. 모바일(md 미만)에서는 두 표 대신 식당 리스트와 같은 카드 목록(v3.1.0, `md:hidden`/`hidden md:block`, 같은 computed 목록·핸들러): 1줄 프로필·이름·역할(드롭다운 또는 배지)·상태 배지, 오른쪽 위 케밥, 2줄 이메일(말줄임), 3줄 부서 · 팀·`DEV` 배지(`apiAdminListUsers` 의 `isDev`)·게스트 "종료 날짜"(버튼). 승인 대기 카드는 이름·로그인 수단, 이메일, [승인]·[거절]. 정렬은 카드 위 `AppSelect`(기본 순서 + 열마다 오름/내림, `adminUserSortChoice` 가 표와 같은 `adminUserSort` 를 읽고 씀). 390px 에서 가로 스크롤이 없도록 헤더 메뉴 버튼 간격은 md 미만에서 0(`md:space-x-2`).
+   - 부서·팀 관리: 부서 행(⋮⋮ 핸들·이름·`DEV` 배지·인원 수·케밥[수정, 팀 추가, 삭제]) 아래에 팀 세로 목록(행마다 ⋮⋮ 핸들·이름·`DEV` 배지·인원 수·수정·삭제, 팀이 없으면 "팀 없음"). 순서 변경(v3.1.0, 전에는 부서 ↑↓ 버튼·팀 가로 칩): 핸들은 `<button type="button" aria-label="<이름> 순서 변경" style="touch-action: none">`(`ph-dots-six-vertical`), 핸들에서만 끌기가 시작된다. 의존성 없이 pointer events(`setPointerCapture`, 4px 넘게 움직여야 끌기)라 마우스·터치가 같고, 놓일 자리는 행 위/아래 3px 주황 선(빈 부서의 팀 칸은 주황 테두리), 끄는 행은 흐리게. 놓으면 화면을 먼저 바꾸고 저장, 실패하면 원래 순서로 되돌리고 오류 알림. 팀을 다른 부서의 팀 목록(또는 "팀 없음" 칸·부서 머리)에 놓으면 부서 이동 확인창(policy 2.3). 키보드: 핸들에 포커스 후 ↑/↓ 로 한 칸(같은 저장 경로), 이동 후 포커스 유지. 팀이 부서의 처음/끝에서 ↑/↓ 하면 이웃 부서의 끝/처음으로 옮기며 확인창을 띄운다(케밥 "부서 이동" 항목 대신). 코드는 `javascript.html` 의 `startOrgDrag`·`moveOrgDrag`·`endOrgDrag`·`onOrgHandleKey`·`moveDeptTo`·`moveTeamTo`. 팀 칩의 `DEV` 는 개발로 판정되는 팀(자체 체크 또는 부서 승계)에 붙는다. 추가·수정은 `ModalAlert` 틀의 작은 폼(이름 + "개발 조직" 체크박스. 부서가 개발 조직이면 팀 폼의 체크박스는 체크된 채 비활성이고 "부서 설정을 따릅니다." 를 보이며 팀 저장값은 그대로 둔다), 삭제는 확인창. 소속 인원이 있으면 서버 메시지("소속 인원 N명을 먼저 …")를 알림으로 보인다. 변경이 성공하면 조직 목록·관리자 사용자 표·`allUsers`(`refreshAllUsers`)를 다시 받는다.
    - 기본 제외 인원 관리: 저장은 그대로 이메일 기준(`apiSaveExcludedEmails`, 추가·해제 즉시 저장 + 실패 시 롤백)이고 화면만 바꿨다. 이름 칩(`allUsers` 에서 이메일로 찾음, `title` 에 이메일, 동명이인은 이메일 앞부분 덧붙임, 목록에 없는 이메일은 흐린 칩) + x 버튼(`aria-label="<이름> 제외 해제"`), `AppCombobox`(`allowCreate=false`, 옵션 `{value: 이메일, label: 이름, sub: '부서 · 이메일'}`, 이름·부서·이메일 부분 일치, 고르면 바로 추가하고 입력을 비움). 레거시의 이메일 직접 입력과 해제 확인창은 없앴다.
    - 레거시 "관리자 이메일 설정"·"게스트 관리" 섹션과 그 상태·함수는 삭제했다. 데이터는 화면 진입 시(`currentTab === 'admin'`) `apiAdminListUsers`·`apiAdminListOrg` 로 불러온다.
 9. 명예의 전당: `hofUsers` 가 서버가 붙인 `name`·`department`·`thumbnailPhotoUrl` 을 우선 쓰고 `allUsers` 매칭은 폴백으로만 쓴다. 게스트 제외 필터를 없앴고, 이름을 알 수 없는 작성자만 빠진다. `inactive` 면 이름 옆에 작게 "(탈퇴)" (`ViewHallOfFame.html` 3곳).
@@ -315,9 +315,14 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 11. 프로필 사진: 템플릿은 고치지 않았다. 서버가 `profileUrl`·`thumbnailPhotoUrl` 을 항상 채우고(2.3), 깨진 Google 사진은 `javascript.html` 맨 앞의 전역 `error` 리스너가 처리한다.
 12. 공통 드롭다운 `web/AppSelect.html`(신규, `index.html` 의 `gas-shim` 다음·`javascript` 앞에 include 한 줄. 순서는 `AppSelect` → `AppMenu` → `AppCombobox` → `AppSortHeader` → `department-order` → `javascript`, `createApp(...).component('AppSelect', AppSelect)`, 템플릿에서는 `<app-select>`). API: `v-model`, `options`(`[{value,label,class?}]` 또는 문자열 배열, `class` 는 라벨 배지 색), `disabled`, `placeholder`, `align`(`left`|`center`), `size`(`sm`|`md`), `uniformWidth`(버튼 안에 모든 옵션 라벨을 한 grid 칸에 겹쳐 두고 고른 것만 보이게 해 버튼 폭을 가장 긴 옵션에 맞춤, 숨긴 라벨은 `invisible`·`aria-hidden`), `borderless`(테두리·배경 없이 배지+화살표만, hover `bg-gray-100`, 키보드 focus 는 `focus-visible` 주황 링). 관리자 표 역할 열은 `uniformWidth`·`borderless` 를 켜 행마다 폭·화살표 위치가 같다(폼의 역할 선택은 `w-full` 이라 그대로). 목록은 `<Teleport to="body">` + `position: fixed`(z-index 10001, 모달 10000 위)로 버튼 아래(공간이 모자라면 위)에 띄우고 좌우는 뷰포트 안으로 맞춘다. 스크롤·리사이즈·바깥 클릭·Tab·Esc 로 닫는다. 키: Enter/Space/↓/↑ 열기, ↑↓·Home·End 이동, Enter/Space 선택. 포커스는 버튼에 두고 `aria-activedescendant` 로 항목을 가리킨다. 적용: 관리자 설정 표의 역할 드롭다운(가운데 정렬)과 사용자 폼의 역할 선택. 앱의 네이티브 `<select>` 는 이 둘뿐이었다.
 13. 케밥 메뉴 `web/AppMenu.html`(신규, include 한 줄, `.component('AppMenu', AppMenu)`, 템플릿에서는 `<app-menu>`). props: `items`(`[{label, icon?, danger?, onSelect}]`), `label`(버튼 `aria-label`). 띄우기·닫기·키 처리는 `AppSelect.html` 의 `useAppPopup`·`appPopupPlace`·`appPopupKey` 를 같이 쓴다(복사 없음). 버튼 오른쪽 가장자리에 맞춰 왼쪽으로 펼친다(`align='right'`). `role="menu"`/`menuitem`, `danger` 항목 앞에 구분선. 목록 안 스크롤만 직접 맞추고(`scrollIntoView` 는 바깥 표까지 스크롤해 팝업을 닫으므로 쓰지 않음), 연 직후 200ms 안의 바깥 스크롤(반쯤 가려진 버튼을 누를 때 브라우저가 맞추는 스크롤)은 무시한다.
-14. 식당 리스트: 검색 및 필터는 항상 접힌 채 시작한다(레거시는 데스크톱에서 로딩 후 펼침). 바 전체가 `<h3><button aria-expanded aria-controls="list-filter-panel">` 이고, 접혀 있을 때 적용 중인 조건 수(`activeFilterCount`: 카테고리·태그·최소 별점·최대 가격·검색어·찜·내 리뷰·리뷰 대기)를 "N개 적용 중" 배지로 보인다. 결과 번호는 정렬·필터 결과 기준 전체 순번(`listRowNumber`), 범위는 `listRangeLabel` → `1–30 / 1,124개`(0개면 `0개`), 둘 다 `javascript.html` 맨 앞 `#list-range` 블록의 순수 함수. 데스크톱 표는 맨 앞 "No." 열(`grid-cols-[2.5rem_repeat(12,minmax(0,1fr))]`), 모바일 카드는 상호명 앞에 작게. 범위는 상단 페이지 바(데스크톱 왼쪽, 모바일 페이지 번호 아래). 필터 패널 안 "총 N개의 매장이 검색되었습니다" 는 레거시 그대로 둔다.
+14. 식당 리스트: 상호명 검색 입력은 카드 맨 위에 항상 보이고(v3.1.0, 전에는 접힘 영역 안), 그 아래 "필터" 바(전에는 "검색 및 필터")만 접었다 편다. 필터는 항상 접힌 채 시작한다(레거시는 데스크톱에서 로딩 후 펼침). 바 전체가 `<h3><button aria-expanded aria-controls="list-filter-panel">` 이고 검색 입력은 바 밖이라 클릭·타이핑이 토글과 겹치지 않는다. 접혀 있을 때 적용 중인 조건 수(`activeFilterCount`: 카테고리·태그·최소 별점·최대 가격·찜·내 리뷰·리뷰 대기. 검색어는 늘 보이므로 v3.1.0 부터 세지 않음)를 "N개 적용 중" 배지로 보인다. 결과 번호는 정렬·필터 결과 기준 전체 순번(`listRowNumber`, 데스크톱 표에만. 모바일 카드는 v3.1.0 부터 번호 없음), 범위는 `listRangeLabel` → `1–30 / 1,124개`(0개면 `0개`), 둘 다 `javascript.html` 맨 앞 `#list-range` 블록의 순수 함수. 데스크톱 표는 맨 앞 "No." 열(`grid-cols-[2.5rem_repeat(12,minmax(0,1fr))]`), 모바일 카드는 상호명 앞에 작게. 범위는 상단 페이지 바(데스크톱 왼쪽, 모바일 페이지 번호 아래). 필터 패널 안 "총 N개의 매장이 검색되었습니다" 는 레거시 그대로 둔다.
 15. 콤보박스 `web/AppCombobox.html`(신규, include 한 줄, `.component('AppCombobox', AppCombobox)`, 템플릿에서는 `<app-combobox>`). props: `v-model`, `options`(문자열 또는 `{value,label,sub}`), `placeholder`, `allowCreate`(기본 true), `maxlength`, `disabled`. `id`·`aria-label` 등은 입력에 붙는다. 열면 전체 목록, 입력하면 대소문자·공백 무시 부분 일치로 거르고, 같은 값이 없으면 맨 아래 주황 `"입력값" 새로 추가`(ph-plus). 고른(확정한) 값만 v-model 에 반영하고, 고르지 않고 벗어나면 원래 값으로 돌아간다. 빈 채로 Enter 또는 x 버튼이 지우기. 한글 조합 중 Enter 무시, Esc 는 목록만 닫고 모달로 전파하지 않는다. 띄우기는 `useAppPopup`·`appPopupPlace`·`appPopupKey`·`appPopupStyle` 공용(모달 위, 잘리지 않음). ARIA: `role=combobox`·`aria-expanded`·`aria-controls`·`aria-autocomplete=list`·`listbox`/`option`·`aria-activedescendant`. 거르기·Enter 판정은 순수 함수(`appComboRows`·`appComboEnter`)로 테스트한다.
 16. 정렬 토글 `web/AppSortHeader.html`(신규, include 한 줄, `.component('AppSortHeader', AppSortHeader)`, 템플릿에서는 `<app-sort-header>`). props: `v-model`(`{key, dir}`, `dir` 은 `desc`·`asc`·`null`), `sortKey`, `label`(슬롯으로 대체 가능). `<button>` 하나만 그리고 칸의 배치·hover 색은 부모가 정한다. 순환은 레거시 식당 리스트와 같다: 다른 열 → 내림, 다시 → 오름, 다시 → 기본. 아이콘 `ph-arrows-down-up`(회색, 비활성)·`ph-caret-down`·`ph-caret-up`. 표(`th`)에서는 부모가 `:aria-sort="appAriaSort(state, key)"` 를 단다. 식당 리스트 머리도 이 컴포넌트로 바꿨고, 기존 `sort {field, order}` 상태는 `listSort` 계산 속성으로 이어 붙여 정렬 드롭다운(`setSort`)·방향 버튼(`getSortIcon`)이 같은 순환 함수(`appNextSort`·`appSortIcon`)를 쓴다.
+17. 식당 모달 메뉴(v3.1.0): 보기 화면 메뉴 정보는 앞 3개만 보이고(대표 메뉴 먼저, 그다음 등록 순 — 기존 `sortedMenus` 순서), 나머지가 있으면 텍스트 버튼 `더보기 (+N)` → 펼친 뒤 `접기`(`<button type="button" aria-expanded>`, `text-xs text-orange-600 hover:underline`). 버튼 줄만 가운데 정렬(`mx-auto`)하고 텍스트 오른쪽에 작은 `ph-caret-down`(`aria-hidden`)을 두어, 펼치면 `rotate-180` 으로 위를 향한다. 3개 이하면 버튼 없음, 모달을 열 때마다 접힘. 개수 계산은 `javascript.html` 의 `#menu-preview` 블록 `menuPreview`(순수 함수, `test/menu-preview.test.js`). 수정 화면 메뉴 입력은 접지 않고 `n/15` 를 보이며, 15개면 [메뉴 추가] 비활성 + "메뉴는 최대 15개까지 등록할 수 있습니다.". 상한 숫자·문구는 `src/services/menu.js` 한 곳에 두고 `scripts/build.js` 가 index 조립 때 넣는다(`APP_VERSION` 과 같은 방식). 식당 리스트 툴팁 메뉴 줄은 원래부터 앞 3개만 한 줄로 보여(마우스 오버 전용이라 버튼 없음) 그대로 둔다.
+18. 명예의 전당 상위 3명(v3.1.0): md 이상은 2-1-3 시상대 배치에 바닥 정렬(`md:items-end`), 위쪽 여백으로 높이가 1위 > 2위 > 3위(`md:pt-16`·`md:pt-12`·기본). 2위(은)는 `slate` 테두리·배경·번호(`bg-slate-500`)로 대비를 올리고 3위(동) 번호는 `bg-orange-200 text-amber-800` 로 한 단계 연하게. 1위 색은 그대로. 모바일은 지금처럼 1-2-3 세로 나열.
+19. 오늘 뭐먹지? 원판(v3.1.0, `ViewWheel.html`): 캔버스에 회전 0 으로 그리고(devicePixelRatio 반영, 칸 색 주황-500·주황-100·흰 3색 반복 — 마지막 칸이 첫 칸과 같으면 바꿈, 경계마다 흰 못) 회전은 `#wheelDisc` 의 CSS `transform` 을 `spinWheel` 이 매 프레임 바꾼다(easeOutCubic 5.2초, 5~6바퀴 + 한 바퀴 안 균등 무작위). 핀은 HTML SVG 물방울(머리 중심 14,14 가 회전 축)이고, 칸 경계 못이 핀 끝을 밀었다 놓으면 감쇠 스프링으로 돌아온다(`wheelPinStep`, 강성 420·감쇠 9, 밀림 22°·범위 −12~30°, 1ms 소스텝이라 프레임레이트 무관). 멈춘 자리에서 못이 핀을 누르고 있으면 원판이 0.38초 되밀린다(`wheelRockBack`, 칸은 안 바뀜). 당첨은 최종 회전값으로 `wheelIndexAt`(포인터 = 위 1.5π) — 화면 포인터 칸과 같다. 라벨은 칸 방향 회전, 크기 `wheelFontSize`(15~9px, 너무 좁으면 생략), 말줄임. 가운데 허브는 장식(`aria-hidden`, 클릭으로 돌지 않음). 회전 시작은 원판 아래 [돌리기!](회전 중 비활성, `🥁 두구두구두구…`, 🥁 는 `aria-hidden`)와 결과 카드의 [다시 돌리기] 뿐. 결과는 핀이 안착하고 0.25초 뒤 원판 위에 카드만 겹쳐 뜬다(뒤 흐림 없음, 원판은 당첨 칸 강조·나머지 흐림. 카드: 식당명·카테고리·[상세 보기]·[다시 돌리기]·오른쪽 위 X `aria-label="결과 닫기"`, 포커스는 [상세 보기]. X·Esc 로 닫으면 [돌리기!] 가 다시 보이고 포커스). `prefers-reduced-motion` 이면 회전·핀·🥁 애니메이션 없이 바로 결과. 순수 함수는 `javascript.html` `#wheel` 블록(`test/wheel.test.js`).
+20. 헤더 메뉴 탭(v3.1.0, `web/LayoutHeader.html` `#gnbTabs`): md 미만은 한 줄 고정(탭 `shrink-0`·`whitespace-nowrap`, 간격 `space-x-1`)에 넘치면 가로 스크롤(`overflow-x-auto`, 스크롤바는 `stylesheet.html` `.no-scrollbar` 로 숨김, 터치 스와이프). 정렬은 `justify-content: safe center` — 들어가면 가운데, 넘치면 왼쪽부터(첫 탭이 잘리지 않음). 활성 탭은 `aria-current="page"` 이고 진입·탭 전환 때 `scrollIntoView({inline:'nearest'})` 로 보이게 한다. 오른쪽 페이드는 없음(끝 탭 글자가 잘려 보이는 것으로 충분). md 이상은 전과 같음
+21. 기타 화면 조정(v3.1.0): 관리자 설정 본문 폭 `max-w-5xl` → `max-w-7xl`(좌우 여백 `px-4`), 기본 제외 인원 설명 "'누구랑 먹지?' 메뉴에서 조 편성 시 …", 누구랑 먹지? "참여 인원 선택" 줄은 md 미만에서 안내 문구가 제목 위로(`flex-col-reverse`, md 이상은 한 줄 오른쪽), 식당 수정 화면 메뉴명 입력 `min-w-0`(모바일 가로 넘침 수정).
 
 ### 5.1 UI 규칙
 
@@ -384,6 +389,7 @@ CREATE TABLE IF NOT EXISTS teams (
   is_dev        INTEGER NOT NULL DEFAULT 0 CHECK (is_dev IN (0,1)),  -- 이 팀만 개발(부서가 개발이면 무관)
   UNIQUE (department_id, name)
 );
+-- 0002_team_sort_order.sql(v3.1.0): ALTER TABLE teams ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0 + 부서별 이름순으로 1부터 채움. 같은 부서 안 팀 순서.
 
 CREATE TABLE IF NOT EXISTS users (
   id               TEXT PRIMARY KEY,                 -- 게스트는 레거시 id, 그 외 randomUUID
@@ -394,7 +400,7 @@ CREATE TABLE IF NOT EXISTS users (
   status           TEXT NOT NULL DEFAULT 'PENDING'
                    CHECK (status IN ('PENDING','APPROVED','REJECTED','DISABLED','DELETED')),  -- DELETED = 소프트 삭제
   role             TEXT NOT NULL DEFAULT 'MEMBER' CHECK (role IN ('SUPER_ADMIN','ADMIN','MEMBER','GUEST')),
-  provider         TEXT CHECK (provider IN ('google','fake')),  -- 마지막 로그인 제공자
+  provider         TEXT CHECK (provider IN ('google','fake')),  -- 마지막 로그인 제공자('fake' 는 v3.1.0 이전 로컬 행 호환용으로 CHECK 에만 남음)
   provider_user_id TEXT,
   slack_id         TEXT,
   approved_by      TEXT REFERENCES users(id),
@@ -595,7 +601,7 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 
 정본은 [design-v3-cloudflare.md](./design-v3-cloudflare.md) 9장과 README "배포". 요약: PR 은 `ci.yml`(테스트·빌드·스모크), `main` 머지는 `deploy.yml`(CI → Pages 프로젝트·D1 확인 → `d1 migrations apply --remote` → 시크릿 → `pages deploy dist --branch=main` → `/healthz`). 시드는 로컬에서 `npm run seed -- --remote`(7장 규칙 그대로, 운영 중 `-f` 금지).
 
-### 9.1 환경변수 (`.dev.vars.example`, 운영은 GitHub environment `prod` → Pages 시크릿)
+### 9.1 환경변수 (`.env.example`, 운영은 GitHub environment `prod` → Pages 시크릿)
 
 | 키 | 예시 | 설명 |
 |---|---|---|
@@ -603,13 +609,12 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 | `APP_ORIGIN` | `https://lululala-lunchmate.pages.dev` | Origin 검사, OAuth redirect URI, 쿠키 Secure 판단 |
 | `APP_SECRET` | (32자 이상 랜덤) | OAuth state HMAC. 로컬에서도 필수 |
 | `SUPER_ADMIN_EMAILS` | `someone@example.com` | 쉼표 구분, 로그인 때 role `SUPER_ADMIN` |
-| `GOOGLE_CLIENT_ID` | | 비우면 Google 버튼 숨김 |
+| `GOOGLE_CLIENT_ID` | | 필수(로컬 포함). 로컬 리디렉션 URI `http://localhost:3300/auth/callback/google` |
 | `GOOGLE_CLIENT_SECRET` | | |
-| `OAUTH_FAKE_ENABLED` | `false` | 로컬 전용. 프로덕션이거나 `APP_ORIGIN` 이 localhost·127.0.0.1 이 아니면 `true` 일 때 거부 |
 | `DEPARTMENT_ORDER` | `임원,경영지원본부,사업개발본부` | 시드 실행 셸 환경변수 전용: 처음 만들어지는 부서의 `sort_order` 를 이 순서로(공백 무시), 나머지는 가나다순. 실행 중 순서는 DB `sort_order` 만 쓴다 |
 | `DEV_ORGS` | `솔루션개발본부` | 시드 실행 셸 환경변수 전용: "개발 조직" 플래그 초기값. 쉼표 구분, `부서` 또는 `부서/팀`. 실행 중에는 부서·팀 관리 체크박스로 바꾼다 |
 
-로컬 개발: `cp .dev.vars.example .dev.vars` → `npm run dev`(`http://localhost:8788`). 테스트는 `npm test`.
+로컬 개발: `cp .env.example .env` → 값 채우기 → `npm run dev`(빌드 → 로컬 D1 마이그레이션 → `wrangler pages dev --port 3300`, 실행 폴더의 `.env` 자동 로드. `--env-file` 은 pages dev 에서 무시됨) → `http://localhost:3300`. 테스트는 `npm test`.
 
 ---
 

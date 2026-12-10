@@ -12,7 +12,7 @@ const DAY = 24 * 60 * 60 * 1000;
 test('completeLogin UPSERT: new, existing, DELETED, pre-registered name, SUPER_ADMIN (new and existing)', async () => {
   const raw = makeDb();
   const db = d1(raw);
-  const env = loadEnv({ APP_SECRET: 's', SUPER_ADMIN_EMAILS: 'boss@example.com,late@example.com' });
+  const env = loadEnv({ APP_SECRET: 's', GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret', SUPER_ADMIN_EMAILS: 'boss@example.com,late@example.com' });
   const login = (email, name = 'G Name') => completeLogin(db, env, { provider: 'google', providerUserId: `sub-${email}`, email, name });
 
   const fresh = await login('new@example.com');

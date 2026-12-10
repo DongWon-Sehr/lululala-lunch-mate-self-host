@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { ok } from './util.js';
 
+/** Per-restaurant menu cap: each kept menu is one batch statement and D1 allows 50 queries per call (design-v3 15). */
+export const MAX_MENUS_PER_RESTAURANT = 15;
+export const MENU_LIMIT_MESSAGE = `메뉴는 최대 ${MAX_MENUS_PER_RESTAURANT}개까지 등록할 수 있습니다.`;
+
 export async function apiGetAllMenus({ db }) {
   const menus = (await db.prepare('SELECT id, restaurant_id, name, price, is_signature FROM menu WHERE enabled = 1 ORDER BY rowid').all()).results.map((m) => ({ ...m, is_signature: m.is_signature === 1 }));
   return ok(menus, null);
@@ -30,11 +34,15 @@ export function calculateAveragePrice(menus) {
 /**
  * Overwrite strategy (policy 3.2): reuse rows in rowid order, soft-delete leftovers, insert the rest.
  * Reads the current menu ids, then returns { statements, price }: the caller runs the statements in its batch (design-v3 6.4 #11).
+ * Returns { error } instead when the save would grow the menu count past MAX_MENUS_PER_RESTAURANT
+ * (a restaurant already over the cap may still save as long as the count does not grow).
  * New menus go in as one json_each INSERT so a long menu list stays within D1's 50-queries-per-call limit.
  */
 export async function updateMenus(db, restaurantId, menuForms, userEmail, now) {
-  const rows = (await db.prepare('SELECT id FROM menu WHERE restaurant_id = ? ORDER BY rowid').bind(restaurantId).all()).results;
+  const rows = (await db.prepare('SELECT id, enabled FROM menu WHERE restaurant_id = ? ORDER BY rowid').bind(restaurantId).all()).results;
   const valid = (menuForms || []).filter((m) => m.name && String(m.name).trim() !== '');
+  const current = rows.filter((r) => r.enabled === 1).length;
+  if (valid.length > MAX_MENUS_PER_RESTAURANT && valid.length > current) return { error: MENU_LIMIT_MESSAGE };
   const row = (m) => [String(m.name), validPrice(m.price), m.is_signature === true ? 1 : 0];
   const statements = rows.map((r, i) =>
     valid[i]

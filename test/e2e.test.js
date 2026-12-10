@@ -8,7 +8,7 @@ import { VIEW_PATHS } from '../src/app.js';
 import { assembleIndex, build } from '../scripts/build.js';
 import { addUser, startApp } from './helpers.js';
 
-test('E2E: unauthenticated → /login, fake login → assembled index → RPC round trip', async (t) => {
+test('E2E: unauthenticated → /login, Google login (test adapter) → assembled index → RPC round trip', async (t) => {
   const app = await startApp();
   t.after(app.close);
   addUser(app.db, { email: 'member@example.com' });

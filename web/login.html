@@ -19,8 +19,6 @@
       .btn-google:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }
       .btn-google svg { width: 20px; height: 20px; flex-shrink: 0; }
       .hint { display: block; font-size: .8rem; color: #6b7280; margin-top: .25rem; text-align: center; }
-      input { width: 100%; box-sizing: border-box; padding: .6rem; margin-bottom: .5rem; border: 1px solid #e5e7eb; border-radius: .25rem; font-size: 1rem; }
-      input:focus { outline: none; border-color: #f97316; }
     </style>
   </head>
   <body>
@@ -41,13 +39,6 @@
         </a>
       </div>
       <!--/google-->
-      <!--fake-->
-      <form class="row" method="get" action="/auth/fake">
-        <input type="email" name="email" placeholder="you@example.com" required aria-label="이메일" />
-        <button class="btn" type="submit">개발용 로그인(Fake)</button>
-        <span class="hint">로컬 개발 전용 (이메일 입력)</span>
-      </form>
-      <!--/fake-->
       <a class="hint" href="/privacy">개인정보 처리방침</a>
     </main>
   </body>

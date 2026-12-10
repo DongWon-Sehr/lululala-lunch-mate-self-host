@@ -1,6 +1,6 @@
 <div
   v-show="currentTab === 'admin'"
-  class="max-w-5xl mx-auto p-4 md:p-8 min-h-screen"
+  class="max-w-7xl mx-auto px-4 py-4 md:py-8 min-h-screen"
 >
   <!-- Admin settings (self-host): rendered for ADMIN+ only; the server refuses these RPCs for everyone else -->
   <div v-if="currentUser?.isAdmin" class="space-y-6 animate-fade-in-up relative">
@@ -50,7 +50,22 @@
       <p class="text-sm text-gray-500 mb-4">가입 신청을 승인하고, 사용자의 역할·상태·정보를 관리합니다. 사전 등록한 이메일은 첫 로그인 때 승인 대기 없이 들어옵니다.</p>
 
       <h3 class="text-sm font-bold text-gray-700 mb-2">승인 대기 ({{ pendingAdminUsers.length }})</h3>
-      <div v-if="pendingAdminUsers.length > 0" class="overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl mb-6">
+      <!-- md 이상은 표, 미만은 카드(식당 리스트와 같은 나눔). 둘 다 같은 목록·핸들러. -->
+      <div v-if="pendingAdminUsers.length > 0" class="md:hidden grid grid-cols-1 gap-4 mb-6">
+        <div v-for="user in pendingAdminUsers" :key="user.id" class="bg-white p-4 rounded-lg border border-gray-100 shadow-sm flex flex-col gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <img :src="user.thumbnailPhotoUrl" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full object-cover shrink-0 bg-gray-200" />
+            <span class="font-bold text-gray-800 truncate">{{ user.name }}</span>
+            <span class="text-xs text-gray-400 shrink-0">{{ user.provider }}</span>
+          </div>
+          <div class="text-xs text-gray-500 truncate" :title="user.email">{{ user.email }}</div>
+          <div v-if="user.manageable" class="flex justify-end gap-4 text-sm">
+            <button @click="openUserForm('approve', user)" class="text-orange-600 font-bold hover:underline whitespace-nowrap">승인</button>
+            <button @click="setAdminUserStatus(user, 'REJECTED')" class="text-red-500 hover:text-red-700 hover:underline whitespace-nowrap">거절</button>
+          </div>
+        </div>
+      </div>
+      <div v-if="pendingAdminUsers.length > 0" class="hidden md:block overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl mb-6">
         <table class="w-full text-sm text-center">
           <thead class="text-xs text-gray-700 bg-gray-50 uppercase border-b border-gray-100">
             <tr>
@@ -63,7 +78,7 @@
           <tbody>
             <tr v-for="user in pendingAdminUsers" :key="user.id" class="border-b last:border-0 border-gray-100">
               <td class="align-middle px-4 py-3 font-medium whitespace-nowrap">
-                {{ user.name }}
+                <span class="inline-flex items-center gap-2"><img :src="user.thumbnailPhotoUrl" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-6 h-6 rounded-full object-cover shrink-0 bg-gray-200" />{{ user.name }}</span>
               </td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.email }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.provider }}</td>
@@ -95,7 +110,47 @@
         </div>
       </div>
       <!-- No inner vertical scroll: the page scrolls. The header is not sticky (inside a horizontal scroller it could not stick to the page). -->
-      <div v-if="listedAdminUsers.length > 0" class="overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl">
+      <!-- 모바일 카드: 표 머리가 없으니 정렬은 셀렉트로(같은 adminUserSort). 삭제 행은 표와 같이 흐리게·읽기 전용. -->
+      <div v-if="listedAdminUsers.length > 0" class="md:hidden">
+        <div class="flex justify-end mb-2">
+          <app-select v-model="adminUserSortChoice" :options="adminSortOptions" align="right" size="sm" aria-label="정렬 기준"></app-select>
+        </div>
+        <div class="grid grid-cols-1 gap-4">
+          <div v-for="user in sortedAdminUsers" :key="user.id" :class="['bg-white p-4 rounded-lg border border-gray-100 shadow-sm relative flex flex-col gap-2', user.status === 'DELETED' ? 'opacity-50' : '']">
+            <div class="flex items-center gap-2 min-w-0 pr-8">
+              <img :src="user.thumbnailPhotoUrl" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full object-cover shrink-0 bg-gray-200" />
+              <span class="font-bold text-gray-800 truncate">{{ user.name }}</span>
+              <app-select
+                v-if="user.manageable && user.status === 'APPROVED'"
+                class="shrink-0"
+                :model-value="user.role"
+                @update:model-value="changeAdminUserRole(user, $event)"
+                :options="roleOptions"
+                size="sm"
+                borderless
+                :aria-label="user.name + ' 역할'"
+              ></app-select>
+              <span v-else-if="USER_ROLE_BADGES[user.role]" :class="['text-[10px] px-2 py-0.5 whitespace-nowrap shrink-0', USER_ROLE_BADGES[user.role].class]">{{ USER_ROLE_BADGES[user.role].label }}</span>
+              <span v-if="USER_STATUS_BADGES[user.status]" :class="['text-[10px] px-2 py-0.5 whitespace-nowrap shrink-0', USER_STATUS_BADGES[user.status].class]">{{ USER_STATUS_BADGES[user.status].label }}</span>
+            </div>
+            <div class="absolute top-3 right-2">
+              <app-menu v-if="adminUserActions(user).length" :items="adminUserMenu(user)" :label="user.name + ' 관리'"></app-menu>
+            </div>
+            <div class="text-xs text-gray-500 truncate" :title="user.email">{{ user.email }}</div>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+              <span class="inline-flex items-center gap-1 min-w-0">
+                <span class="truncate">{{ user.dept || 'Not Assigned' }}<template v-if="user.team"> · {{ user.team }}</template></span>
+                <span v-if="user.isDev" :class="['text-[10px] px-1.5 py-0.5 shrink-0', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span>
+              </span>
+              <template v-if="user.role === 'GUEST' && user.status !== 'DELETED'">
+                <button v-if="user.manageable && user.status === 'APPROVED'" @click="openUserForm('edit', user)" title="종료일 지정·변경" :class="['whitespace-nowrap hover:underline', guestExpiryClass(user)]">종료 {{ user.expires_on || '미지정' }}</button>
+                <span v-else :class="['whitespace-nowrap', guestExpiryClass(user)]">종료 {{ user.expires_on || '미지정' }}</span>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div v-if="listedAdminUsers.length > 0" class="hidden md:block overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl">
         <table class="w-full text-sm text-center">
           <thead class="text-xs text-gray-700 bg-gray-50 uppercase border-b border-gray-100">
             <tr>
@@ -112,7 +167,7 @@
           <tbody>
             <!-- 삭제 행: 흐리게, 읽기 전용(역할 드롭다운·종료일 버튼·케밥 없음 — the server marks it not manageable/editable) -->
             <tr v-for="user in sortedAdminUsers" :key="user.id" :class="['border-b last:border-0 border-gray-100', user.status === 'DELETED' ? 'opacity-50' : '']">
-              <td class="align-middle px-4 py-3 font-medium whitespace-nowrap">{{ user.name }}</td>
+              <td class="align-middle px-4 py-3 font-medium whitespace-nowrap"><span class="inline-flex items-center gap-2"><img :src="user.thumbnailPhotoUrl" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-6 h-6 rounded-full object-cover shrink-0 bg-gray-200" />{{ user.name }}</span></td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.email }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.dept || 'Not Assigned' }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.team || '' }}</td>
@@ -161,28 +216,38 @@
           <i class="ph-bold ph-plus"></i> 부서 추가
         </button>
       </div>
-      <p class="text-sm text-gray-500 mb-4">순서는 누구랑 먹지? 의 부서 순서입니다. 소속 인원이 있는 부서·팀은 삭제할 수 없습니다.</p>
+      <p class="text-sm text-gray-500 mb-4">순서는 누구랑 먹지? 의 부서·팀 순서입니다. 왼쪽 <i class="ph-bold ph-dots-six-vertical" aria-hidden="true"></i> 를 끌거나 누른 뒤 ↑↓ 키로 옮깁니다. 팀은 다른 부서로 끌어 옮길 수 있습니다. 소속 인원이 있는 부서·팀은 삭제할 수 없습니다.</p>
       <ul v-if="orgList.length > 0" class="divide-y divide-gray-100 border border-gray-100 rounded-xl">
-        <li v-for="(dept, i) in orgList" :key="dept.id" class="px-4 py-3">
+        <li v-for="dept in orgList" :key="dept.id" :data-dept-row="dept.id" :class="['pl-2 pr-4 py-3', orgDropLine('dept', orgList, dept), isOrgDragging('dept', dept.id) ? 'opacity-50 bg-orange-50' : '']">
           <div class="flex items-center gap-2">
+            <button type="button" :data-org-handle="'dept-' + dept.id" :aria-label="dept.name + ' 순서 변경'" title="끌어서 순서 변경 (↑↓ 키)"
+                @pointerdown="startOrgDrag($event, 'dept', dept.id)" @pointermove="moveOrgDrag" @pointerup="endOrgDrag" @pointercancel="cancelOrgDrag" @keydown="onOrgHandleKey($event, 'dept', dept.id)"
+                class="w-8 h-10 shrink-0 rounded-lg inline-flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400" style="touch-action: none"><i class="ph-bold ph-dots-six-vertical"></i></button>
             <span class="font-bold text-gray-800 truncate" :title="dept.name">{{ dept.name }}</span>
             <span v-if="dept.is_dev" :class="['text-[10px] px-1.5 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span>
             <span class="text-xs text-gray-400 whitespace-nowrap">{{ dept.member_count }}명</span>
             <div class="ml-auto flex items-center">
-              <button type="button" @click="moveDepartment(dept, 'up')" :disabled="i === 0" :aria-label="dept.name + ' 위로'" title="위로"
-                class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent"><i class="ph ph-arrow-up"></i></button>
-              <button type="button" @click="moveDepartment(dept, 'down')" :disabled="i === orgList.length - 1" :aria-label="dept.name + ' 아래로'" title="아래로"
-                class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent"><i class="ph ph-arrow-down"></i></button>
               <app-menu :items="deptMenu(dept)" :label="dept.name + ' 관리'"></app-menu>
             </div>
           </div>
-          <div v-if="dept.teams.length" class="flex flex-wrap gap-2 mt-2">
-            <span v-for="team in dept.teams" :key="team.id" class="px-2 py-1 rounded-lg text-xs flex items-center gap-1 border shadow-sm whitespace-nowrap bg-orange-50 text-orange-700 border-orange-100">
-              {{ team.name }}<span v-if="dept.is_dev || team.is_dev" :class="['text-[9px] px-1 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span><span class="text-[10px] text-gray-400">{{ team.member_count }}명</span>
-              <button type="button" @click="openOrgForm('team', team, dept)" :aria-label="team.name + ' 팀 수정'" class="ml-1 hover:text-gray-900"><i class="ph-bold ph-pencil-simple"></i></button>
-              <button type="button" @click="deleteTeam(team)" :aria-label="team.name + ' 팀 삭제'" class="hover:text-red-700"><i class="ph-bold ph-x"></i></button>
-            </span>
-          </div>
+          <!-- 팀: 세로 목록. 다른 부서 팀으로 끌어 놓으면 부서 이동(확인창). 팀이 없는 부서도 빈 칸에 놓을 수 있다. -->
+          <ul :data-team-list="dept.id" :class="['ml-8 mt-1 rounded-lg', orgEmptyDrop(dept) ? 'ring-2 ring-orange-400 bg-orange-50' : '']">
+            <li v-for="team in dept.teams" :key="team.id" :data-team-row="team.id" :class="['flex items-center gap-2 rounded-lg', orgDropLine('team', dept.teams, team, dept.id), isOrgDragging('team', team.id) ? 'opacity-50 bg-orange-50' : '']">
+              <button type="button" :data-org-handle="'team-' + team.id" :aria-label="team.name + ' 팀' + ' 순서 변경'" title="끌어서 순서 변경 (↑↓ 키)"
+                @pointerdown="startOrgDrag($event, 'team', team.id)" @pointermove="moveOrgDrag" @pointerup="endOrgDrag" @pointercancel="cancelOrgDrag" @keydown="onOrgHandleKey($event, 'team', team.id)"
+                class="w-8 h-10 shrink-0 rounded-lg inline-flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400" style="touch-action: none"><i class="ph-bold ph-dots-six-vertical"></i></button>
+              <span class="text-sm text-gray-700 truncate" :title="team.name">{{ team.name }}</span>
+              <span v-if="dept.is_dev || team.is_dev" :class="['text-[9px] px-1 py-0.5', ORG_BADGES.DEV.class]" title="개발 조직">{{ ORG_BADGES.DEV.label }}</span>
+              <span class="text-xs text-gray-400 whitespace-nowrap">{{ team.member_count }}명</span>
+              <div class="ml-auto flex items-center">
+                <button type="button" @click="openOrgForm('team', team, dept)" :aria-label="team.name + ' 팀 수정'" title="수정"
+                  class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-gray-800 hover:bg-gray-100"><i class="ph-bold ph-pencil-simple"></i></button>
+                <button type="button" @click="deleteTeam(team)" :aria-label="team.name + ' 팀 삭제'" title="삭제"
+                  class="w-10 h-10 rounded-full inline-flex items-center justify-center text-gray-500 hover:text-red-700 hover:bg-red-50"><i class="ph-bold ph-x"></i></button>
+              </div>
+            </li>
+            <li v-if="!dept.teams.length" class="text-xs text-gray-400 py-2 pl-2">팀 없음</li>
+          </ul>
         </li>
       </ul>
       <div v-else class="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-lg border border-dashed border-gray-200">
@@ -193,7 +258,7 @@
     <!-- Default excluded members management -->
     <div v-show="adminTab === 'excluded'" id="admin-panel-excluded" role="tabpanel" aria-labelledby="admin-tab-excluded" class="bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
       <h2 class="text-xl font-bold text-gray-800 mb-2">기본 제외 인원 관리</h2>
-      <p class="text-sm text-gray-500 mb-4">조 편성 시 기본적으로 체크가 해제되어 있을 구성원을 고릅니다. 추가·해제는 바로 저장됩니다.</p>
+      <p class="text-sm text-gray-500 mb-4">'누구랑 먹지?' 메뉴에서 조 편성 시 기본적으로 체크가 해제되어 있을 구성원을 고릅니다. 추가·해제는 바로 저장됩니다.</p>
 
       <div class="mb-4">
         <label for="excluded-picker" class="block text-xs font-bold text-gray-700 mb-1">구성원 추가</label>

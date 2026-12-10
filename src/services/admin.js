@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { photoUrlOf } from '../avatar.js';
 import { nowIso } from '../db.js';
 import { hasRole, isDateString, revokeAllUserSessions, todayKst } from '../auth/session.js';
 import { ORG_COLUMNS, ORG_JOIN, joinDept, orgWrites, resolveOrg } from './org.js';
@@ -53,11 +54,13 @@ const toAdminUser = (ctx, u) => ({
   id: u.id,
   email: u.email,
   name: u.name,
+  thumbnailPhotoUrl: photoUrlOf(u),
   department: joinDept(u),
   department_id: u.department_id,
   team_id: u.team_id,
   dept: u.dept_name ?? null,
   team: u.team_name ?? null,
+  isDev: u.is_dev === 1, // 모바일 카드의 DEV 배지
   status: u.status,
   role: u.role,
   provider: u.provider,

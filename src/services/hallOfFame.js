@@ -50,7 +50,7 @@ export async function apiGetHallOfFame({ db }) {
     reviewCount: c.reviewCount,
     likeCount: c.likeCount,
     avgRateGiven: c.reviewCount > 0 ? c.ratingSum / c.reviewCount : null,
-    score: c.restaurantCount * 10 + c.reviewCount * 5 + c.menuCount * 2 + c.likeCount * 0.5,
+    score: c.restaurantCount * 10 + c.reviewCount * 5 + c.menuCount + c.likeCount * 0.5,
   }));
   users.sort(
     (a, b) =>

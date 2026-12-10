@@ -77,7 +77,9 @@ function ensureDepartment(db, name) {
 function ensureTeam(db, departmentId, name) {
   const found = db.prepare('SELECT id FROM teams WHERE department_id = ? AND name = ?').get(departmentId, name);
   if (found) return found.id;
-  return Number(db.prepare('INSERT INTO teams (department_id, name) VALUES (?, ?)').run(departmentId, name).lastInsertRowid);
+  // New teams go last in their department (teams.sort_order, migration 0002).
+  const next = db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM teams WHERE department_id = ?').get(departmentId).n;
+  return Number(db.prepare('INSERT INTO teams (department_id, name, sort_order) VALUES (?, ?, ?)').run(departmentId, name, next).lastInsertRowid);
 }
 
 const findFile = (files, suffix) => files.find((f) => f.endsWith(suffix));
@@ -124,6 +126,10 @@ export function seed(db, seedDir, departmentOrder = [], { force = false, devOrgs
       const setOrder = db.prepare('UPDATE departments SET sort_order = ? WHERE name = ?');
       [...names, ...rest].forEach((n, i) => setOrder.run(i + 1, n));
     }
+    // New teams in 가나다순 per department (the order the screen used before teams.sort_order); users below reuse them.
+    [...members, ...guests].map((x) => x.org).filter((o) => o.department && o.team)
+      .sort((a, b) => a.team.localeCompare(b.team, 'ko'))
+      .forEach((o) => ensureTeam(db, ensureDepartment(db, o.department), o.team));
     const orgIds = ({ department, team }) => {
       if (!department) return { department_id: null, team_id: null };
       const department_id = ensureDepartment(db, department);

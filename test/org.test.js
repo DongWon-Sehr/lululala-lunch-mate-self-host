@@ -48,11 +48,24 @@ test('rename shows up in the joined string of apiGetAllUsers; move swaps order',
   await call('admin', 'apiAdminSaveDepartment', { id: b.id, name: '다' });
   await call('admin', 'apiAdminSaveTeam', { id: team.id, name: '팀2' });
   assert.equal((await dept()).department, '다/팀2');
-  assert.ok((await call('admin', 'apiAdminMoveDepartment', b.id, 'up')).success);
+  assert.ok((await call('admin', 'apiAdminReorderDepartments', [b.id, a.id])).success);
   assert.deepEqual((await call('admin', 'apiAdminListOrg')).data.map((d) => d.name), ['다', '가']);
   assert.equal((await dept()).deptOrder, 1);
-  assert.equal((await call('admin', 'apiAdminMoveDepartment', b.id, 'up')).message, '더 옮길 수 없습니다.');
-  assert.equal((await call('admin', 'apiAdminMoveDepartment', a.id, 'down')).message, '더 옮길 수 없습니다.');
+});
+
+test('reorder departments: only the exact current id set is accepted; refusals leave the DB unchanged', async (t) => {
+  const { app, call } = await setup(t);
+  const ids = [];
+  for (const name of ['가', '나', '다']) ids.push((await call('admin', 'apiAdminSaveDepartment', { name })).data.id);
+  const order = () => app.db.prepare('SELECT id FROM departments ORDER BY sort_order, id').all().map((d) => d.id);
+  const [a, b, c] = ids;
+  for (const bad of [[a, b], [a, b, b], [a, b, c, 999], [a, b, 999], 'x', null]) {
+    assert.equal((await call('admin', 'apiAdminReorderDepartments', bad)).message, '부서 목록이 바뀌었습니다. 새로고침 후 다시 시도하세요.', JSON.stringify(bad));
+  }
+  assert.equal((await call('member', 'apiAdminReorderDepartments', [c, b, a])).success, false);
+  assert.deepEqual(order(), [a, b, c]);
+  assert.ok((await call('admin', 'apiAdminReorderDepartments', [c, a, b])).success);
+  assert.deepEqual(order(), [c, a, b]);
 });
 
 test('delete refused while members belong; empty teams go with their department; soft-deleted users do not block', async (t) => {
@@ -95,11 +108,13 @@ test('개발 조직: user isDev = department.is_dev OR team.is_dev; save RPCs ta
     'dept-only': true, 'dept-noteam': true, 'team-only': true, both: true,
     neither: false, 'plain-noteam': false, guest: false, member: false, admin: false,
   });
+  const adminIsDev = Object.fromEntries((await call('admin', 'apiAdminListUsers')).data.map((u) => [u.email.split('@')[0], u.isDev]));
+  assert.deepEqual(adminIsDev, isDev);
 
   const list = (await call('admin', 'apiAdminListOrg')).data;
   assert.deepEqual(list.map((d) => [d.name, d.is_dev, d.teams.map((x) => [x.name, x.is_dev])]), [
-    ['개발', true, [['앱', false], ['웹', true]]],
-    ['사업', false, [['영업', false], ['플랫폼', true]]],
+    ['개발', true, [['웹', true], ['앱', false]]], // teams in creation order (teams.sort_order)
+    ['사업', false, [['플랫폼', true], ['영업', false]]],
   ]);
   for (const bad of ['1', 1, 'true', null]) {
     assert.equal((await call('admin', 'apiAdminSaveDepartment', { id: plain.id, name: '사업', is_dev: bad })).message, '개발 조직 값이 올바르지 않습니다.');
@@ -114,4 +129,57 @@ test('개발 조직: user isDev = department.is_dev OR team.is_dev; save RPCs ta
   assert.equal(after.find((d) => d.id === devDept.id).is_dev, true);
   assert.equal(after.find((d) => d.id === plain.id).teams.find((x) => x.id === devTeam.id).is_dev, false);
   assert.equal(app.db.prepare('SELECT is_dev FROM departments WHERE id = ?').get(plain.id).is_dev, 0);
+});
+
+test('reorder teams inside a department and move a team (members follow); refusals leave the DB unchanged', async (t) => {
+  const { app, call, member } = await setup(t);
+  const a = (await call('admin', 'apiAdminSaveDepartment', { name: '가' })).data;
+  const b = (await call('admin', 'apiAdminSaveDepartment', { name: '나' })).data;
+  const team = async (d, name) => (await call('admin', 'apiAdminSaveTeam', { department_id: d.id, name })).data.id;
+  const [a1, a2, a3] = [await team(a, '하'), await team(a, '나'), await team(a, '같은')];
+  const [b1] = [await team(b, '같은')];
+  await call('admin', 'apiAdminUpdateUser', member.id, { name: 'm', department_id: a.id, team_id: a2 });
+  const snapshot = () => JSON.stringify([app.db.prepare('SELECT id, department_id, sort_order FROM teams ORDER BY id').all(), app.db.prepare('SELECT department_id, team_id FROM users ORDER BY id').all()]);
+  const teamsOf = async () => (await call('admin', 'apiAdminListOrg')).data.map((d) => [d.name, d.teams.map((x) => x.id)]);
+  assert.deepEqual(await teamsOf(), [['가', [a1, a2, a3]], ['나', [b1]]]); // new teams go last
+
+  assert.ok((await call('admin', 'apiAdminReorderTeams', [{ department_id: a.id, team_ids: [a3, a1, a2] }])).success);
+  assert.deepEqual(await teamsOf(), [['가', [a3, a1, a2]], ['나', [b1]]]);
+
+  const before = snapshot();
+  const STALE = '팀 목록이 바뀌었습니다. 새로고침 후 다시 시도하세요.';
+  for (const bad of [
+    [{ department_id: a.id, team_ids: [a3, a1] }], // missing
+    [{ department_id: a.id, team_ids: [a3, a1, a2, a2] }], // duplicate
+    [{ department_id: a.id, team_ids: [a3, a1, a2, 999] }], // unknown
+    [{ department_id: a.id, team_ids: [a3, a1, a2, b1] }], // team of a department not in the call
+    [{ department_id: a.id, team_ids: [a3] }, { department_id: b.id, team_ids: [b1, a1, a2] }], // two teams moved
+    [{ department_id: a.id, team_ids: [a3, a1, a2] }, { department_id: a.id, team_ids: [] }], // same department twice
+    [{ department_id: 999, team_ids: [] }],
+    'x', [],
+  ]) assert.equal((await call('admin', 'apiAdminReorderTeams', bad)).message, STALE, JSON.stringify(bad));
+  // Name clash in the target department: clear refusal.
+  assert.equal((await call('admin', 'apiAdminReorderTeams', [{ department_id: a.id, team_ids: [a1, a2] }, { department_id: b.id, team_ids: [b1, a3] }])).message,
+    '옮길 부서에 같은 이름의 팀(같은)이 있습니다.');
+  assert.equal((await call('member', 'apiAdminReorderTeams', [{ department_id: a.id, team_ids: [a1, a2, a3] }])).success, false);
+  assert.equal(snapshot(), before);
+
+  // Move 나(a2, has the member) to department 나 at the front: the member's department follows in the same batch.
+  assert.ok((await call('admin', 'apiAdminReorderTeams', [{ department_id: a.id, team_ids: [a3, a1] }, { department_id: b.id, team_ids: [a2, b1] }])).success);
+  assert.deepEqual(await teamsOf(), [['가', [a3, a1]], ['나', [a2, b1]]]);
+  assert.deepEqual({ ...app.db.prepare('SELECT department_id, team_id FROM users WHERE id = ?').get(member.id) }, { department_id: b.id, team_id: a2 });
+  assert.equal((await call('admin', 'apiGetAllUsers')).data.find((u) => u.email === 'member@example.com').department, '나/나');
+});
+
+test('migration 0002 numbers existing teams per department in the old screen order (name)', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const fs = await import('node:fs');
+  const sql = (f) => fs.readFileSync(new URL(`../migrations/${f}`, import.meta.url), 'utf8');
+  const db = new DatabaseSync(':memory:');
+  db.exec(sql('0001_init.sql'));
+  db.exec("INSERT INTO departments (id, name, sort_order) VALUES (1, '가', 1), (2, '나', 2)");
+  db.exec("INSERT INTO teams (id, department_id, name) VALUES (1, 1, '다'), (2, 1, '가'), (3, 2, 'B'), (4, 1, '나'), (5, 2, 'A')");
+  db.exec(sql('0002_team_sort_order.sql'));
+  assert.deepEqual(db.prepare('SELECT department_id AS d, name, sort_order AS o FROM teams ORDER BY department_id, sort_order').all().map((r) => [r.d, r.name, r.o]),
+    [[1, '가', 1], [1, '나', 2], [1, '다', 3], [2, 'A', 1], [2, 'B', 2]]);
 });

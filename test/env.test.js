@@ -9,7 +9,6 @@ const prod = {
   SUPER_ADMIN_EMAILS: 'boss@example.com',
   GOOGLE_CLIENT_ID: 'id',
   GOOGLE_CLIENT_SECRET: 'secret',
-  OAUTH_FAKE_ENABLED: 'false',
 };
 
 test('valid production env loads', () => {
@@ -19,7 +18,6 @@ test('valid production env loads', () => {
 });
 
 for (const [label, patch, re] of [
-  ['fake enabled', { OAUTH_FAKE_ENABLED: 'true' }, /OAUTH_FAKE_ENABLED/],
   ['no real provider', { GOOGLE_CLIENT_ID: '' }, /제공자/],
   ['google without secret', { GOOGLE_CLIENT_SECRET: '' }, /제공자/],
   ['short APP_SECRET', { APP_SECRET: 'short' }, /APP_SECRET/],
@@ -31,19 +29,16 @@ for (const [label, patch, re] of [
   });
 }
 
-for (const origin of ['https://lunch.example.com', 'http://lunch.example.com', 'http://localhost.example.com', 'http://127.0.0.1.nip.io:3000']) {
-  test(`fake refused on non-local origin regardless of NODE_ENV: ${origin}`, () => {
-    assert.throws(() => loadEnv({ NODE_ENV: 'development', OAUTH_FAKE_ENABLED: 'true', APP_ORIGIN: origin, APP_SECRET: 's' }), /OAUTH_FAKE_ENABLED/);
-  });
-}
-
-test('fake allowed on local origins', () => {
-  for (const origin of [undefined, 'http://localhost', 'http://127.0.0.1:8080/']) {
-    assert.deepEqual(loadEnv({ OAUTH_FAKE_ENABLED: 'true', APP_ORIGIN: origin, APP_SECRET: 's' }).providers, ['fake']);
-  }
-});
+const GOOGLE = { GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' };
 
 test('APP_SECRET is required outside production too (isolates cannot share a made-up one)', () => {
-  assert.throws(() => loadEnv({}), /APP_SECRET/);
-  assert.equal(loadEnv({ APP_SECRET: 's' }).appOrigin, 'http://localhost:8788');
+  assert.throws(() => loadEnv({ ...GOOGLE }), /APP_SECRET/);
+  assert.equal(loadEnv({ APP_SECRET: 's', ...GOOGLE }).appOrigin, 'http://localhost:3300');
+});
+
+test('Google keys are required in development too (no other way to log in); the old fake flag does nothing', () => {
+  for (const patch of [{}, { GOOGLE_CLIENT_ID: 'id' }, { GOOGLE_CLIENT_SECRET: 'secret' }, { OAUTH_FAKE_ENABLED: 'true' }]) {
+    assert.throws(() => loadEnv({ NODE_ENV: 'development', APP_SECRET: 's', ...patch }), /Google 로그인 키 없음/, JSON.stringify(patch));
+  }
+  assert.deepEqual(loadEnv({ APP_SECRET: 's', OAUTH_FAKE_ENABLED: 'true', ...GOOGLE }).providers, ['google']);
 });

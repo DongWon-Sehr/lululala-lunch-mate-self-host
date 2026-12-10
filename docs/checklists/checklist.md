@@ -2,11 +2,11 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.21  
-**최근작성일:** 2026.12.10 15:02:53
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.10 16:16:10  
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
-> 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.dev.vars.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
+> 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
 
 ---
 
@@ -18,6 +18,7 @@
 - [x] M4 CI/CD: `ci.yml`(PR·재사용: `npm test`·`npm run build`·`npm run smoke`), `deploy.yml`(`main` push: CI → Pages 프로젝트 확인 → D1 확인·ID 대조(자리표시자면 이번 실행만 치환 + 경고) → 마이그레이션 → 시크릿 bulk → `pages deploy dist --branch=main` → `/healthz`), `scripts/smoke.sh`(임시 상태 폴더, 로컬 통과). YAML 파싱·각 run 단계 `bash -n` 통과(actionlint 는 이 환경에서 받지 못해 미실행)
 - [x] M4 첫 배포·시딩(2026-12-10): PR #4 머지 → Deploy 성공(Pages 프로젝트·D1 생성, `0001_init.sql` 적용, 시크릿 5개, `/healthz` 200 — 첫 시도 522 후 재시도 ok). `--branch=main` 은 **Production** 으로 잡힘. PR #5 로 D1 ID 커밋 → 재배포 성공(ID 대조 통과, 남은 마이그레이션 없음). 운영 확인: `/login` 200(로고·Google 버튼, Fake 버튼 없음), 없는 주소 404 화면, RPC 세션 없음 401 JSON, 보안 헤더, `/auth/fake`·`/auth/callback/fake` 404(Fake 꺼짐). 첫 시드는 배포 직후 먼저 로그인한 1명의 튜토리얼 행과 CSV 가 UNIQUE 충돌해 dry-run 이 실패 → 튜토리얼 INSERT 를 `ON CONFLICT DO NOTHING` 으로(기존 행 유지, `test/seed.test.js`). 다시 dry-run: 사용자 신규 41 / 건너뜀 1(먼저 로그인한 SUPER_ADMIN) / 덮어씀 0, 문장 504 → `--remote` 적용, 실패 없음. 운영 건수 users 42(SUPER_ADMIN 1·ADMIN 4·GUEST 3, 전원 APPROVED)·departments 5·teams 8·excluded 7·restaurant 100·menu 181·review 116·likes 30·tutorial 11(CSV 11행 중 1행은 기존 행과 겹쳐 기존 유지)·세션 1 유지, 게스트 종료일 3명 모두 지정, 개발 조직은 솔루션개발본부만. 남은 것: 다른 사용자의 실제 Google 로그인, 대시보드 CPU·번들 지표
 - [x] M5 정리: Dockerfile·docker-compose.yml·Caddyfile·.dockerignore·`.env.example` 삭제, README 재작성(로컬 개발·시딩·배포·도메인·백업), design.md 를 v3 기준으로 정리(런타임·배포 정본은 design-v3), policy(백업 → Time Travel, rate limit, 시크릿), privacy.html(보관 위치 Cloudflare, 백업·세션 정리 문구), AGENTS.md `.env` 문구, 앱 버전 3.0.0. `wrangler pages dev` + 시드된 로컬 D1 에서 Playwright 스모크(목록·식당 모달·리뷰·찜·룰렛·누구랑 먹지·명예의 전당·마이페이지·관리자 승인·역할 변경·부서 추가·기본 제외 인원) 통과, 콘솔 오류 0
+- [ ] v3.1.0 운영 배포: PR 머지 → Deploy(마이그레이션 `0002_team_sort_order.sql` 적용) → `/healthz` 200, `/login` Google 버튼만, `/auth/fake` 404, 세션 없는 RPC 401, 운영 D1 `teams.sort_order` 부서별 1부터 채워짐(읽기 조회)
 
 ## 0. 문서
 
@@ -42,7 +43,7 @@
 ## 2. 인증
 
 - [x] `src/auth/cookies.js`, `src/auth/oauth-state.js` (wangbijib 파일 그대로 JS로 이식)
-- [x] `src/auth/oauth.js`: `HttpOAuthAdapter`(Google) + `FakeOAuthAdapter`, 활성 제공자 판정
+- [x] `src/auth/oauth.js`: `HttpOAuthAdapter`(Google), 활성 제공자 판정 (가짜 제공자는 v3.1.0 에서 제거)
 - [x] `src/auth/session.js`: 세션 생성(해시 저장)·조회(슬라이딩 7일/절대 30일, APPROVED 확인)·폐기, `hasRole`(GUEST < MEMBER < ADMIN < SUPER_ADMIN)·`isSuperAdmin`, 게스트 종료일 판정(`todayKst`·`isExpiredGuest`, 세션 조회·로그인에서 만료 취급)
 - [x] `src/auth/routes.js`: `/login`, `/auth/:provider`, `/auth/callback/:provider`(state 쿠키 대조, 이메일 검증, PENDING 생성, 슈퍼관리자 부트스트랩), `/auth/logout`, `/pending`
 - [x] 기동 시 `SUPER_ADMIN_EMAILS` 적용(부여만. 목록에 없는 SUPER_ADMIN 은 유지)
@@ -70,7 +71,7 @@
 
 - [x] 레거시 `src/*.html` 13개 복사, 서버 시작 시 include·`BASE_WEBAPP_URL`·`APP_VERSION`(package.json) 조립 (`server.js` `assembleIndex`, `test/e2e.test.js`)
 - [x] `gas-shim.html` 추가, `index.html` 에 include 한 줄 (`test/shim.test.js`)
-- [x] `login.html`: 활성 제공자만 노출. Google 은 "간편 로그인" 제목 + G 로고·`Google` 버튼(`aria-label` "Google 계정으로 로그인", 예전 "멤버 로그인" 안내 삭제), Fake 옆 "로컬 개발 전용". 제공자별 차단 없음 (`test/auth.test.js`, 1440·390 스크린샷)
+- [x] `login.html`: 활성 제공자만 노출. Google 은 "간편 로그인" 제목 + G 로고·`Google` 버튼(`aria-label` "Google 계정으로 로그인", 예전 "멤버 로그인" 안내 삭제). 제공자별 차단 없음 (`test/auth.test.js`, 1440·390 스크린샷)
 - [x] `pending.html`: `pending`·`rejected`·`disabled`·`no_email`·`expired` 문구 + 다른 계정으로 로그인
 - [x] `privacy.html`: 개인정보 처리방침(`GET /privacy`, 인증 없음, 보안 헤더·rate limit 적용), `login.html` 하단 링크 (`test/e2e.test.js`)
 - [x] LayoutHeader: 탭·버전·프로필·티어 표시, 로고 링크 `/`, 로그아웃 버튼 추가 (Playwright 1440·1280·390, 390 폭 탭 줄이 7px 넘침은 레거시 동일)
@@ -100,6 +101,16 @@
 - [x] 로그인·승인 대기 화면 로고(`/assets/favicon.svg` 60px, 장식 `alt=""`, 제목 위 가운데): 스크래치 서버 1440·390 에서 로고 → 제목 16px → "간편 로그인" 24px → Google 버튼 8px, 카드 위아래 여백 같음(화면 가운데), 390 에서 카드 좌우 16px 여백(`body` padding 추가, 전엔 화면 끝에 붙음). 로고 경로는 `test/e2e.test.js`
 - [x] 공통 오류 화면 `web/error.html`(`sendError`): 스크래치 서버 1440·390 에서 `/no-such-page` → 404 화면(로고·큰 상태 코드·제목·설명, 카드 가운데, 버튼 두 개 한 줄 50px, 가로 넘침 없음), [홈으로]·[이전으로] 동작. 404·429·500(예외 문구 없음)·503(템플릿 없으면 텍스트)·경로 되비춤 없음·RPC JSON 유지는 `test/error-page.test.js`·`test/e2e.test.js`
 - [ ] 프로필 사진: 헤더·마이페이지·누구랑 먹지?·명예의 전당에 Google 사진 또는 기본 아바타(이니셜 없음), 깨진 사진 폴백, 결과 이미지 캡처의 아바타 — 코드 완료, 브라우저 확인 대기 — 미확인: 기본 아바타 표시만 봄, Google 사진·깨진 사진 폴백은 못 봄 — 최종 UI 검증(스크래치 서버·새 시드, 1440·1280·390 × 슈퍼관리자·멤버·게스트): 기본 아바타 69/69 로드. Google 사진은 Fake 로그인이라 볼 수 없음
+- [x] 식당 메뉴 상한 15·메뉴 보기 접기(v3.1.0, design 5장 17): 스크래치 서버(포트 8795, 당시 개발용 로그인, 가짜 식당 메뉴 15개·3개) 1440·390 에서 보기 화면 대표 2 + 1개와 `더보기 (+12)` → 펼침 15개·`접기`(`aria-expanded` true/false) → 닫고 다시 열면 접힘, 3개 식당은 버튼 없음, 수정 화면 `15/15`·[메뉴 추가] 비활성·안내 문구, 16번째 행을 강제로 넣어 저장 → "처리 실패 / 메뉴는 최대 15개까지 등록할 수 있습니다.", 16개 식당 추가 RPC 거절
+- [x] 관리자 사용자 표 프로필 이미지(v3.1.0, design 5장 8): `apiAdminListUsers` 에 `thumbnailPhotoUrl`(`photoUrlOf`), 승인 대기·전체 표 이름 왼쪽 24px 원형(`alt=""`·`loading="lazy"`·`referrerpolicy="no-referrer"`). CSP 헤더 없음(img-src 제한 없음). 스크래치 서버 1440·390: 사진 없음 → `/avatar/<id>.svg`, 가짜 Google URL → 응답값 그대로·화면은 전역 error 리스너가 `/avatar/fallback.svg` 로 대체, 이름 줄바꿈 없음. 1440 에서 이름이 이메일처럼 긴 행이 있으면 전체 표가 28px 가로 스크롤(한글 세 글자 이름이면 넘침 없음) (`test/admin-users.test.js`)
+- [x] 부서·팀 순서 끌어 놓기·팀 부서 이동(v3.1.0, policy 2.3, design 5장 8): `migrations/0002_team_sort_order.sql`(기존 팀 이름순으로 채움), `apiAdminMoveDepartment` → `apiAdminReorderDepartments(ids)`, 신규 `apiAdminReorderTeams([{department_id, team_ids}])`(이동 팀 소속 `users.department_id` 같은 batch, 같은 이름 팀 거절), 새 팀은 부서 맨 뒤(서비스·시드), `apiGetAllUsers.teamOrder` → 누구랑 먹지? 팀 순서. 화면: ⋮⋮ 핸들(pointer events, `touch-action: none`), 팀 세로 목록, 다른 부서로 놓으면 확인창(인원·개발 판정 변경). 스크래치 서버에서 마우스 부서·팀 끌기, 다른 부서(빈 부서)로 팀 이동 + 확인창, 터치(CDP touch, 390) 팀 부서 이동·부서 끌기, 키보드 ↑↓(포커스 유지, 경계에서 이웃 부서로 + 확인창·취소 시 불변), 새로고침 후 유지, 사용자 표 부서/팀·누구랑 먹지? 순서 반영, 콘솔 오류 0 (`test/org.test.js`: 정상·누락/중복/모르는 id·두 팀 이동·이름 충돌·비관리자 거절과 DB 불변, 마이그레이션 순서 보존, `test/department-order.test.js`)
+- [x] 누구랑 먹지? 섞기 옵션(v3.1.0, policy 3.9): "기본 랜덤 섞기"(이전 "전체 랜덤 섞기", 위·기본 선택) → "개발/비개발 골고루 섞기"(아래). 내부 값 `random`/`dev` 그대로, 저장 없음(매번 기본값). 1440·390 확인
+- [x] 식당 리스트 상호명 검색 항상 표시(v3.1.0, design 5장 14): 검색 입력을 접힘 영역 밖(카드 맨 위)으로, 바 제목 "검색 및 필터" → "필터", "N개 적용 중" 에서 검색어 제외. 1440·390 접힘 상태에서 검색 → 결과 1개, 펼쳐도 검색어 유지
+- [x] CI 액션 v5: `ci.yml`·`deploy.yml` 의 `actions/checkout@v5`·`actions/setup-node@v5`(Node 24 런타임). `cache: npm` 을 이미 명시하고 `package.json` 에 `packageManager` 가 없어 setup-node v5 의 자동 캐시 변경은 영향 없음. YAML 파싱만 확인(실행은 PR CI)
+- [x] 개발용(Fake) 로그인 제거(v3.1.0): `FakeOAuthAdapter`·`/auth/fake`·`/auth/callback/fake`·로그인 화면 폼·`OAUTH_FAKE_ENABLED`·`env.js` localhost 검사 삭제. Google 키는 개발 환경에서도 필수("설정 거부: Google 로그인 키 없음"). 로컬은 포트 3300·`.env`(wrangler pages dev 자동 로드, `--env-file` 은 pages dev 에서 무시됨을 확인), `.dev.vars.example` → `.env.example`. 테스트는 `test/helpers.js` 의 `testGoogleAdapter` 주입(인증 흐름 테스트 의도 유지, 가짜 로그인 전용 env 테스트 6개 삭제·1개 추가). 스모크는 임시 D1 에 세션 행 + 더미 Google 키 바인딩(`npm run smoke` 통과). `migrations/0001` 의 `provider` CHECK 의 'fake' 는 마이그레이션 수정 금지라 남김
+- [x] 명예의 전당(v3.1.0, policy 3.7, design 5장 18): 메뉴 등록 점수 2점 → 1점(`src/services/hallOfFame.js`, `test/rpc.test.js`), 상위 3명 md 이상 시상대 높이(1위 > 2위 > 3위)·2위 은색·3위 동색 대비
+- [x] 오늘 뭐먹지? 원판 개선(v3.1.0, design 5장 19): 3색 칸·경계 못·장식 허브, 라벨 크기·말줄임, 물방울 핀 스프링(`wheelPinStep`)·되밀림, 감속 회전, 회전 중 🥁, 원판 위 결과 카드(X·Esc 닫기, 포커스 이동), 동작 줄이기면 바로 결과. 순수 함수 `test/wheel.test.js`
+- [x] 모바일 화면 정리(v3.1.0, design 5장 8·14·17·20·21): 헤더 메뉴 탭 한 줄 가로 스크롤(스크롤바 숨김, 활성 탭 보이게), 관리자 사용자 관리 모바일 카드 목록(정렬 선택, `apiAdminListUsers.isDev` 배지, `test/org.test.js`), 관리자 화면 폭 `max-w-7xl`, 식당 리스트 모바일 카드 순번 제거, 누구랑 먹지? 안내 문구를 제목 위로, 식당 수정 화면 메뉴명 입력 넘침 수정, 메뉴 `더보기` 가운데 정렬·화살표, 기본 제외 인원 설명 문구
 - [x] ModalTutorial·ModalAlert·토스트, 로딩 문구 (Playwright 1440·1280·390. 390 폭에서 토스트 "결과 이미지 클립보드 복사 완료" 가 두 줄로 접힘은 레거시 동일)
 
 ## 5. 테스트 (`node:test`, 임시 DB 파일)
@@ -107,17 +118,18 @@
 - [x] 시드 변환 단위: 날짜(오전/오후 12시 포함), 가격, 불리언, CSV 따옴표·개행, 부서·팀 변환(게스트 `본부/팀` 분리, 가짜 픽스처)
 - [x] 부서·팀(`test/org.test.js`·`test/admin-users.test.js`): FK, CRUD·MEMBER 거부, 중복·`/`·길이, 소속 인원 있으면 삭제 거부, 이름 변경 후 합친 문자열, 순서 이동, 팀-부서 불일치, 이름으로 생성(거부 시 생성 안 함). 콤보박스 순수 함수(`test/app-select.test.js`), 부서 정렬(`test/department-order.test.js`)
 - [x] 인증: state 위조·만료 거부, 시드 사용자 즉시 승인, 미등록 이메일 PENDING(세션 없음), 이메일 미검증 거부, 슈퍼관리자 부트스트랩, 비활성화 시 세션 폐기
-- [x] 기동 거부: 프로덕션 + Fake / 제공자 0개 / 짧은 `APP_SECRET`
+- [x] 기동 거부: 제공자 0개(개발 환경 포함, v3.1.0) / 짧은 `APP_SECRET`
 - [x] Origin 불일치 RPC 403, 세션 없는 RPC 401
 - [x] 권한: 남의 리뷰 수정 거부(ADMIN 포함), ADMIN 리뷰 삭제 허용, MEMBER의 관리자 RPC 전부 거부
 - [x] 사용자 관리(`test/admin-users.test.js`): 등급 규칙(ADMIN→SUPER_ADMIN 3종 거부, ADMIN·MEMBER 허용, SUPER_ADMIN 부여 거부/허용), 본인·env 보호, `manageable`·`editable`, env 부여만(재적용 후 앱 부여 유지), 프로필 수정 검증, 소프트 삭제(세션 소멸·기록 보존·재로그인 PENDING), 사전 등록(즉시 세션·중복·역할 상한·MEMBER 거부·이름 규칙), GUEST 종료일(필수·과거 거부·당일 유효/다음 날 만료·세션·로그인 expired·일일 비활성화·연장 재승인·역할 변경 시 삭제·종료일 없는 시드 게스트 지정/연장/과거 거부·게스트 사전 등록 종료일), 재승인 강등, 명예의 전당 게스트·탈퇴자 이름, 프로필 사진 저장·아바타 라우트, 본인 이름 수정
 - [x] 리뷰 작성자 이메일 비공개(본인만, ADMIN 포함), 메뉴 경로 200/302/404(`/admin/org`·`/admin/excluded` 포함)·프론트 목록(`VIEW_PATHS`·`ADMIN_TAB_PATHS`) 일치, 조립된 index 의 버전 = package.json
 - [x] 메뉴 덮어쓰기(덮어쓰기·soft delete·삽입, `created_by` 보존)와 평균가
+- [x] 메뉴 상한 15(`test/rpc.test.js`): 15개 추가 성공, 16개 추가·수정 거절(문구, 식당·메뉴 DB 불변), 2개 삭제 + 2개 추가 성공, 상한 이전 17개 식당은 17·16개 저장 가능·18개 거절. 메뉴 접기 개수(`test/menu-preview.test.js`, 0·3·4·15개)
 - [x] 찜 토글, 튜토리얼 upsert, 명예의 전당 점수·정렬 스모크
-- [x] 서버 E2E: Fake 로그인 → `GET /` HTML에 GAS include 태그(`<?!=`)가 남지 않음 → RPC 왕복
+- [x] 서버 E2E: 로그인(테스트 전용 Google 어댑터 주입) → `GET /` HTML에 GAS include 태그(`<?!=`)가 남지 않음 → RPC 왕복
 - [x] 브라우저 수동 확인: 4단계 뷰 전부(데스크톱·모바일 폭) — 미확인: 확인 도중 추가·변경된 화면(관리자 설정·목록 번호·이름 수정 등)이 남음. 그 외 뷰는 Playwright 로 1440·1280·390 × 슈퍼관리자·멤버 확인 — 최종 UI 검증(스크래치 서버·새 시드, 1440·1280·390 × 슈퍼관리자·멤버·게스트) 로 대체: 스크린샷 `final/shots/r2`·`r1`·`r3`(scratchpad)
 - [x] 로컬에서 실제 Google 로그인 왕복 확인(사용자, 2026-12-10)
-- [x] 보안 리뷰 반영: Fake 로그인 비로컬 origin 기동 거부·compose `NODE_ENV=production` 고정, 게스트 삭제에서 SUPER_ADMIN 제외, 재승인·게스트 되살리기 시 ADMIN→MEMBER, 가격 Infinity 차단, HTML 프레임 금지 헤더, RPC 예외 문구 고정, 백업 임시 파일 rename, OAuth fetch 10초 타임아웃, 시드 재실행 경고 문서화
+- [x] 보안 리뷰 반영: (당시) 가짜 로그인 비로컬 origin 기동 거부 — v3.1.0 에서 가짜 로그인 자체를 제거·compose `NODE_ENV=production` 고정, 게스트 삭제에서 SUPER_ADMIN 제외, 재승인·게스트 되살리기 시 ADMIN→MEMBER, 가격 Infinity 차단, HTML 프레임 금지 헤더, RPC 예외 문구 고정, 백업 임시 파일 rename, OAuth fetch 10초 타임아웃, 시드 재실행 경고 문서화
 
 ## 6. 도커·배포
 
@@ -141,7 +153,7 @@
 - [ ] Google Cloud Console
   - [x] 프로젝트 생성 → OAuth 동의 화면: 사용자 유형 External(게스트 gmail 허용 시) 또는 Internal(회사 계정만), scope `openid`·`email`·`profile`, 게시 상태 "프로덕션" — External·프로덕션 게시 완료
   - [x] 사용자 인증 정보 → OAuth 클라이언트 ID(웹 애플리케이션)
-  - [ ] 승인된 리디렉션 URI: `https://<HOST>/auth/callback/google` (로컬 테스트 시 `http://localhost:3000/auth/callback/google` 추가) — 로컬 `http://localhost:3300/auth/callback/google` 등록·로그인 확인 완료, 운영 URI 는 등록 여부 사용자 확인 필요
+  - [ ] 승인된 리디렉션 URI: `https://<HOST>/auth/callback/google` (로컬 테스트 시 `http://localhost:3300/auth/callback/google` 추가) — 로컬 `http://localhost:3300/auth/callback/google` 등록·로그인 확인 완료, 운영 URI 는 등록 여부 사용자 확인 필요
   - [x] Branding: 홈페이지 `https://<HOST>`, 개인정보 처리방침 `https://<HOST>/privacy`, 승인된 도메인에 `<HOST>` 의 최상위 도메인 등록
   - [x] GitHub environment `prod` 시크릿: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (v3)
 - [-] (v3 폐기) seed CSV 최신본을 서버로 `scp` (컷오버 직전 재내보내기)
