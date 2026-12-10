@@ -64,8 +64,9 @@ const toAdminUser = (ctx, u) => ({
   last_login_at: u.last_login_at,
   expires_on: u.expires_on,
   created_at: u.created_at,
-  manageable: !manageError(ctx, u),
-  editable: canEditProfile(ctx, u),
+  // DELETED rows are listed read-only (management RPCs treat them as gone, see getUser).
+  manageable: u.status !== 'DELETED' && !manageError(ctx, u),
+  editable: u.status !== 'DELETED' && canEditProfile(ctx, u),
 });
 
 // Soft-deleted rows only back the Hall of Fame names; management RPCs treat them as gone.
@@ -88,7 +89,7 @@ export function apiSaveExcludedEmails({ db }, emails) {
 }
 
 export function apiAdminListUsers(ctx) {
-  return ok(ctx.db.prepare(`SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.status <> 'DELETED' ORDER BY u.created_at DESC`).all().map((u) => toAdminUser(ctx, u)), '조회 완료');
+  return ok(ctx.db.prepare(`SELECT u.*, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} ORDER BY u.created_at DESC`).all().map((u) => toAdminUser(ctx, u)), '조회 완료');
 }
 
 /**

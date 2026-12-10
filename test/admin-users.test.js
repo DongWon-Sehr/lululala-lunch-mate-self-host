@@ -96,7 +96,10 @@ test('soft delete: sessions end, records and names kept, re-login returns the sa
   assert.equal(app.db.prepare('SELECT created_by FROM restaurant WHERE id = ?').get(rid).created_by, 'member@example.com');
   assert.equal(row('admin2@example.com').approved_by, u.member.id);
   assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM excluded').get().n, 0);
-  assert.ok(!(await call('admin', 'apiAdminListUsers')).data.some((x) => x.email === 'member@example.com'));
+  // Listed as a read-only DELETED row (admin table "삭제 포함"); management RPCs still treat it as gone.
+  const listed = (await call('admin', 'apiAdminListUsers')).data.find((x) => x.email === 'member@example.com');
+  assert.deepEqual([listed.status, listed.name, listed.manageable, listed.editable], ['DELETED', 'member@example.com', false, false]);
+  assert.equal((await call('admin', 'apiAdminSetUserStatus', u.member.id, 'APPROVED')).message, '사용자를 찾을 수 없습니다.');
   assert.ok(!(await call('admin', 'apiGetAllUsers')).data.some((x) => x.email === 'member@example.com'));
   assert.equal((await call('admin', 'apiAdminDeleteUser', u.member.id)).message, '사용자를 찾을 수 없습니다.');
 

@@ -54,19 +54,6 @@ test('AppMenu shape: menu roles, kebab icon, small API', () => {
   for (const re of [/role="menu"/, /role="menuitem"/, /aria-haspopup="menu"/, /ph-dots-three-vertical/, /<Teleport to="body">/]) assert.match(AppMenu.template, re);
 });
 
-test('admin row actions follow status and permission flags', () => {
-  const js = fs.readFileSync(new URL('../web/javascript.html', import.meta.url), 'utf8');
-  const start = js.indexOf('const adminUserActions = ');
-  const actions = vm.runInNewContext(js.slice(start, js.indexOf('\n      };', start) + 9) + '; adminUserActions');
-  const keys = (u) => Array.from(actions(u), (a) => a.key + (a.key === 'approve' ? ':' + a.label : ''));
-  assert.deepEqual(keys({ editable: true, manageable: true, status: 'APPROVED' }), ['edit', 'disable', 'delete']);
-  assert.deepEqual(keys({ editable: true, manageable: true, status: 'PENDING' }), ['edit', 'approve:승인', 'delete']);
-  assert.deepEqual(keys({ editable: true, manageable: true, status: 'DISABLED' }), ['edit', 'approve:다시 승인', 'delete']);
-  assert.deepEqual(keys({ editable: true, manageable: false, status: 'APPROVED' }), ['edit']); // self
-  assert.deepEqual(keys({ editable: false, manageable: false, status: 'APPROVED' }), []); // higher role / env: no kebab
-  assert.equal(actions({ editable: true, manageable: true, status: 'APPROVED' }).at(-1).danger, true);
-});
-
 test('AppCombobox: filter, "새로 추가" decision, Enter outcome, shape', () => {
   vm.runInNewContext(script('AppCombobox.html'), ctx);
   const { appComboItems: items, appComboRows: rows, appComboEnter: enter, AppCombobox } = ctx;

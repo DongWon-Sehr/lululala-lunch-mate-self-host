@@ -24,7 +24,8 @@
   // #admin-sort: 관리자 전체 사용자 표의 열 정렬 (pure; test/admin-sort.test.js loads this block).
   // Empty values always go last whatever the direction; ties fall back to name (가나다순).
   const ADMIN_ROLE_RANK = { GUEST: 0, MEMBER: 1, ADMIN: 2, SUPER_ADMIN: 3 };
-  const ADMIN_STATUS_RANK = { PENDING: 0, APPROVED: 1, DISABLED: 2, REJECTED: 3 };
+  // 전체 사용자 표 상태 순서: 활성 < 비활성 < 삭제 < 거절 (PENDING 은 승인 대기 표에만).
+  const ADMIN_STATUS_RANK = { APPROVED: 0, DISABLED: 1, DELETED: 2, REJECTED: 3 };
   const adminSortValue = (u, key, deptRank) => {
     if (key === 'dept') return u.dept ? deptRank[u.dept] ?? Infinity : null;
     if (key === 'team') return u.team ? [u.dept ? deptRank[u.dept] ?? Infinity : Infinity, u.team] : null;
@@ -51,11 +52,23 @@
       })
       .map((x) => x.u);
   };
-  /** 승인 대기 목록: PENDING (+ REJECTED when asked), PENDING first, then newest first (created_at). */
-  const approvalQueue = (users, includeRejected) =>
-    users
-      .filter((u) => u.status === 'PENDING' || (includeRejected && u.status === 'REJECTED'))
-      .sort((a, b) => (a.status === 'PENDING' ? 0 : 1) - (b.status === 'PENDING' ? 0 : 1) || String(b.created_at).localeCompare(String(a.created_at)));
+  /** 승인 대기 목록: PENDING only, newest first (created_at). */
+  const approvalQueue = (users) =>
+    users.filter((u) => u.status === 'PENDING').sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  /** 전체 사용자 표: 활성·비활성, + 삭제 / 거절 when their checkbox is on. */
+  const adminUserList = (users, { deleted = false, rejected = false } = {}) =>
+    users.filter((u) => u.status === 'APPROVED' || u.status === 'DISABLED' || (deleted && u.status === 'DELETED') || (rejected && u.status === 'REJECTED'));
+  /** Kebab menu entries for a user row: only what the actor may do (server sends manageable/editable; both false for DELETED = read-only). */
+  const adminUserActions = (user) => {
+    if (user.status === 'DELETED') return [];
+    const actions = [];
+    if (user.editable) actions.push({ key: 'edit', label: '수정', icon: 'ph-pencil-simple' });
+    if (!user.manageable) return actions;
+    if (user.status === 'APPROVED') actions.push({ key: 'disable', label: '비활성화', icon: 'ph-prohibit' });
+    else actions.push({ key: 'approve', label: user.status === 'PENDING' ? '승인' : '다시 승인', icon: 'ph-check-circle' });
+    actions.push({ key: 'delete', label: '삭제', icon: 'ph-trash', danger: true });
+    return actions;
+  };
   // #/admin-sort
 
   // #merge-selection: 누구랑 먹지? selection when the member list is reloaded (test/list-range.test.js).
@@ -363,29 +376,31 @@
       const excludedEmailsList = ref([]);
       const isAdminLoading = ref(false);
       const adminUsers = ref([]);
-      const pendingAdminUsers = computed(() => adminUsers.value.filter(u => u.status === 'PENDING')); // tab badge counts these only
-      // "승인 거절도 포함": rejected people can be approved again from the same list (kept across tabs, reset on reload).
+      const pendingAdminUsers = computed(() => approvalQueue(adminUsers.value)); // 승인 대기 표 and the tab badge count
+      // 전체 사용자 표 "삭제 포함"·"거절 포함" and sort state: kept across tabs, reset on reload, not put in the URL.
+      const includeDeleted = ref(false);
       const includeRejected = ref(false);
-      const approvalUsers = computed(() => approvalQueue(adminUsers.value, includeRejected.value));
-      const rejectedCount = computed(() => adminUsers.value.filter((u) => u.status === 'REJECTED').length);
-      // 전체 사용자 표 정렬 상태; survives tab switches, not put in the URL.
+      const listedAdminUsers = computed(() => adminUserList(adminUsers.value, { deleted: includeDeleted.value, rejected: includeRejected.value }));
       const adminUserSort = ref({ key: null, dir: null });
-      const sortedAdminUsers = computed(() => sortAdminUsers(adminUsers.value, adminUserSort.value, orgList.value.map((d) => d.name)));
+      const sortedAdminUsers = computed(() => sortAdminUsers(listedAdminUsers.value, adminUserSort.value, orgList.value.map((d) => d.name)));
       const USER_STATUS_BADGES = {
-        PENDING: { label: '승인 대기', class: 'bg-yellow-100 text-yellow-700 rounded-full font-bold' },
-        APPROVED: { label: '승인', class: 'bg-green-100 text-green-700 rounded-full font-bold' },
-        REJECTED: { label: '거절', class: 'bg-red-100 text-red-600 rounded-full font-bold' },
-        DISABLED: { label: '비활성', class: 'bg-gray-200 text-gray-600 rounded-full font-bold' },
+        // Labels describe the account as it is now (an approved person is "활성"); actions keep their verbs ([승인], "다시 승인").
+        PENDING: { label: '대기', class: 'bg-yellow-100 text-yellow-700 rounded-full font-bold' },
+        APPROVED: { label: '활성', class: 'bg-green-100 text-green-700 rounded-full font-bold' },
+        DISABLED: { label: '비활성', class: 'bg-gray-200 text-gray-700 rounded-full font-bold' },
+        DELETED: { label: '삭제', class: 'bg-gray-100 text-gray-400 rounded-full font-bold' },
+        REJECTED: { label: '거절', class: 'bg-red-100 text-red-700 rounded-full font-bold' },
       };
       const USER_ROLE_BADGES = {
-        // The only place role/status badges are defined (design 5장 UI 규칙). class = colour·border·shape·weight;
-        // each site adds its own text size and padding. GUEST and ADMIN keep the legacy look (누구랑 먹지?, header popup).
-        SUPER_ADMIN: { label: '슈퍼관리자', class: 'bg-red-700 text-white rounded-full font-bold' },
-        ADMIN: { label: '관리자', class: 'bg-red-500 text-white rounded-full font-bold' },
-        MEMBER: { label: '멤버', class: 'bg-gray-100 text-gray-600 rounded-full font-bold' },
-        GUEST: { label: 'guest', class: 'bg-gray-100 text-gray-400 border border-gray-200 rounded leading-none font-bold uppercase' },
+        // The only place role/status badges are defined (design 5.1). class = colour·border·shape·weight; each site adds
+        // its own text size and padding. Stronger with rank: pale + border (GUEST, MEMBER) → filled (ADMIN) → filled + ring
+        // (SUPER_ADMIN). Every role has a 1px border so all four are the same height.
+        SUPER_ADMIN: { label: '슈퍼관리자', class: 'bg-red-600 text-white border border-red-600 ring-2 ring-red-200 rounded-full leading-none font-bold' },
+        ADMIN: { label: '관리자', class: 'bg-orange-500 text-white border border-orange-500 rounded-full leading-none font-bold' },
+        MEMBER: { label: '멤버', class: 'bg-violet-50 text-violet-700 border border-violet-200 rounded-full leading-none font-bold' },
+        GUEST: { label: '게스트', class: 'bg-amber-50 text-amber-700 border border-amber-200 rounded-full leading-none font-bold' },
       };
-      // 개발 조직 배지(부서·팀 관리 목록, 누구랑 먹지? 그룹 제목). Same shape as GUEST, blue to tell them apart.
+      // 개발 조직 배지(부서·팀 관리 목록, 누구랑 먹지? 그룹 제목). Square corners and blue so it never reads as a role or status.
       const ORG_BADGES = {
         DEV: { label: 'dev', class: 'bg-blue-50 text-blue-600 border border-blue-200 rounded leading-none font-bold uppercase' },
       };
@@ -580,16 +595,6 @@
         });
       };
 
-      // Kebab menu entries for a user row: only what the actor may do (manageable / editable from the server).
-      const adminUserActions = (user) => {
-        const actions = [];
-        if (user.editable) actions.push({ key: 'edit', label: '수정', icon: 'ph-pencil-simple' });
-        if (!user.manageable) return actions;
-        if (user.status === 'APPROVED') actions.push({ key: 'disable', label: '비활성화', icon: 'ph-prohibit' });
-        else actions.push({ key: 'approve', label: user.status === 'PENDING' ? '승인' : '다시 승인', icon: 'ph-check-circle' });
-        actions.push({ key: 'delete', label: '삭제', icon: 'ph-trash', danger: true });
-        return actions;
-      };
       const adminUserMenu = (user) => adminUserActions(user).map((a) => ({
         ...a,
         onSelect: {
@@ -604,7 +609,8 @@
         const confirmed = await showConfirm(`${user.email} 사용자를 삭제하시겠습니까?\n작성한 리뷰는 남습니다.`, "사용자 삭제");
         if (!confirmed) return;
         const previousList = adminUsers.value.map(u => ({ ...u }));
-        adminUsers.value = adminUsers.value.filter(u => u.id !== user.id);
+        // The row stays as a read-only DELETED row (shown with "삭제 포함"), like the server list.
+        adminUsers.value = adminUsers.value.map(u => u.id === user.id ? { ...u, status: 'DELETED', manageable: false, editable: false, expires_on: null } : u);
         const res = await runAdmin('apiAdminDeleteUser', user.id);
         if (!res || !res.success) {
           adminUsers.value = previousList;
@@ -3019,9 +3025,9 @@
         USER_FORM_TITLES,
         orgList,
         adminUserSort,
+        includeDeleted,
         includeRejected,
-        approvalUsers,
-        rejectedCount,
+        listedAdminUsers,
         appAriaSort,
         sortedAdminUsers,
         deptNameOptions,

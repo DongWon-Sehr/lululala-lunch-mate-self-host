@@ -116,7 +116,7 @@
                     <div v-else class="w-full h-full flex items-center justify-center text-[8px] font-bold text-gray-500">{{ user.name.charAt(0) }}</div>
                   </div>
                   {{ user.name }}
-                  <span v-if="user.isGuest" :class="['ml-1 text-[7px] px-1 py-0.5 tracking-tight', USER_ROLE_BADGES.GUEST.class]" title="Guest">{{ USER_ROLE_BADGES.GUEST.label }}</span>
+                  <span v-if="user.isGuest" :class="['ml-1 text-[9px] px-1 py-0.5', USER_ROLE_BADGES.GUEST.class]" title="게스트">{{ USER_ROLE_BADGES.GUEST.label }}</span>
                 </button>
                 <div v-if="group.users.length === 0" class="text-xs text-gray-400 italic py-1">해당 부서 인원 없음</div>
               </div>
@@ -157,7 +157,7 @@
         <div class="text-lg font-bold text-gray-900 flex items-center gap-1">
           {{ currentAnimatingUser ? currentAnimatingUser.name : '' }}
           <i v-if="currentAnimatingUser && currentAnimatingUser.isCustom" class="ph-fill ph-asterisk text-[10px] text-purple-400" title="임시 참가자"></i>
-          <span v-if="currentAnimatingUser && currentAnimatingUser.isGuest" :class="['text-[10px] px-1.5 py-0.5', USER_ROLE_BADGES.GUEST.class]" title="Guest">{{ USER_ROLE_BADGES.GUEST.label }}</span>
+          <span v-if="currentAnimatingUser && currentAnimatingUser.isGuest" :class="['text-[10px] px-1.5 py-0.5', USER_ROLE_BADGES.GUEST.class]" title="게스트">{{ USER_ROLE_BADGES.GUEST.label }}</span>
         </div>
         <div class="text-xs text-gray-500">{{ currentAnimatingUser ? (currentAnimatingUser.isCustom ? '임시 참가자' : (currentAnimatingUser.department || 'Not Assigned')) : '' }}</div>
       </div>
@@ -208,7 +208,7 @@
                 <div class="text-sm font-bold text-gray-800 truncate flex items-center gap-1">
                   {{ user.name }}
                   <i v-if="user.isCustom" class="ph-fill ph-asterisk text-[8px] text-purple-400" title="임시 참가자"></i>
-                  <span v-if="user.isGuest" :class="['ml-1 text-[7px] px-1 py-0.5', USER_ROLE_BADGES.GUEST.class]" title="Guest">{{ USER_ROLE_BADGES.GUEST.label }}</span>
+                  <span v-if="user.isGuest" :class="['ml-1 text-[9px] px-1 py-0.5', USER_ROLE_BADGES.GUEST.class]" title="게스트">{{ USER_ROLE_BADGES.GUEST.label }}</span>
                 </div>
                 <div class="text-[10px] text-gray-400 truncate">{{ user.isCustom ? '임시 참가자' : (user.department || 'Not Assigned') }}</div>
               </div>

@@ -49,14 +49,8 @@
       </div>
       <p class="text-sm text-gray-500 mb-4">가입 신청을 승인하고, 사용자의 역할·상태·정보를 관리합니다. 사전 등록한 이메일은 첫 로그인 때 승인 대기 없이 들어옵니다.</p>
 
-      <div class="flex items-center justify-between gap-2 mb-2">
-        <h3 class="text-sm font-bold text-gray-700">승인 대기 ({{ pendingAdminUsers.length }})<span v-if="includeRejected" class="font-normal text-gray-500"> · 거절 {{ rejectedCount }}</span></h3>
-        <label class="flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer whitespace-nowrap">
-          <input type="checkbox" v-model="includeRejected" class="accent-orange-500 w-4 h-4" />
-          승인 거절도 포함
-        </label>
-      </div>
-      <div v-if="approvalUsers.length > 0" class="overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl mb-6">
+      <h3 class="text-sm font-bold text-gray-700 mb-2">승인 대기 ({{ pendingAdminUsers.length }})</h3>
+      <div v-if="pendingAdminUsers.length > 0" class="overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl mb-6">
         <table class="w-full text-sm text-center">
           <thead class="text-xs text-gray-700 bg-gray-50 uppercase border-b border-gray-100">
             <tr>
@@ -67,17 +61,16 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="user in approvalUsers" :key="user.id" class="border-b last:border-0 border-gray-100">
+            <tr v-for="user in pendingAdminUsers" :key="user.id" class="border-b last:border-0 border-gray-100">
               <td class="align-middle px-4 py-3 font-medium whitespace-nowrap">
                 {{ user.name }}
-                <span v-if="user.status === 'REJECTED'" :class="['ml-1 text-[10px] px-2 py-0.5 whitespace-nowrap', USER_STATUS_BADGES.REJECTED.class]">{{ USER_STATUS_BADGES.REJECTED.label }}</span>
               </td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.email }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.provider }}</td>
               <td class="align-middle px-4 py-3">
                 <div v-if="user.manageable" class="flex justify-center gap-3">
                   <button @click="openUserForm('approve', user)" class="text-orange-600 font-bold hover:underline whitespace-nowrap">승인</button>
-                  <button v-if="user.status === 'PENDING'" @click="setAdminUserStatus(user, 'REJECTED')" class="text-red-500 hover:text-red-700 hover:underline whitespace-nowrap">거절</button>
+                  <button @click="setAdminUserStatus(user, 'REJECTED')" class="text-red-500 hover:text-red-700 hover:underline whitespace-nowrap">거절</button>
                 </div>
               </td>
             </tr>
@@ -85,12 +78,24 @@
         </table>
       </div>
       <div v-else class="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-lg border border-dashed border-gray-200 mb-6">
-        {{ includeRejected ? '승인 대기·거절된 사용자가 없습니다.' : '승인 대기 중인 사용자가 없습니다.' }}
+        승인 대기 중인 사용자가 없습니다.
       </div>
 
-      <h3 class="text-sm font-bold text-gray-700 mb-2">전체 사용자 ({{ adminUsers.length }})</h3>
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <h3 class="text-sm font-bold text-gray-700 whitespace-nowrap">전체 사용자 ({{ listedAdminUsers.length }})</h3>
+        <div class="flex items-center gap-3">
+          <label class="flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer whitespace-nowrap">
+            <input type="checkbox" v-model="includeDeleted" class="accent-orange-500 w-4 h-4" />
+            삭제 포함
+          </label>
+          <label class="flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer whitespace-nowrap">
+            <input type="checkbox" v-model="includeRejected" class="accent-orange-500 w-4 h-4" />
+            거절 포함
+          </label>
+        </div>
+      </div>
       <!-- No inner vertical scroll: the page scrolls. The header is not sticky (inside a horizontal scroller it could not stick to the page). -->
-      <div v-if="adminUsers.length > 0" class="overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl">
+      <div v-if="listedAdminUsers.length > 0" class="overflow-x-auto overflow-y-hidden border border-gray-100 rounded-xl">
         <table class="w-full text-sm text-center">
           <thead class="text-xs text-gray-700 bg-gray-50 uppercase border-b border-gray-100">
             <tr>
@@ -105,7 +110,8 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="user in sortedAdminUsers" :key="user.id" class="border-b last:border-0 border-gray-100">
+            <!-- 삭제 행: 흐리게, 읽기 전용(역할 드롭다운·종료일 버튼·케밥 없음 — the server marks it not manageable/editable) -->
+            <tr v-for="user in sortedAdminUsers" :key="user.id" :class="['border-b last:border-0 border-gray-100', user.status === 'DELETED' ? 'opacity-50' : '']">
               <td class="align-middle px-4 py-3 font-medium whitespace-nowrap">{{ user.name }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.email }}</td>
               <td class="align-middle px-4 py-3 text-gray-500 whitespace-nowrap">{{ user.dept || 'Not Assigned' }}</td>
@@ -126,7 +132,7 @@
                 <span v-if="USER_STATUS_BADGES[user.status]" :class="['text-[10px] px-2 py-0.5 whitespace-nowrap', USER_STATUS_BADGES[user.status].class]">{{ USER_STATUS_BADGES[user.status].label }}</span>
               </td>
               <td class="align-middle px-4 py-3 whitespace-nowrap">
-                <template v-if="user.role === 'GUEST'">
+                <template v-if="user.role === 'GUEST' && user.status !== 'DELETED'">
                   <button v-if="user.manageable && user.status === 'APPROVED'" @click="openUserForm('edit', user)" title="종료일 지정·변경" :class="['text-xs whitespace-nowrap hover:underline', guestExpiryClass(user)]">{{ user.expires_on || '종료일 미지정' }}</button>
                   <span v-else :class="['text-xs', guestExpiryClass(user)]">{{ user.expires_on || '종료일 미지정' }}</span>
                 </template>
@@ -139,7 +145,7 @@
         </table>
       </div>
       <div v-else class="text-center py-6 text-gray-400 text-sm bg-gray-50 rounded-lg border border-dashed border-gray-200">
-        사용자 목록이 없습니다.
+        {{ adminUsers.length ? '조건에 맞는 사용자가 없습니다.' : '사용자 목록이 없습니다.' }}
       </div>
     </div>
 

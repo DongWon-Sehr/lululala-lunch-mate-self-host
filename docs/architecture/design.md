@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.11  
-**최근작성일:** 2026.12.10 11:52:17  
+**버전:** Draft 0.12  
+**최근작성일:** 2026.12.10 13:55:04  
 **관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -66,7 +66,7 @@
 | `apiGetMyTutorials` | 이식 | 로그인 | dismissed feature 키 배열 |
 | `apiDismissTutorial(feature)` | 이식 | 로그인 | upsert, `{feature}` |
 | `apiGetHallOfFame` | 이식+보강 | 로그인 | `HallOfFameService.js` 계산식 그대로. `users[]` 에 `users` 테이블(상태 무관, DELETED 포함)에서 `name`·`department`·`isGuest`·`inactive`(APPROVED 아님)·`thumbnailPhotoUrl` 을 붙인다. `users` 에 없는 이메일은 이 필드가 없다 |
-| (신규) `apiAdminListUsers` | 추가 | ADMIN | `[{id,email,name,department,department_id,team_id,dept,team,status,role,provider,last_login_at,expires_on,created_at,manageable,editable}]`. DELETED 제외. `manageable` = 역할·상태 변경·삭제 가능, `editable` = 이름·부서·팀 수정 가능(policy 2.1 규칙을 서버가 계산) |
+| (신규) `apiAdminListUsers` | 추가 | ADMIN | `[{id,email,name,department,department_id,team_id,dept,team,status,role,provider,last_login_at,expires_on,created_at,manageable,editable}]`. DELETED 도 내려 주되 `manageable`·`editable` 은 `false`(읽기 전용, 관리 RPC 는 여전히 "사용자를 찾을 수 없습니다."). `manageable` = 역할·상태 변경·삭제 가능, `editable` = 이름·부서·팀 수정 가능(policy 2.1 규칙을 서버가 계산) |
 | (신규) `apiAdminSetUserStatus(userId, status, role?, expiresOn?)` | 추가 | ADMIN | `status` ∈ `APPROVED`·`REJECTED`·`DISABLED`. policy 2.1 관리 규칙. 승인 시 `role`·`expiresOn` 을 함께 지정할 수 있다(없으면 ADMIN 이상은 MEMBER 로, GUEST 는 그대로이며 기존 종료일 재검사). 승인 외 상태로 바꾸면 세션 전부 폐기 |
 | (신규) `apiAdminSetUserRole(userId, role, expiresOn?)` | 추가 | ADMIN | 관리 규칙 + 새 역할도 행위자 이하. GUEST 는 `expiresOn`(YYYY-MM-DD, 오늘 KST 이후) 필수, 다른 역할은 종료일을 지운다. APPROVED 사용자만. 세션 유지(요청마다 DB role 을 읽음) |
 | (신규) `apiAdminUpdateUser(userId, {name, department_id?, department_name?, team_id?, team_name?})` | 추가 | ADMIN | 이름은 trim, 빈 값 거부, 50자 이하. 부서·팀은 id 가 우선, 없으면 이름으로 찾고 없으면 같은 트랜잭션에서 만든다(policy 2.3 이름 규칙). 팀은 그 부서의 팀이어야 하고, 둘 다 비우면 미지정. 본인·환경 설정 최고 관리자도 허용, 대상 역할이 행위자 이하일 때만 |
@@ -297,7 +297,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 6. `ModalRestaurant.html` 의 "구글 시트" 복구 안내 링크 2곳(L342, L415)은 문구를 "관리자에게 문의"로 바꾼다. 그 링크가 쓰던 `javascript.html` 의 `GOOGLE_SHEET_URL` 상수(레거시 시트 주소)와, GAS 웹앱이 iframe 안에서 돌 때 필요했던 `index.html` 의 `<base target="_top">` 도 지웠다. `web/`·`src/` 에 시트·Apps Script 주소가 없는지 `test/e2e.test.js` 가 검사한다. `BASE_WEBAPP_URL` 은 헤더 로고 링크(`/`)로 아직 쓰여 남겨 둔다.
 7. CDN(Tailwind, Vue, Phosphor, snapdom)은 그대로 쓴다.
 8. 관리자 설정 화면 `web/ViewAdmin.html`(신규, `index.html` 에 include 한 줄). 본문 위 가로 탭 사용자 관리(`/admin`, 승인 대기 수 배지)·부서·팀 관리(`/admin/org`)·기본 제외 인원(`/admin/excluded`). `role=tablist/tab/tabpanel`, `aria-selected`, ←→ 로 이동, 활성 탭은 주황 글자 + 주황 밑줄, 비활성은 회색, 좁은 화면에서는 탭 줄만 가로 스크롤(`overflow-y-hidden`, 회색 구분선은 안쪽 그림자로 그려 음수 여백 없이 1px 넘침을 없앰, 포커스 표시는 안쪽 링). 탭은 `v-show` 로 바꾸며 데이터는 공유하므로 한 탭의 변경이 다른 탭에 그대로 보인다. 진입은 헤더 프로필(아바타) 바로 왼쪽의 톱니바퀴 아이콘 버튼(`ph ph-gear`, ADMIN 이상만, `aria-label`·`title` "관리자 설정", 40px, 관리자 화면일 때 탭과 같은 주황 배경). 메뉴 탭은 4개 그대로이고, 기존 `currentTab` 값 `admin`(`/admin`)으로 전환. 마이페이지에는 내 정보·나의 리뷰·찜 리스트만 남는다. 섹션:
-   - 사용자 관리: [사전 계정 등록] 버튼, 승인 대기 목록([승인] → 승인 폼에서 역할·종료일 선택, [거절]. 제목 줄 오른쪽 "승인 거절도 포함" 체크박스(기본 해제, 탭을 옮겨도 유지, 새로고침하면 해제)를 켜면 REJECTED 사용자도 거절 배지와 [승인]만 달고 나온다. 순서는 PENDING 먼저 그다음 가입 최근 순(`approvalQueue`, 이미 받은 `adminUsers` 를 거름). 탭 배지는 PENDING 수만 센다), 전체 사용자 표(이름·이메일·부서·팀·역할·상태·종료일·관리). 표는 내부 세로 스크롤 없이 페이지 스크롤로 보고(가로로 넓으면 표 상자만 가로 스크롤, `overflow-y-hidden`), 머리는 고정하지 않는다(가로 스크롤 상자 안에서는 페이지 기준 sticky 가 걸리지 않음). 관리 열을 뺀 모든 열에 `AppSortHeader` 정렬: 문자열 가나다순, 부서는 조직 순서, 팀은 부서 순서 다음 이름, 역할은 GUEST<MEMBER<ADMIN<SUPER_ADMIN, 상태는 승인 대기<승인<비활성<거절, 종료일은 날짜순, 빈 값은 방향과 무관하게 맨 뒤, 같으면 이름순(`#admin-sort` 블록의 `sortAdminUsers`, `test/admin-sort.test.js`). 정렬 상태는 탭을 옮겨도 유지되고 주소에는 넣지 않는다. 승인 대기 표는 정렬 없이 같은 머리 모양. `manageable` 행만 역할 드롭다운(`AppSelect`, 자기 역할 이하). 관리 열은 케밥(⋮) 버튼 하나(`AppMenu`)이고 메뉴에는 그 행에서 가능한 것만 나온다: [수정](`editable`, 이름·부서·팀, 관리 가능하면 역할·종료일), [비활성화]/[다시 승인]/[승인](`manageable`, 상태에 따라), 구분선 아래 빨간 [삭제](`manageable`, 확인창 "작성한 리뷰는 남습니다"). 할 수 있는 것이 없는 행에는 케밥을 그리지 않는다(`adminUserActions`). 승인 대기 표의 [승인]/[거절] 은 버튼 그대로. 승인·수정·사전 등록은 `ModalAlert` 와 같은 틀의 작은 폼 하나를 모드만 바꿔 쓴다. 부서·팀은 `AppCombobox`(옵션은 `apiAdminListOrg`, 팀 옵션은 고른 부서의 팀, 부서를 바꿔 팀이 그 부서에 없으면 팀을 비움, 목록에 없는 이름은 "새로 추가" 로 보내 서버가 만든다), GUEST 를 고르면 `<input type="date">` 종료일이 필수로 나온다. GUEST 종료일이 없으면 "종료일 미지정"(빨강), 7일 이내면 주황으로 표시.
+   - 사용자 관리: [사전 계정 등록] 버튼, 승인 대기 목록(PENDING 만, 가입 최근 순 `approvalQueue`. [승인] → 승인 폼에서 역할·종료일 선택, [거절]. 탭 배지는 이 수), 전체 사용자 표(이름·이메일·부서·팀·역할·상태·종료일·관리). 전체 표는 기본으로 활성·비활성만 보이고(`adminUserList`), 제목 줄 오른쪽 체크박스 "삭제 포함"·"거절 포함"(기본 해제, 탭을 옮겨도 유지, 새로고침하면 해제)으로 삭제·거절 행을 더한다. 제목의 인원 수는 지금 보이는 행 수. 거절된 사람의 재승인은 "거절 포함" 을 켠 뒤 케밥 [다시 승인]. 삭제 행은 흐리게(`opacity-50`) 읽기 전용이다(역할 드롭다운·종료일 버튼·케밥 없음). 표는 내부 세로 스크롤 없이 페이지 스크롤로 보고(가로로 넓으면 표 상자만 가로 스크롤, `overflow-y-hidden`), 머리는 고정하지 않는다(가로 스크롤 상자 안에서는 페이지 기준 sticky 가 걸리지 않음). 관리 열을 뺀 모든 열에 `AppSortHeader` 정렬: 문자열 가나다순, 부서는 조직 순서, 팀은 부서 순서 다음 이름, 역할은 GUEST<MEMBER<ADMIN<SUPER_ADMIN, 상태는 활성<비활성<삭제<거절, 종료일은 날짜순, 빈 값은 방향과 무관하게 맨 뒤, 같으면 이름순(`#admin-sort` 블록의 `sortAdminUsers`, `test/admin-sort.test.js`). 정렬 상태는 탭을 옮겨도 유지되고 주소에는 넣지 않는다. 승인 대기 표는 정렬 없이 같은 머리 모양. `manageable` 행만 역할 드롭다운(`AppSelect`, 자기 역할 이하). 관리 열은 케밥(⋮) 버튼 하나(`AppMenu`)이고 메뉴에는 그 행에서 가능한 것만 나온다: [수정](`editable`, 이름·부서·팀, 관리 가능하면 역할·종료일), [비활성화]/[다시 승인]/[승인](`manageable`, 상태에 따라), 구분선 아래 빨간 [삭제](`manageable`, 확인창 "작성한 리뷰는 남습니다"). 할 수 있는 것이 없는 행에는 케밥을 그리지 않는다(`adminUserActions`). 승인 대기 표의 [승인]/[거절] 은 버튼 그대로. 승인·수정·사전 등록은 `ModalAlert` 와 같은 틀의 작은 폼 하나를 모드만 바꿔 쓴다. 부서·팀은 `AppCombobox`(옵션은 `apiAdminListOrg`, 팀 옵션은 고른 부서의 팀, 부서를 바꿔 팀이 그 부서에 없으면 팀을 비움, 목록에 없는 이름은 "새로 추가" 로 보내 서버가 만든다), GUEST 를 고르면 `<input type="date">` 종료일이 필수로 나온다. GUEST 종료일이 없으면 "종료일 미지정"(빨강), 7일 이내면 주황으로 표시.
    - 부서·팀 관리: 부서 행(이름·`DEV` 배지·인원 수·↑↓·케밥[수정, 팀 추가, 삭제]) 아래에 팀 칩(이름·`DEV` 배지·인원 수·수정·삭제). 팀 칩의 `DEV` 는 개발로 판정되는 팀(자체 체크 또는 부서 승계)에 붙는다. 추가·수정은 `ModalAlert` 틀의 작은 폼(이름 + "개발 조직" 체크박스. 부서가 개발 조직이면 팀 폼의 체크박스는 체크된 채 비활성이고 "부서 설정을 따릅니다." 를 보이며 팀 저장값은 그대로 둔다), 삭제는 확인창. 소속 인원이 있으면 서버 메시지("소속 인원 N명을 먼저 …")를 알림으로 보인다. 변경이 성공하면 조직 목록·관리자 사용자 표·`allUsers`(`refreshAllUsers`)를 다시 받는다.
    - 기본 제외 인원 관리: 저장은 그대로 이메일 기준(`apiSaveExcludedEmails`, 추가·해제 즉시 저장 + 실패 시 롤백)이고 화면만 바꿨다. 이름 칩(`allUsers` 에서 이메일로 찾음, `title` 에 이메일, 동명이인은 이메일 앞부분 덧붙임, 목록에 없는 이메일은 흐린 칩) + x 버튼(`aria-label="<이름> 제외 해제"`), `AppCombobox`(`allowCreate=false`, 옵션 `{value: 이메일, label: 이름, sub: '부서 · 이메일'}`, 이름·부서·이메일 부분 일치, 고르면 바로 추가하고 입력을 비움). 레거시의 이메일 직접 입력과 해제 확인창은 없앴다.
    - 레거시 "관리자 이메일 설정"·"게스트 관리" 섹션과 그 상태·함수는 삭제했다. 데이터는 화면 진입 시(`currentTab === 'admin'`) `apiAdminListUsers`·`apiAdminListOrg` 로 불러온다.
@@ -330,7 +330,24 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 | 표 머리 정렬 | `AppSortHeader`: 라벨 + 아이콘(`gap-1`, nowrap), 비활성 아이콘 `text-gray-400` |
 | 칩 | `px-2 py-1 rounded-lg text-xs border shadow-sm` + 색(누구랑 먹지? 임시 참가자 칩과 같은 틀) |
 | 모달 틀 | `fixed inset-0 bg-black bg-opacity-50 z-[10000] backdrop-blur-sm`, 상자 `bg-white rounded-lg shadow-xl max-w-sm` |
-| 배지 | GUEST `bg-gray-100 text-gray-400 border border-gray-200 rounded leading-none font-bold uppercase`(라벨 `guest`), ADMIN `bg-red-500 text-white rounded-full font-bold`, SUPER_ADMIN `bg-red-700 …`, MEMBER `bg-gray-100 text-gray-600 …`. 관리자 표·헤더 팝업·`AppSelect` 는 `text-[10px] px-2 py-0.5`. 개발 조직 DEV `bg-blue-50 text-blue-600 border border-blue-200 rounded leading-none font-bold uppercase`(라벨 `dev`, GUEST 와 같은 틀·파랑): 부서 행·누구랑 먹지? 그룹 제목 `text-[10px] px-1.5 py-0.5`, 팀 칩 `text-[9px] px-1 py-0.5` |
+| 배지 | 아래 "배지 표". 관리자 표·헤더 팝업·`AppSelect` 는 `text-[10px] px-2 py-0.5`, 누구랑 먹지? 이름 칩 옆 게스트 `text-[9px] px-1 py-0.5`(한글 세 글자가 읽히는 최소, 전에는 7px), 조 편성 애니메이션 `text-[10px] px-1.5 py-0.5`. DEV: 부서 행·그룹 제목 `text-[10px] px-1.5 py-0.5`, 팀 칩 `text-[9px] px-1 py-0.5` |
+
+배지 표(`javascript.html` 맵 한 곳). 역할은 등급이 오를수록 강해진다: 연한 배경+테두리 → 채움 → 채움+링. 네 역할 모두 같은 색 1px 테두리라 높이가 같다. 상태는 테두리 없는 연한 알약, DEV 는 각진 모서리·파랑이라 역할·상태와 겹치지 않는다.
+
+| 맵 | 키 | 라벨 | class |
+|---|---|---|---|
+| `USER_ROLE_BADGES` | GUEST | 게스트 | `bg-amber-50 text-amber-700 border border-amber-200 rounded-full leading-none font-bold` |
+| | MEMBER | 멤버 | `bg-violet-50 text-violet-700 border border-violet-200 …`(초록은 상태 "활성", 파랑은 DEV 라 보라) |
+| | ADMIN | 관리자 | `bg-orange-500 text-white border border-orange-500 …`(앱 주 색) |
+| | SUPER_ADMIN | 슈퍼관리자 | `bg-red-600 text-white border border-red-600 ring-2 ring-red-200 …` |
+| `USER_STATUS_BADGES` | PENDING | 대기 | `bg-yellow-100 text-yellow-700 rounded-full font-bold`(승인 대기 표는 배지 없이 제목으로만 구분) |
+| | APPROVED | 활성 | `bg-green-100 text-green-700 …` |
+| | DISABLED | 비활성 | `bg-gray-200 text-gray-700 …` |
+| | DELETED | 삭제 | `bg-gray-100 text-gray-400 …`(행 전체도 `opacity-50`) |
+| | REJECTED | 거절 | `bg-red-100 text-red-700 …`(연한 빨강·테두리 없음 — 채운 빨강+링인 슈퍼관리자와 구분, 다른 열) |
+| `ORG_BADGES` | DEV | dev(대문자 표시) | `bg-blue-50 text-blue-600 border border-blue-200 rounded leading-none font-bold uppercase` |
+
+상태 라벨은 계정의 지금 상태를 말한다(승인돼 전체 표로 온 사람은 "활성"). 동작 이름([승인]·[거절]·"다시 승인"·"비활성화"·"삭제")은 그대로 둔다.
 
 ---
 
