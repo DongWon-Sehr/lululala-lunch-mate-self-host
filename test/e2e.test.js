@@ -84,6 +84,9 @@ test('missing web/index.html → GET / is 503 but server still serves RPC', asyn
   addUser(app.db, { email: 'member@example.com' });
   const { session } = await app.login('member@example.com');
   assert.equal((await app.get('/', session)).status, 503);
+  // No error.html in this web dir either → short text even for a page request.
+  const page = await fetch(`${app.base}/`, { headers: { cookie: session, accept: 'text/html' } });
+  assert.deepEqual([page.status, await page.text()], [503, 'Service Unavailable']);
   assert.equal((await app.rpc('apiGetCurrentUser', [], session)).status, 200);
 });
 

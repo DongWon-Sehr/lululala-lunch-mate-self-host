@@ -33,7 +33,7 @@ export function fixtureWebDir() {
   writeFileSync(join(dir, 'index.html'), `<!DOCTYPE html><html><head><?!= include('style'); ?></head><body data-app-url="<?!= BASE_WEBAPP_URL ?>"><?!= include('gas-shim'); ?></body></html>`);
   writeFileSync(join(dir, 'style.html'), '<style>body{}</style>');
   writeFileSync(join(dir, 'gas-shim.html'), '<script>/*shim*/</script>');
-  for (const f of ['login.html', 'pending.html', 'privacy.html']) writeFileSync(join(dir, f), readWeb(f));
+  for (const f of ['login.html', 'pending.html', 'privacy.html', 'error.html']) writeFileSync(join(dir, f), readWeb(f));
   return dir;
 }
 const readWeb = (f) => readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');

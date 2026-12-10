@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.10  
-**최근작성일:** 2026.12.10 11:33:24  
+**버전:** Draft 0.11  
+**최근작성일:** 2026.12.10 11:52:17  
 **관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -155,6 +155,7 @@ lululala-lunch-mate-self-host/
 │   ├── assets/               # favicon.svg·favicon-32.png·apple-touch-icon.png (/assets/*, 인증 없음), 신규
 │   ├── login.html            # 제공자 버튼(설정된 것만)
 │   ├── pending.html          # 승인 대기 / 거절 / 비활성 / 이메일 미인증 / 게스트 기간 종료 안내
+│   ├── error.html            # 공통 오류 화면(404·429·500·503, server.js sendError), 신규
 │   └── privacy.html          # 개인정보 처리방침 (/privacy, 인증 없음)
 ├── scripts/seed.js           # CSV → SQLite (멱등)
 ├── test/*.test.js
@@ -235,6 +236,8 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 
 ### 4.5 로그인 화면 (`web/login.html`)
 
+카드 맨 위 가운데에 로고(`/assets/favicon.svg`, 60px, 제목이 바로 아래 있으므로 장식 `alt=""`), 그 아래 제목. `pending.html`·`error.html` 도 같은 자리에 같은 로고를 둔다. 카드는 화면 가운데, 좁은 화면에서는 좌우 16px 여백(`body` padding).
+
 | 블록 | 모양 |
 |---|---|
 | Google | 작은 회색 제목 "간편 로그인"(양옆 가는 선) 아래 전체 폭 버튼: 인라인 SVG 4색 "G" 로고(20px, `aria-hidden`) + 글자 `Google`, 흰 배경·회색 테두리·어두운 글자, hover 회색 배경, focus 주황 외곽선. 접근 가능한 이름은 `aria-label="Google 계정으로 로그인"`. 외부 이미지·아이콘 폰트를 쓰지 않는다 |
@@ -257,7 +260,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
    - `/<\?!=\s*APP_VERSION\s*\?>/g` → `package.json` 의 `version`(서버 시작 시 한 번 읽음). `javascript.html` 은 `const APP_VERSION = "v<?!= APP_VERSION ?>";` 로 받고 헤더·튜토리얼이 표시한다. 버전은 `package.json` 한 곳에서만 관리한다
    - 부서 순서는 주입하지 않는다. `web/department-order.html`(include 한 줄)의 `departmentOrderOf(allUsers)` 가 `apiGetAllUsers` 의 `deptOrder`(DB `departments.sort_order`)로 순서를 만들고 `makeDepartmentCompare(order)` 로 정렬한다. 그래서 관리자 설정에서 순서·이름을 바꾸면 `allUsers` 를 다시 받는 즉시 누구랑 먹지? 에 반영된다(새로고침 없음). 규칙: 순서 있는 부서(`/` 앞) 순 → 나머지 가나다순 → `Not Assigned`·`Guest` 맨 뒤, 같은 부서 안에서는 직속 먼저 그다음 팀 가나다순, 공백 무시. 누구랑 먹지? 부서 그룹(`usersByDepartment`)이 쓴다(레거시는 `.sort()` 코드 단위 순). Dev Mix 의 개발 부서 판정(`includes`)과는 무관하다.
    - `<head>` 바로 뒤에 `<meta charset>`, viewport meta, `<title>뉴슐랭 가이드</title>` 를 넣는다(레거시 `doGet` 의 `setTitle`·`addMetaTag` 대체).
-   - `web/index.html` 이 없으면 서버는 기동하되 `GET /` 가 503 과 안내 문구를 준다. `createApp({ webDir })` 로 경로를 바꿀 수 있다(테스트 픽스처용).
+   - `web/index.html` 이 없으면 서버는 기동하되 `GET /` 가 503(공통 오류 화면, 7장)을 준다. `createApp({ webDir })` 로 경로를 바꿀 수 있다(테스트 픽스처용).
 3. `index.html` 의 `<?!= include('javascript'); ?>` 바로 앞에 `<?!= include('gas-shim'); ?>` 한 줄을 추가한다.
 4. `web/gas-shim.html`:
 
@@ -313,7 +316,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 
 | 항목 | 값 |
 |---|---|
-| 글꼴 | Noto Sans KR(300·400·500·700, Google Fonts). 독립 페이지(login·pending·privacy)도 같은 글꼴 |
+| 글꼴 | Noto Sans KR(300·400·500·700, Google Fonts). 독립 페이지(login·pending·privacy·error)도 같은 글꼴 |
 | 주 색 | 주 버튼 `bg-orange-500 hover:bg-orange-600 text-white font-bold`, 강조 글자 `text-orange-600`, 선택·활성 배경 `bg-orange-50`/`bg-orange-100 text-orange-700`, hover 행 `hover:bg-orange-50` |
 | 회색 | 페이지 배경 `bg-gray-50`, 본문 `text-gray-800`, 보조 `text-gray-500`, 흐린 `text-gray-400`, 테두리 `border`(= gray-200) |
 | 위험 | 글자 `text-red-500`(hover `text-red-700`), 메뉴 항목 `text-red-600` |
@@ -524,13 +527,25 @@ FROM restaurant r WHERE r.enabled = 1;
 | `GET /privacy` | 없음 | 개인정보 처리방침 정적 HTML (Google OAuth 앱 게시용 URL) |
 | `GET /auth/:provider`, `GET /auth/callback/:provider` | 없음 | 4.3 |
 | `POST /auth/logout` | 세션 + Origin | 4.3 |
-| `GET /`, `/wheel`, `/lunch-mate`, `/hall-of-fame`, `/mypage`, `/admin`, `/admin/org`, `/admin/excluded` | 세션(없으면 302 `/login`) | 조립된 index HTML. 목록은 `server.js` `VIEW_PATHS` 하나이고 프론트 `VIEW_PATHS`·`ADMIN_TAB_PATHS` 합집합과 같은지 테스트가 검사한다. 그 외 경로는 404 |
+| `GET /`, `/wheel`, `/lunch-mate`, `/hall-of-fame`, `/mypage`, `/admin`, `/admin/org`, `/admin/excluded` | 세션(없으면 302 `/login`) | 조립된 index HTML. 목록은 `server.js` `VIEW_PATHS` 하나이고 프론트 `VIEW_PATHS`·`ADMIN_TAB_PATHS` 합집합과 같은지 테스트가 검사한다. 그 외 경로는 404(로그인 없이 공통 오류 화면, `/login` 으로 보내지 않음) |
 | `GET /avatar/<key>.svg` | 세션(없으면 401) | 기본 아바타 SVG(2.3). key 는 `^[A-Za-z0-9_-]{1,64}$`(사용자 id), 아니면 404. `Cache-Control: private, max-age=31536000, immutable` |
 | `GET /assets/<file>` | 없음 | `web/assets/` 의 파일. 이름은 `^[\w.-]+$`·점으로 시작하지 않음, 확장자 `.svg`(`image/svg+xml`)·`.png`(`image/png`)만, 아니면 404. 경로를 해석하지 않고 이름만 붙이므로 상위 경로로 나갈 수 없다. `Cache-Control: public, max-age=2592000`, `nosniff`. rate limit 제외 |
 | `GET /favicon.ico` | 없음 | `favicon-32.png` 를 그대로 응답(브라우저 기본 요청의 404 방지) |
 | `POST /api/rpc/:name` | 세션 + Origin (+ ADMIN 표시된 함수는 role 검사) | 2.1. 본문 100KB 제한. 미등록 이름은 404 |
 
-HTML 응답(메뉴 경로, `/login`, `/pending`, `/privacy`)은 모두 `X-Frame-Options: DENY`·`Content-Security-Policy: frame-ancestors 'none'` 을 붙인다(클릭재킹 방지). 앱이 띄우는 지도 iframe 에는 영향이 없다. 같은 헬퍼(`sendHtml`)가 `</head>` 앞에 파비콘 링크 3줄(`/assets/favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`)을 넣는다.
+HTML 응답(메뉴 경로, `/login`, `/pending`, `/privacy`, 오류 화면)은 모두 `X-Frame-Options: DENY`·`Content-Security-Policy: frame-ancestors 'none'` 을 붙인다(클릭재킹 방지). 앱이 띄우는 지도 iframe 에는 영향이 없다. 같은 헬퍼(`sendHtml`)가 `</head>` 앞에 파비콘 링크 3줄(`/assets/favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`)을 넣는다.
+
+오류 응답(`server.js` `sendError`): 페이지 요청 — `GET`/`HEAD` 이고 `Accept` 에 `text/html` 이 있고 경로가 `/api/*`·`/assets/*`·`/avatar/*`·`/healthz`·`/favicon.ico` 가 아님 — 에는 공통 오류 화면 `web/error.html` 을 `sendHtml` 로 보낸다(파비콘 링크·`X-Frame-Options`·CSP·`Cache-Control: no-store` 동일, 상태 코드는 그대로). 그 밖의 요청은 짧은 텍스트(`Not Found` 등 표준 상태 문구) 또는 RPC JSON `{success,message}` 그대로다(프론트 shim 이 RPC 401/403 을 해석). 템플릿은 시작할 때 한 번 읽고, 못 읽으면 텍스트로 응답한다. 화면에 넣는 값은 상태 코드와 서버 고정 문구뿐이다(요청 경로·예외 메시지·스택은 넣지 않고 예외는 서버 로그에만).
+
+| 상태 | 쓰는 곳 | 제목 / 설명 |
+|---|---|---|
+| 404 | 등록되지 않은 경로(메뉴 아닌 경로, `/admin/없는것`, 꺼진 제공자의 `/auth/:provider`) | 페이지를 찾을 수 없습니다 / 주소가 바뀌었거나 없는 페이지입니다. |
+| 429 | `/login`·`/pending`·`/privacy`·`/auth/*` rate limit(`Retry-After` 유지) | 요청이 너무 많습니다 / 잠시 후 다시 시도해 주세요. |
+| 500 | 요청 처리 중 예기치 않은 예외 | 일시적인 오류가 발생했습니다 / 잠시 후 다시 시도해 주세요. |
+| 503 | `web/index.html` 없음 | 서비스를 준비 중입니다 / 잠시 후 다시 시도해 주세요. |
+| 403·그 외 | 문구 맵(403 "접근할 수 없습니다")은 있으나 지금 페이지 요청에 403 을 내는 곳은 없다 | 그 외: 요청을 처리할 수 없습니다 / 홈으로 돌아가 다시 시도해 주세요. |
+
+화면은 login 과 같은 카드(로고 → 큰 주황 상태 코드 → 제목 → 회색 한 줄 설명 → [이전으로](`history.back()`) [홈으로](`/` 링크, 스크립트 없이 동작)). 그대로 둔 응답: `/assets/*`·`/avatar/*` 404·401, `/healthz`, RPC 의 JSON 401·403·404·413·400, `POST /auth/logout` Origin 불일치 403 텍스트(폼 POST), 비-GET 요청의 404 텍스트, OAuth 콜백 실패(state 불일치·코드 교환 실패)는 지금처럼 `/login` 으로 302(오류 화면 없음), 이메일 미인증은 `/pending?reason=no_email`. 405 는 쓰지 않는다(없는 메서드·경로는 404).
 
 Rate limit: 인증 없이 열리는 `/login`, `/pending`, `/privacy`, `/auth/*` 는 클라이언트 IP당 분당 30회(메모리 고정 윈도, 코드 상수). 초과 시 429 + `Retry-After`. `/healthz` 와 RPC 는 제외한다(RPC 는 승인된 세션이 필요하고, 사무실 전체가 같은 공인 IP 로 나갈 수 있어서).
 

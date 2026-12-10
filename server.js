@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, STATUS_CODES } from 'node:http';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AVATAR_KEY_RE, avatarSvg } from './src/avatar.js';
@@ -17,6 +17,33 @@ const ASSET_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 /** Menu paths served as the SPA (web/javascript.html VIEW_PATHS must list the same; checked in test/e2e.test.js). */
 export const VIEW_PATHS = ['/', '/wheel', '/lunch-mate', '/hall-of-fame', '/mypage', '/admin', '/admin/org', '/admin/excluded'];
+
+/** Error page wording by status (web/error.html). Fixed strings only: no request data or exception text reaches the page. */
+const ERROR_TEXT = {
+  403: ['접근할 수 없습니다', '이 페이지를 볼 권한이 없습니다.'],
+  404: ['페이지를 찾을 수 없습니다', '주소가 바뀌었거나 없는 페이지입니다.'],
+  429: ['요청이 너무 많습니다', '잠시 후 다시 시도해 주세요.'],
+  500: ['일시적인 오류가 발생했습니다', '잠시 후 다시 시도해 주세요.'],
+  503: ['서비스를 준비 중입니다', '잠시 후 다시 시도해 주세요.'],
+};
+const ERROR_DEFAULT = ['요청을 처리할 수 없습니다', '홈으로 돌아가 다시 시도해 주세요.'];
+// Machine endpoints keep their short text/JSON errors (the frontend shim reads RPC 401/403).
+const NO_ERROR_PAGE = /^\/(api|assets|avatar)\/|^\/(healthz|favicon\.ico)$/;
+
+/**
+ * Error response: the common error page for a browser page request (GET/HEAD, Accept text/html, not a machine path),
+ * otherwise short plain text as before. Falls back to text when web/error.html could not be read.
+ */
+function sendError(app, req, res, path, status, headers = {}) {
+  const wantsPage = (req.method === 'GET' || req.method === 'HEAD') && /text\/html/.test(req.headers.accept || '') && !NO_ERROR_PAGE.test(path);
+  if (!wantsPage || !app.errorHtml) {
+    res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...headers }).end(STATUS_CODES[status]);
+    return;
+  }
+  const [title, message] = ERROR_TEXT[status] || ERROR_DEFAULT;
+  const fill = { status: String(status), title, message };
+  sendHtml(res, status, app.errorHtml.replace(/\{\{(status|title|message)\}\}/g, (_, k) => fill[k]), headers);
+}
 
 /** The app version lives only in package.json; read once at startup and shown in the header. */
 export const APP_VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
@@ -132,12 +159,17 @@ async function handleRpc(app, req, res, name) {
 
 /** app = { env, db, adapters?, webDir? } → http.Server (not listening). */
 export function createApp({ env, db, adapters = createAdapters(env), webDir = fileURLToPath(new URL('./web/', import.meta.url)) }) {
-  const app = { env, db, adapters, webDir, indexHtml: null };
+  const app = { env, db, adapters, webDir, indexHtml: null, errorHtml: null };
   const rateLimit = createRateLimiter();
   try {
     app.indexHtml = assembleIndex(webDir);
   } catch (err) {
     console.error(`[web] index 조립 실패: ${err.message}`);
+  }
+  try {
+    app.errorHtml = readFileSync(join(webDir, 'error.html'), 'utf8');
+  } catch {
+    console.warn(`[web] ${webDir}error.html 없음. 오류 응답은 짧은 텍스트`);
   }
   if (!app.indexHtml) console.warn(`[web] ${webDir}index.html 없음 또는 조립 실패. GET / 는 503`);
 
@@ -160,8 +192,7 @@ export function createApp({ env, db, adapters = createAdapters(env), webDir = fi
       if (['/login', '/pending', '/privacy'].includes(url.pathname) || url.pathname.startsWith('/auth/')) {
         const retryAfter = rateLimit(clientIp(req), AUTH_LIMIT);
         if (retryAfter) {
-          res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': String(retryAfter) }).end('Too Many Requests');
-          return;
+          return sendError(app, req, res, url.pathname, 429, { 'Retry-After': String(retryAfter) });
         }
       }
       if (await handleAuth(app, req, res, url)) return;
@@ -179,14 +210,14 @@ export function createApp({ env, db, adapters = createAdapters(env), webDir = fi
           res.writeHead(302, { Location: '/login' }).end();
           return;
         }
-        if (!app.indexHtml) return sendHtml(res, 503, '프론트 파일(web/index.html)이 준비되지 않았습니다. 잠시 후 다시 시도해 주세요.');
+        if (!app.indexHtml) return sendError(app, req, res, url.pathname, 503);
         return sendHtml(res, 200, app.indexHtml);
       }
-      res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not Found');
+      sendError(app, req, res, url.pathname, 404);
     } catch (err) {
       console.error(`[http] ${req.method} ${url.pathname}: ${err.stack || err}`);
-      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' });
-      res.end('Internal Server Error');
+      if (!res.headersSent) sendError(app, req, res, url.pathname, 500);
+      else res.end();
     }
   });
 }
