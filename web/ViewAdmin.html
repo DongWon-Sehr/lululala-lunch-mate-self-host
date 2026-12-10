@@ -90,7 +90,7 @@
           </label>
           <label class="flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer whitespace-nowrap">
             <input type="checkbox" v-model="includeRejected" class="accent-orange-500 w-4 h-4" />
-            거절 포함
+            승인 거절 포함
           </label>
         </div>
       </div>
@@ -124,6 +124,8 @@
                   :options="roleOptions"
                   align="center"
                   size="sm"
+                  uniform-width
+                  borderless
                   :aria-label="user.name + ' 역할'"
                 ></app-select>
                 <span v-else-if="USER_ROLE_BADGES[user.role]" :class="['text-[10px] px-2 py-0.5 whitespace-nowrap', USER_ROLE_BADGES[user.role].class]">{{ USER_ROLE_BADGES[user.role].label }}</span>
