@@ -6,7 +6,7 @@ import vm from 'node:vm';
 
 const js = fs.readFileSync(new URL('../web/javascript.html', import.meta.url), 'utf8');
 const block = js.slice(js.indexOf('// #admin-sort:'), js.indexOf('// #/admin-sort'));
-const { sortAdminUsers } = vm.runInNewContext(block + '; ({ sortAdminUsers })');
+const { sortAdminUsers, approvalQueue } = vm.runInNewContext(block + '; ({ sortAdminUsers, approvalQueue })');
 const comp = fs.readFileSync(new URL('../web/AppSortHeader.html', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
 const ctx = {};
 ctx.window = ctx;
@@ -56,4 +56,18 @@ test('AppSortHeader: cycle desc → asc → default, icons, aria-sort, small API
   assert.deepEqual(Object.keys(AppSortHeader.props).sort(), ['label', 'modelValue', 'sortKey']);
   assert.match(AppSortHeader.template, /<button type="button"/);
   assert.match(AppSortHeader.template, /<slot>/);
+});
+
+test('approval queue: PENDING only by default; with rejected, PENDING first then newest', () => {
+  const users = [
+    { name: 'r-old', status: 'REJECTED', created_at: '2026-01-01T00:00:00Z' },
+    { name: 'p-old', status: 'PENDING', created_at: '2026-02-01T00:00:00Z' },
+    { name: 'ok', status: 'APPROVED', created_at: '2026-06-01T00:00:00Z' },
+    { name: 'r-new', status: 'REJECTED', created_at: '2026-05-01T00:00:00Z' },
+    { name: 'p-new', status: 'PENDING', created_at: '2026-04-01T00:00:00Z' },
+    { name: 'off', status: 'DISABLED', created_at: '2026-07-01T00:00:00Z' },
+  ];
+  const names = (inc) => Array.from(approvalQueue(users, inc), (u) => u.name).join(',');
+  assert.equal(names(false), 'p-new,p-old');
+  assert.equal(names(true), 'p-new,p-old,r-new,r-old');
 });

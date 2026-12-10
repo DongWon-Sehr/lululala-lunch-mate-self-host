@@ -302,3 +302,17 @@ test('user org fields: ids or names ("새로 추가" in one transaction), joined
   const pre = (await call('admin', 'apiAdminPreapproveUser', { email: 'p2@example.com', department_name: '다본부', team_name: '라' })).data;
   assert.deepEqual([pre.department, pre.department_id], ['다본부/라', other.id]);
 });
+
+test('rejected users can be approved again through apiAdminSetUserStatus with the same rules', async (t) => {
+  const { app, u, call, row } = await setup(t);
+  const rejected = addUser(app.db, { email: 'rej@example.com', status: 'REJECTED' });
+  const rejectedAdmin = addUser(app.db, { email: 'rejadmin@example.com', role: 'ADMIN', status: 'REJECTED' });
+  const rejectedSup = addUser(app.db, { email: 'rejsup@example.com', role: 'SUPER_ADMIN', status: 'REJECTED' });
+  assert.equal((await call('admin', 'apiAdminSetUserStatus', rejected.id, 'APPROVED', 'GUEST', kstDate(7))).data.status, 'APPROVED');
+  assert.deepEqual([row('rej@example.com').role, row('rej@example.com').expires_on], ['GUEST', kstDate(7)]);
+  assert.equal((await call('admin', 'apiAdminSetUserStatus', rejectedAdmin.id, 'APPROVED')).data.role, 'MEMBER'); // ADMIN+ come back as MEMBER
+  assert.equal((await call('admin', 'apiAdminSetUserStatus', rejectedSup.id, 'APPROVED')).message, '상위 역할의 사용자는 변경할 수 없습니다.');
+  assert.equal(row('rejsup@example.com').status, 'REJECTED');
+  assert.equal((await call('admin', 'apiAdminSetUserStatus', u.admin.id, 'APPROVED')).success, false); // not on oneself
+  assert.equal((await call('member', 'apiAdminSetUserStatus', rejected.id, 'APPROVED')).success, false);
+});

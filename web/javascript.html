@@ -51,6 +51,11 @@
       })
       .map((x) => x.u);
   };
+  /** 승인 대기 목록: PENDING (+ REJECTED when asked), PENDING first, then newest first (created_at). */
+  const approvalQueue = (users, includeRejected) =>
+    users
+      .filter((u) => u.status === 'PENDING' || (includeRejected && u.status === 'REJECTED'))
+      .sort((a, b) => (a.status === 'PENDING' ? 0 : 1) - (b.status === 'PENDING' ? 0 : 1) || String(b.created_at).localeCompare(String(a.created_at)));
   // #/admin-sort
 
   // #merge-selection: 누구랑 먹지? selection when the member list is reloaded (test/list-range.test.js).
@@ -358,7 +363,11 @@
       const excludedEmailsList = ref([]);
       const isAdminLoading = ref(false);
       const adminUsers = ref([]);
-      const pendingAdminUsers = computed(() => adminUsers.value.filter(u => u.status === 'PENDING'));
+      const pendingAdminUsers = computed(() => adminUsers.value.filter(u => u.status === 'PENDING')); // tab badge counts these only
+      // "승인 거절도 포함": rejected people can be approved again from the same list (kept across tabs, reset on reload).
+      const includeRejected = ref(false);
+      const approvalUsers = computed(() => approvalQueue(adminUsers.value, includeRejected.value));
+      const rejectedCount = computed(() => adminUsers.value.filter((u) => u.status === 'REJECTED').length);
       // 전체 사용자 표 정렬 상태; survives tab switches, not put in the URL.
       const adminUserSort = ref({ key: null, dir: null });
       const sortedAdminUsers = computed(() => sortAdminUsers(adminUsers.value, adminUserSort.value, orgList.value.map((d) => d.name)));
@@ -3006,6 +3015,9 @@
         USER_FORM_TITLES,
         orgList,
         adminUserSort,
+        includeRejected,
+        approvalUsers,
+        rejectedCount,
         appAriaSort,
         sortedAdminUsers,
         deptNameOptions,
