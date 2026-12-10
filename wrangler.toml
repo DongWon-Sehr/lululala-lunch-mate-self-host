@@ -5,7 +5,7 @@ compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
 
 [vars]
-NODE_ENV = "production" # 로컬은 .dev.vars 가 development 로 덮는다
+NODE_ENV = "production" # 로컬은 .env(자동 로드) 가 development 로 덮는다
 
 [[d1_databases]]
 binding = "DB"

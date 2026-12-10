@@ -10,8 +10,7 @@ test('clientIp: CF-Connecting-IP only (X-Forwarded-For ignored), recorded on the
   const app = await startApp();
   t.after(app.close);
   addUser(app.db, { email: 'member@example.com' });
-  const start = await app.get('/auth/fake?email=member%40example.com');
-  const loc = new URL(start.headers.get('location'));
-  await app.fetch(loc.pathname + loc.search, { headers: { cookie: app.cookieOf(start, 'llm_oauth_state'), 'cf-connecting-ip': '203.0.113.9' } });
+  const { stateCookie, callbackPath } = await app.beginLogin();
+  await app.fetch(callbackPath('member@example.com'), { headers: { cookie: stateCookie, 'cf-connecting-ip': '203.0.113.9' } });
   assert.equal(app.db.prepare('SELECT ip FROM sessions').get().ip, '203.0.113.9');
 });

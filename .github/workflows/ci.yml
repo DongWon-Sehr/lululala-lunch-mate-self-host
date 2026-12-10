@@ -21,5 +21,5 @@ jobs:
       - run: npm test
       # web/ assembly failures surface here instead of as a 503 after deploy.
       - run: npm run build
-      # Real runtime (workerd + local D1), no Cloudflare account: routing, node:crypto, D1 batch, fake login, RPC.
+      # Real runtime (workerd + local D1), no Cloudflare account: routing, node:crypto, D1, login page (Google only, /auth/fake 404), session RPC.
       - run: npm run smoke

@@ -50,8 +50,20 @@ const ASSETS = {
   },
 };
 
-export async function startApp({ envOverrides = {}, adapters, webDir = fixtureWebDir(), db = makeDb() } = {}) {
-  const vars = { NODE_ENV: 'test', APP_ORIGIN: ORIGIN, APP_SECRET: 'x'.repeat(40), OAUTH_FAKE_ENABLED: 'true', ...envOverrides };
+/**
+ * Test-only Google stand-in (injected through createHandler's adapters, never in src/): the callback "code" is the email.
+ * `profile` adds or overrides fields of the returned profile, e.g. { name, picture, emailVerified }.
+ */
+export const testGoogleAdapter = (profile = () => ({})) => ({
+  buildAuthorizeUrl: (_provider, redirectUri, state) => `https://accounts.example.test/auth?${new URLSearchParams({ redirect_uri: redirectUri, state })}`,
+  async exchangeCode(_provider, code) {
+    const email = String(code).trim().toLowerCase();
+    return { provider: 'google', providerUserId: email, email, emailVerified: Boolean(email), name: email, ...profile(email) };
+  },
+});
+
+export async function startApp({ envOverrides = {}, adapters = { google: testGoogleAdapter() }, webDir = fixtureWebDir(), db = makeDb() } = {}) {
+  const vars = { NODE_ENV: 'test', APP_ORIGIN: ORIGIN, APP_SECRET: 'x'.repeat(40), GOOGLE_CLIENT_ID: 'test-id', GOOGLE_CLIENT_SECRET: 'test-secret', ...envOverrides };
   const env = loadEnv(vars);
   const handle = createHandler({ pages: buildPages(webDir), adapters });
   const bindings = { ...vars, DB: d1(db), ASSETS };
@@ -60,13 +72,17 @@ export async function startApp({ envOverrides = {}, adapters, webDir = fixtureWe
   const get = (path, cookie = '') => fetchApp(path, { headers: { cookie } });
   const cookieOf = (res, name) => res.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => c.startsWith(`${name}=`) && c.length > name.length + 1);
 
-  /** Runs the OAuth dance; returns { res, session } where session is the llm_session cookie pair or undefined. */
-  async function login(email, provider = 'fake') {
-    const start = await get(`/auth/${provider}?email=${encodeURIComponent(email)}`);
-    const stateCookie = cookieOf(start, 'llm_oauth_state');
-    const loc = new URL(start.headers.get('location'));
-    const cbPath = provider === 'fake' ? loc.pathname + loc.search : `/auth/callback/${provider}?code=${encodeURIComponent(email)}&state=${loc.searchParams.get('state')}`;
-    const res = await get(cbPath, stateCookie);
+  /** The OAuth start: { stateCookie, callbackPath(code) } as Google would send the browser back. */
+  async function beginLogin() {
+    const start = await get('/auth/google');
+    const state = new URL(start.headers.get('location')).searchParams.get('state');
+    return { stateCookie: cookieOf(start, 'llm_oauth_state'), callbackPath: (code) => `/auth/callback/google?${new URLSearchParams({ code, state })}` };
+  }
+
+  /** Runs the OAuth dance (start → callback with code = email); returns { res, session } (llm_session cookie pair or undefined). */
+  async function login(email) {
+    const { stateCookie, callbackPath } = await beginLogin();
+    const res = await get(callbackPath(email), stateCookie);
     return { res, session: cookieOf(res, 'llm_session') };
   }
 
@@ -77,5 +93,5 @@ export async function startApp({ envOverrides = {}, adapters, webDir = fixtureWe
       body: JSON.stringify({ args }),
     });
 
-  return { db, d1: bindings.DB, env, fetch: fetchApp, get, login, rpc, cookieOf, close: () => {} };
+  return { db, d1: bindings.DB, env, fetch: fetchApp, get, beginLogin, login, rpc, cookieOf, close: () => {} };
 }

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "node scripts/build.js",
-    "dev": "npm run build && wrangler d1 migrations apply lululala-lunchmate --local && wrangler pages dev",
+    "dev": "npm run build && wrangler d1 migrations apply lululala-lunchmate --local && wrangler pages dev --port 3300",
     "test": "node --test test/*.test.js",
     "seed": "node scripts/seed.js",
     "smoke": "sh scripts/smoke.sh"

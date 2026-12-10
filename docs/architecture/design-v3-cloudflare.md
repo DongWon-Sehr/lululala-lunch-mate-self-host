@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 전환 설계 (Node 서버 + Docker·Caddy → Cloudflare Pages + Pages Functions + D1)  
-**버전:** Draft 0.5  
-**최근작성일:** 2026.12.10 15:21:26  
+**버전:** Draft 0.6  
+**최근작성일:** 2026.12.10 15:34:11  
 **관련 문서:** [design.md](./design.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **상태:** 사용자 승인(열린 질문 10개 모두 권장안, 14장). M1~M5 로컬 구현 완료(2.1 로컬 확인, 15장 설계와 달라진 점). 첫 배포(M4 사용자 단계) 전.
 
@@ -37,14 +37,14 @@
 - 화면 `web/*.html`(Vue CDN·Tailwind CDN·`gas-shim`). 파일 내용은 그대로, 조립 시점만 바뀐다.
 - 테이블 구조(컬럼·제약·인덱스). PRAGMA 3줄만 빠진다.
 - 업무 규칙·권한(policy.md), RPC 이름과 계약 `POST /api/rpc/:name` → `{ success, data, message }`, shim 의 401/403 해석.
-- 쿠키 이름(`llm_session`, `llm_oauth_state`), 세션 정책(7일 슬라이딩·30일 절대, 토큰 SHA-256 해시 저장), OAuth state HMAC, Origin 검사, Fake 로그인의 로컬 전용 조건.
+- 쿠키 이름(`llm_session`, `llm_oauth_state`), 세션 정책(7일 슬라이딩·30일 절대, 토큰 SHA-256 해시 저장), OAuth state HMAC, Origin 검사, Fake 로그인의 로컬 전용 조건(v3.1.0 에서 Fake 로그인 자체를 제거).
 - 경로 목록(`VIEW_PATHS`, `/login`, `/pending`, `/privacy`, `/auth/*`, `/avatar/*`, `/assets/*`, `/favicon.ico`, `/healthz`)과 오류 화면 규칙. 단 429 는 더 이상 나오지 않는다(7.3).
 - 시드 규칙(기본 = 없는 것만 추가, `-f` = 덮어쓰기와 보호 규칙, 레거시 데이터는 식당 테이블이 비었을 때만).
 
 ### 1.3 바뀌는 것
 - 실행 환경: Node `http` 서버 → Workers 런타임(Pages Functions). `node:fs`·`node:sqlite`·`setInterval`·프로세스 메모리 상태를 쓸 수 없다.
 - DB 접근: 동기 `DatabaseSync` → 비동기 D1. 트랜잭션은 `batch()` 만.
-- 설정: `.env` → Cloudflare 시크릿·`wrangler.toml` `[vars]`·로컬 `.dev.vars`.
+- 설정: `.env` → Cloudflare 시크릿·`wrangler.toml` `[vars]`·로컬 `.env`(`wrangler pages dev` 가 실행 폴더의 `.env` 를 자동 로드(`.dev.vars` 가 있으면 무시됨), v3.1.0. 전에는 `.dev.vars`).
 - 백업: `VACUUM INTO` 파일 → D1 Time Travel(무료 7일) + 필요 시 수동 `wrangler d1 export`.
 - 배포: 서버에서 `docker compose` → GitHub Actions + wrangler.
 - 클라이언트 IP: `X-Forwarded-For` 규칙 → `CF-Connecting-IP`.
@@ -83,7 +83,7 @@
 | Workers/Functions 한도(무료) | 요청 10만/일(UTC 자정 초기화), 요청당 CPU 10 ms, 서브요청 50, 메모리 128 MB. 정적 파일 요청은 무료·무제한 | https://developers.cloudflare.com/workers/platform/limits/ · https://developers.cloudflare.com/pages/functions/pricing/ |
 | Pages 한도 | 파일 2만 개, 파일당 25 MiB, direct upload 배포 횟수 한도 문서 없음 | https://developers.cloudflare.com/pages/platform/limits/ |
 | `_headers` | Functions 응답에는 적용 안 됨(코드에서 넣어야 함). 규칙 100개 | https://developers.cloudflare.com/pages/configuration/headers/ |
-| 로컬 개발 | `wrangler pages dev` 포트 8788, D1 은 `.wrangler/state` 에 로컬 저장. 로컬 시크릿은 `.dev.vars` 또는 `.env`(`.dev.vars` 가 있으면 `.env` 는 무시) | https://developers.cloudflare.com/pages/functions/local-development/ · https://developers.cloudflare.com/workers/configuration/secrets/ |
+| 로컬 개발 | `wrangler pages dev --port 3300`(실행 폴더의 `.env` 자동 로드)(v3.1.0, 전에는 기본 8788·`.dev.vars`), D1 은 `.wrangler/state` 에 로컬 저장. 로컬 시크릿은 `.env`(gitignore) | https://developers.cloudflare.com/pages/functions/local-development/ · https://developers.cloudflare.com/workers/configuration/secrets/ |
 | 시크릿 | `wrangler pages secret put|bulk|list|delete --project-name`. 그 시크릿을 쓰는 배포보다 먼저 설정. `pages deploy` 에 시크릿 플래그 없음 | https://developers.cloudflare.com/workers/wrangler/commands/pages/ · https://developers.cloudflare.com/pages/functions/bindings/ |
 | 배포 | `pages project create <이름> --production-branch main`. `pages deploy --branch X` 는 X 가 프로덕션 브랜치가 아니면 미리보기. `--branch=main` 이 프로덕션으로 가는지는 문서상 미확인(참고 저장소가 이 방식으로 운영 중) | https://developers.cloudflare.com/pages/get-started/direct-upload/ |
 | API 토큰 | Account › Cloudflare Pages › Edit + D1 Edit. 그 밖의 권한(Account Settings Read 등) 필요 여부 미확인 | https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/ · https://developers.cloudflare.com/fundamentals/api/reference/permissions/ |
@@ -159,12 +159,12 @@ lululala-lunch-mate-self-host/
 ├── scripts/
 │   ├── build.js              # web → src/generated/pages.js + dist/(assets, _routes.json, _headers)
 │   ├── seed.js               # 방식 B(8장)
-│   └── smoke.sh              # CI 용: wrangler pages dev 띄우고 healthz·fake 로그인·RPC 1개
+│   └── smoke.sh              # CI 용: wrangler pages dev 띄우고 healthz·로그인 화면·임시 D1 세션으로 RPC 1개
 ├── test/
 │   ├── d1.js                 # 신규: node:sqlite 위 D1 모양 shim(테스트·시드 로컬 계산 전용)
 │   └── *.test.js
 ├── wrangler.toml
-├── .dev.vars.example         # .env.example 대체
+├── .env.example              # 로컬 .env 키 목록(v3.1.0, 전에는 .dev.vars.example)
 ├── .github/workflows/ci.yml  deploy.yml
 ├── dist/                     # 빌드 산출(gitignore)
 └── seed/  data/              # gitignore(개인정보). data/ 는 시드 전 스냅샷 백업 보관용으로만 남음
@@ -179,7 +179,7 @@ compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
 
 [vars]
-NODE_ENV = "production"          # 로컬은 .dev.vars 가 development 로 덮는다
+NODE_ENV = "production"          # 로컬은 .env(자동 로드) 가 development 로 덮는다
 
 [[d1_databases]]
 binding = "DB"
@@ -375,10 +375,11 @@ D1 이름은 `wrangler.toml` 에 고정하므로 GitHub 변수를 새로 만들 
 - Origin 검사(`assertSameOrigin`)는 `request.headers.get('origin'|'referer')` 로. 배포마다 생기는 해시 주소(`<hash>.lululala-lunchmate.pages.dev`)에서 RPC 를 부르면 Origin 불일치 403, 로그인은 `APP_ORIGIN` 으로 돌아가므로 해시 주소에서는 앱을 쓸 수 없다(의도한 동작).
 - 나중에 자체 도메인을 붙이면 `APP_ORIGIN` 이 바뀌어 기존 세션 쿠키는 새 주소에서 보이지 않는다(전원 다시 로그인). Google 콘솔에 새 redirect URI 추가 필요.
 
-### 7.3 Fake 로그인
-- 조건 유지: `OAUTH_FAKE_ENABLED=true` 는 `APP_ORIGIN` 이 `http://localhost`·`127.0.0.1` 일 때만, `NODE_ENV=production` 이면 거부.
-- 운영: `wrangler.toml` `[vars] NODE_ENV=production`, `OAUTH_FAKE_ENABLED` 는 어디에도 두지 않는다.
-- 로컬: `.dev.vars` 에 `NODE_ENV=development`, `APP_ORIGIN=http://localhost:8788`, `OAUTH_FAKE_ENABLED=true`(`.dev.vars` 는 로컬에서만 읽힘).
+### 7.3 로그인 수단(v3.1.0: 개발용 Fake 로그인 제거)
+- 로그인은 운영·로컬 모두 Google 하나다. Fake 제공자(`/auth/fake`·`/auth/callback/fake`, `FakeOAuthAdapter`, `OAUTH_FAKE_ENABLED`)는 코드에서 지웠다.
+- 운영: `wrangler.toml` `[vars] NODE_ENV=production`.
+- 로컬: `.env` 에 `NODE_ENV=development`, `APP_ORIGIN=http://localhost:3300`, Google 키(필수, 리디렉션 URI `http://localhost:3300/auth/callback/google`). `npm run dev` 가 `(.env 자동 로드)` 로 읽는다.
+- 테스트는 `test/helpers.js` 의 테스트 전용 어댑터를 `createHandler({ adapters })` 로 주입하고, 스모크는 임시 D1 에 사용자·세션 행을 넣고 쿠키로 확인한다.
 - `env.js` 거부 규칙 위반은 요청마다 500 + 로그로 드러난다(5장).
 
 ### 7.4 클라이언트 IP
@@ -430,7 +431,7 @@ DEPARTMENT_ORDER=임원,경영지원본부 DEV_ORGS=솔루션개발본부 npm ru
 1. checkout, `actions/setup-node`(`.nvmrc` = 24, npm 캐시), `npm ci`
 2. `npm test`(node:test 113개 안팎, 10장)
 3. `npm run build`(조립 실패를 여기서 잡음)
-4. 스모크 `npm run smoke`: `.dev.vars.example` 을 `.dev.vars` 로 복사(Fake 켬, 임의 `APP_SECRET`) → `wrangler d1 migrations apply lululala-lunchmate --local` → `wrangler pages dev dist` 백그라운드 → `GET /healthz` 200, fake 로그인 302 + `llm_session`, `POST /api/rpc/apiGetCurrentUser` 성공, `GET /assets/favicon.svg` 200 → 종료. 실제 workerd·D1(SQLite)에서 `node:crypto`·batch·라우팅을 확인하는 유일한 자동 검사다. Cloudflare 계정이 필요 없다(로컬 시뮬레이션).
+4. 스모크 `npm run smoke`: 임시 상태 폴더에 `wrangler d1 migrations apply --local` → 사용자·세션 행 INSERT(토큰 SHA-256) → `wrangler pages dev` 를 `--binding`(더미 Google 키·임의 `APP_SECRET`)으로 백그라운드 → `GET /healthz`·`/assets/favicon.svg`·`/login`(Google 버튼) 200, 세션 없는 RPC 401, `/auth/fake`·`/auth/callback/fake` 404, `/auth/google` → accounts.google.com 302 + state 쿠키, 세션 쿠키로 `apiGetCurrentUser` 성공·`GET /` 200 → 종료(v3.1.0, 전에는 Fake 로그인). 실제 workerd·D1(SQLite)에서 `node:crypto`·batch·라우팅을 확인하는 유일한 자동 검사다. Cloudflare 계정이 필요 없다(로컬 시뮬레이션).
 
 ### 9.2 `deploy.yml`
 트리거: `push` to `main`, `workflow_dispatch`. `concurrency: deploy-main`, `cancel-in-progress: false`.
@@ -450,41 +451,22 @@ DEPARTMENT_ORDER=임원,경영지원본부 DEV_ORGS=솔루션개발본부 npm ru
 
 | 현재 `.env.example` 키 | 전환 후 | 비고 |
 |---|---|---|
-| `NODE_ENV` | `wrangler.toml` `[vars]` `production` / 로컬 `.dev.vars` `development` | |
-| `PORT` | 삭제 | 로컬은 wrangler 기본 8788 |
+| `NODE_ENV` | `wrangler.toml` `[vars]` `production` / 로컬 `.env` `development` | |
+| `PORT` | 삭제 | 로컬은 `npm run dev` 의 `--port 3300` |
 | `TZ` | 삭제 | 코드가 KST 를 직접 계산(`todayKst`) |
 | `DB_PATH` | 삭제 | D1 바인딩 `DB` |
-| `APP_ORIGIN` | GitHub 변수(prod, 있음) → Cloudflare 시크릿 묶음 / 로컬 `.dev.vars` `http://localhost:8788` | |
-| `APP_SECRET` | GitHub 시크릿(있음) → Cloudflare 시크릿 / 로컬 `.dev.vars` | 이제 로컬도 필수 |
-| `SUPER_ADMIN_EMAILS` | GitHub 시크릿(있음) → Cloudflare 시크릿 / 로컬 `.dev.vars` | |
-| `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET` | GitHub 시크릿(있음) → Cloudflare 시크릿 / 로컬 `.dev.vars`(비우면 Google 버튼 숨김) | |
-| `OAUTH_FAKE_ENABLED` | 로컬 `.dev.vars` 만 | 운영에는 없음 |
+| `APP_ORIGIN` | GitHub 변수(prod, 있음) → Cloudflare 시크릿 묶음 / 로컬 `.env` `http://localhost:3300` | |
+| `APP_SECRET` | GitHub 시크릿(있음) → Cloudflare 시크릿 / 로컬 `.env` | 이제 로컬도 필수 |
+| `SUPER_ADMIN_EMAILS` | GitHub 시크릿(있음) → Cloudflare 시크릿 / 로컬 `.env` | |
+| `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET` | GitHub 시크릿(있음) → Cloudflare 시크릿 / 로컬 `.env` | 로컬도 필수(v3.1.0) |
+| `OAUTH_FAKE_ENABLED` | 삭제(v3.1.0) | 개발용 로그인 제거 |
 | `BACKUP_DIR`·`BACKUP_KEEP` | 삭제 | Time Travel |
 | `DEPARTMENT_ORDER`·`DEV_ORGS` | 시드 실행 시 셸 환경변수 | 앱은 안 읽음 |
 | (신규) `CLOUDFLARE_API_TOKEN`·`CLOUDFLARE_ACCOUNT_ID` | GitHub 시크릿(있음), CI 전용 | 로컬은 `wrangler login` |
 | (신규) `CF_PAGES_PROJECT` | GitHub 변수(있음) | |
 | (선택) `CF_D1_DATABASE` | GitHub 변수 — 사용자 추가 필요(선택) | 권장안은 `wrangler.toml` 고정이라 불필요 |
 
-`.dev.vars.example` 초안(`.env.example` 대체, 커밋 대상):
-```
-# 로컬 전용(npx wrangler pages dev). 복사: cp .dev.vars.example .dev.vars — .dev.vars 는 커밋하지 않는다.
-# 운영 값은 GitHub environment prod 의 시크릿·변수가 배포 때 Cloudflare 로 넘어간다(docs/architecture/design-v3-cloudflare.md 9장).
-# Cloudflare 토큰·계정 ID 는 여기 두지 않는다(로컬은 npx wrangler login).
-NODE_ENV=development
-APP_ORIGIN=http://localhost:8788
-# 32자 이상 랜덤 (openssl rand -base64 48). 로컬도 필수
-APP_SECRET=
-# 쉼표 구분. 로그인 때 role SUPER_ADMIN 부여(강등하지 않음), 앱에서 변경 불가
-SUPER_ADMIN_EMAILS=
-# 비우면 Google 로그인 버튼이 숨겨진다. 로컬에서 Google 로그인을 쓰려면 콘솔에 http://localhost:8788/auth/callback/google 등록
-GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-# 로컬 전용. APP_ORIGIN 이 localhost·127.0.0.1 이 아니거나 NODE_ENV=production 이면 모든 요청 거부
-OAUTH_FAKE_ENABLED=true
-
-# 시드 전용 값(DEPARTMENT_ORDER, DEV_ORGS)은 이 파일이 아니라 시드 실행 때 셸에서 넘긴다:
-#   DEPARTMENT_ORDER=임원,경영지원본부,사업개발본부 DEV_ORGS=솔루션개발본부 npm run seed
-```
+`.env.example`(v3.1.0, 커밋 대상. 전에는 `.dev.vars.example`) — 저장소의 [.env.example](../../.env.example) 가 정본이다. 키: `NODE_ENV=development`, `APP_ORIGIN=http://localhost:3300`, `APP_SECRET`(32자 이상, 로컬도 필수), `SUPER_ADMIN_EMAILS`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`(로컬도 필수). 시드 전용 값(`DEPARTMENT_ORDER`, `DEV_ORGS`)은 셸에서 넘긴다.
 
 ---
 
@@ -558,7 +540,7 @@ OAUTH_FAKE_ENABLED=true
 1. 개인 Cloudflare 계정으로 `npx wrangler login`(저장소에서 `npm ci` 후), `npx wrangler whoami` 로 계정 확인. 왕비집용 계정과 번갈아 쓸 때는 작업 전에 항상 `whoami` 확인.
 2. `CLOUDFLARE_API_TOKEN` 의 권한이 Account › Cloudflare Pages › Edit 와 Account › D1 › Edit 를 포함하는지 확인(첫 배포에서 권한 오류가 나면 Account Settings › Read 추가).
 3. 추가 GitHub 변수: 권장안이면 없음. D1 이름을 변수로 빼기로 하면 `CF_D1_DATABASE` 를 prod environment 에 추가.
-4. Google Cloud 콘솔 OAuth 클라이언트: 승인된 리디렉션 URI `https://lululala-lunchmate.pages.dev/auth/callback/google`(로컬 Google 로그인을 쓰면 `http://localhost:8788/auth/callback/google`), 승인된 JavaScript 원본 `https://lululala-lunchmate.pages.dev`, OAuth 동의 화면의 홈페이지 `https://lululala-lunchmate.pages.dev/`·개인정보처리방침 `https://lululala-lunchmate.pages.dev/privacy`·승인된 도메인 갱신.
+4. Google Cloud 콘솔 OAuth 클라이언트: 승인된 리디렉션 URI `https://lululala-lunchmate.pages.dev/auth/callback/google`(로컬 개발은 `http://localhost:3300/auth/callback/google` 하나), 승인된 JavaScript 원본 `https://lululala-lunchmate.pages.dev`, OAuth 동의 화면의 홈페이지 `https://lululala-lunchmate.pages.dev/`·개인정보처리방침 `https://lululala-lunchmate.pages.dev/privacy`·승인된 도메인 갱신.
 5. 첫 배포 후 워크플로 로그의 D1 ID 를 `wrangler.toml` 에 넣는 PR(6.5 A). Cloudflare 대시보드에서 배포가 production 으로 표시되는지 확인.
 6. 첫 시딩: `DEPARTMENT_ORDER=… DEV_ORGS=… npm run seed -- --remote --dry-run` 으로 요약 확인 → `--dry-run` 빼고 실행.
 7. (기존 서버가 운영 중이었다면) 옛 서버·DNS 레코드 정리 — Q1 결정에 따름.

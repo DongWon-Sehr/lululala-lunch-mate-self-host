@@ -13,17 +13,17 @@ nvm use                         # .nvmrc = 24 (테스트·시드가 node:sqlite 
 npm ci
 npm test                        # node:test, D1 모양 shim 위에서 handle() 을 직접 부름
 
-cp .dev.vars.example .dev.vars  # 값 채우기: APP_SECRET 필수, 로컬은 OAUTH_FAKE_ENABLED=true. 커밋 금지
-npm run dev                     # build → 로컬 D1 마이그레이션 → wrangler pages dev (http://localhost:8788)
-# http://localhost:8788/login → 개발용 로그인(Fake) 에 이메일 입력. SUPER_ADMIN_EMAILS 의 이메일이면 바로 관리자
+cp .env.example .env            # 값 채우기: APP_SECRET·GOOGLE_CLIENT_ID·GOOGLE_CLIENT_SECRET 필수, SUPER_ADMIN_EMAILS 에 내 Google 이메일. 커밋 금지
+npm run dev                     # build → 로컬 D1 마이그레이션 → wrangler pages dev --port 3300 (.env 자동 로드, http://localhost:3300)
+# http://localhost:3300/login → Google 로그인. SUPER_ADMIN_EMAILS 의 이메일이면 바로 관리자. 개발용(가짜) 로그인은 없다(v3.1.0 에서 제거)
 
 npm run smoke                   # 실제 런타임(workerd + 로컬 D1) 스모크. 임시 폴더를 써서 내 로컬 D1 은 건드리지 않음
 ```
 
-- 로컬 값은 `.dev.vars`(키 목록 [.dev.vars.example](.dev.vars.example)). 운영 값은 GitHub environment `prod` 에만 있고 배포 때 Cloudflare 시크릿으로 넘어간다.
+- 로컬 값은 `.env`(gitignore, 키 목록 [.env.example](.env.example), `wrangler pages dev` 가 실행 폴더의 `.env` 를 자동으로 읽음. `.dev.vars` 가 있으면 그쪽을 읽고 `.env` 는 무시하므로 만들지 않는다). Google 콘솔 OAuth 클라이언트의 로컬 리디렉션 URI 는 `http://localhost:3300/auth/callback/google` 하나다. 운영 값은 GitHub environment `prod` 에만 있고 배포 때 Cloudflare 시크릿으로 넘어간다.
 - 로컬 D1 은 `.wrangler/state` 에 있다(gitignore). 지우면 빈 DB 에서 다시 시작한다.
 - 화면(`web/*.html`)을 고치면 `npm run build`(또는 `npm run dev` 재시작)로 다시 조립한다. HTML 은 빌드 때 `src/generated/pages.js` 로 묶인다.
-- 설정 거부: `NODE_ENV=production` 에서 `OAUTH_FAKE_ENABLED=true`, Google 키 없음, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 https 아님, `SUPER_ADMIN_EMAILS` 비어 있음이면, 그리고 `NODE_ENV` 와 무관하게 `OAUTH_FAKE_ENABLED=true` 인데 `APP_ORIGIN` 이 `http://localhost`·`http://127.0.0.1` 이 아니거나 `APP_SECRET` 이 없으면 모든 요청이 500 이다(로그에 이유).
+- 설정 거부: `NODE_ENV=production` 에서 Google 키 없음, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 https 아님, `SUPER_ADMIN_EMAILS` 비어 있음이면, 그리고 `NODE_ENV` 와 무관하게 `APP_SECRET` 이나 Google 키(`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`)가 없으면 모든 요청이 500 이다(로그에 이유, 로그인 수단이 Google 하나뿐이라 로컬도 필수).
 - 테이블 변경: `npx wrangler d1 migrations create lululala-lunchmate <이름>` → `migrations/NNNN_이름.sql`. 배포가 코드보다 먼저 적용하므로 옛 코드와 호환되게(추가만) 쓰고, 삭제·이름 변경은 다음 배포에서 한다.
 
 ## 시딩 (`seed/` → D1)
@@ -77,7 +77,7 @@ ADMIN 이상이 헤더 프로필 왼쪽의 톱니바퀴 아이콘(관리자 설�
 
 1. `wrangler.toml` 의 `database_id` 는 자리표시자(`00000000-…`)로 커밋돼 있다. 첫 배포 워크플로가 D1 을 만들고 이번 실행에서만 실제 ID 로 바꾼 뒤 경고로 ID 를 알려 준다 → 그 ID 를 `wrangler.toml` 에 넣는 PR 을 머지한다. 이후 ID 가 계정의 D1 과 다르면 배포가 멈춘다(엉뚱한 계정·DB 방지).
 2. Cloudflare 대시보드 › Workers & Pages › `lululala-lunchmate` › Deployments 에서 배포가 Production 으로 표시되는지 본다(`--branch=main`).
-3. Google Cloud 콘솔 OAuth 클라이언트: 승인된 리디렉션 URI `https://lululala-lunchmate.pages.dev/auth/callback/google`(로컬 Google 로그인을 쓰면 `http://localhost:8788/auth/callback/google`), 승인된 JavaScript 원본 `https://lululala-lunchmate.pages.dev`, 동의 화면 홈페이지·개인정보처리방침(`/privacy`)·승인된 도메인.
+3. Google Cloud 콘솔 OAuth 클라이언트: 승인된 리디렉션 URI `https://lululala-lunchmate.pages.dev/auth/callback/google`(로컬 개발은 `http://localhost:3300/auth/callback/google` 하나), 승인된 JavaScript 원본 `https://lululala-lunchmate.pages.dev`, 동의 화면 홈페이지·개인정보처리방침(`/privacy`)·승인된 도메인.
 4. 첫 시딩: 위 "시딩" 의 `--remote --dry-run` → `--remote`.
 
 - 배포마다 생기는 해시 주소(`<hash>.lululala-lunchmate.pages.dev`)에서는 로그인·RPC 가 되지 않는다(Origin 검사, 의도한 동작).
@@ -112,7 +112,7 @@ npx wrangler d1 export lululala-lunchmate --remote --output data/backups/manual-
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. `npm run build` 가 읽어 화면 헤더에 `v<version>` 으로 넣으므로, 값을 올리고 배포하면 화면에 반영된다.
 
-- v3.1.0: 식당 한 곳의 메뉴를 최대 15개로 제한(서버 판정, 수정 화면 `n/15`·15개면 [메뉴 추가] 비활성), 식당 모달 메뉴 정보는 대표 3개만 보이고 `더보기 (+N)`·`접기`, 관리자 설정 사용자 표(승인 대기·전체)의 이름 왼쪽에 프로필 이미지(Google 사진, 없으면 생성 아바타). 부서·팀 관리: ↑↓ 버튼 대신 ⋮⋮ 핸들 끌어 놓기(마우스·터치, 키보드 ↑↓)로 부서·팀 순서 변경, 팀은 세로 목록·다른 부서로 이동(소속 인원의 부서도 함께, 확인창). 팀 순서 컬럼 추가(마이그레이션 `0002_team_sort_order.sql`, 배포 때 자동 적용) — 누구랑 먹지? 의 팀 순서도 이를 따름. 누구랑 먹지? 섞기 옵션은 "기본 랜덤 섞기"(위·기본)와 "개발/비개발 골고루 섞기"(아래). 식당 리스트 상호명 검색은 항상 보이고 "필터" 만 접힘. CI 액션 `checkout`·`setup-node` v5(Node 24 기반).
+- v3.1.0: 식당 한 곳의 메뉴를 최대 15개로 제한(서버 판정, 수정 화면 `n/15`·15개면 [메뉴 추가] 비활성), 식당 모달 메뉴 정보는 대표 3개만 보이고 `더보기 (+N)`·`접기`, 관리자 설정 사용자 표(승인 대기·전체)의 이름 왼쪽에 프로필 이미지(Google 사진, 없으면 생성 아바타). 부서·팀 관리: ↑↓ 버튼 대신 ⋮⋮ 핸들 끌어 놓기(마우스·터치, 키보드 ↑↓)로 부서·팀 순서 변경, 팀은 세로 목록·다른 부서로 이동(소속 인원의 부서도 함께, 확인창). 팀 순서 컬럼 추가(마이그레이션 `0002_team_sort_order.sql`, 배포 때 자동 적용) — 누구랑 먹지? 의 팀 순서도 이를 따름. 누구랑 먹지? 섞기 옵션은 "기본 랜덤 섞기"(위·기본)와 "개발/비개발 골고루 섞기"(아래). 식당 리스트 상호명 검색은 항상 보이고 "필터" 만 접힘. 개발용(Fake) 로그인 제거 — 로컬도 Google 로그인(포트 3300, `.env`, Google 키 필수), 스모크는 임시 D1 에 세션 행을 넣어 확인. CI 액션 `checkout`·`setup-node` v5(Node 24 기반).
 - v3.0.0: Cloudflare 전환. Node 서버·Docker·Caddy → Cloudflare Pages + Pages Functions + D1, `main` 머지 시 GitHub Actions 로 테스트·마이그레이션·배포. 서버 코드 전부 비동기 D1(여러 문장 쓰기는 `batch()` 로 원자적), 화면 조립은 빌드 시점, 게스트 만료·세션 정리는 로그인·세션 연장 때, 백업은 D1 Time Travel, 시딩은 로컬에서 D1 으로(`--remote`·`--dry-run`), 로컬 설정은 `.dev.vars`. 앱 rate limit(429) 삭제, `SUPER_ADMIN_EMAILS` 는 로그인 때 적용. 화면 동작·문구는 그대로.
 - v2.1.1: 관리자 설정 전체 사용자 표의 역할 드롭다운을 테두리 없이(배지+화살표, hover 옅은 배경·키보드 focus 링) 가장 긴 역할 폭으로 통일(`AppSelect` 의 `uniformWidth`·`borderless`), 체크박스 문구 "거절 포함" → "승인 거절 포함".
 - v2.1.0 (스키마 변경 → 로컬 DB 재시드):

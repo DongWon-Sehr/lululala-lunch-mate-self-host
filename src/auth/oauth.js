@@ -1,6 +1,6 @@
 /**
  * @typedef {Object} OAuthUserProfile
- * @property {'google'|'fake'} provider
+ * @property {'google'} provider
  * @property {string} providerUserId
  * @property {string|null} email  lowercased
  * @property {boolean} emailVerified
@@ -60,19 +60,7 @@ export class HttpOAuthAdapter {
   }
 }
 
-// Local dev only: the "code" is the email typed on the login page.
-export class FakeOAuthAdapter {
-  buildAuthorizeUrl(_provider, redirectUri, state, email = '') {
-    return `${redirectUri}?${new URLSearchParams({ code: email, state })}`;
-  }
-
-  async exchangeCode(_provider, code) {
-    const email = String(code).trim().toLowerCase();
-    return { provider: 'fake', providerUserId: email, email, emailVerified: Boolean(email), name: email };
-  }
-}
-
 export function createAdapters(env) {
-  const all = { google: new HttpOAuthAdapter(env), fake: new FakeOAuthAdapter() };
+  const all = { google: new HttpOAuthAdapter(env) };
   return Object.fromEntries(env.providers.map((p) => [p, all[p]]));
 }

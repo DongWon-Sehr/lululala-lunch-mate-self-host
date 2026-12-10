@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 접근·권한·데이터 정책  
-**버전:** Draft 0.14  
-**최근작성일:** 2026.12.10 15:21:26  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.10 15:34:11  
 **관련 문서:** [design.md](../architecture/design.md) · [checklist.md](../checklists/checklist.md)
 
 > 레거시 규칙은 `../lululala-lunch-mate/src/*Service.js` 에서 그대로 옮겼다. 레거시와 다르게 바꾼 규칙은 "변경" 으로 표시했다.
@@ -24,7 +24,7 @@
 
 ### 1.2 로그인 수단 권고와 한계
 
-- 로그인 수단은 Google 하나다(로컬 개발용 Fake 제외). 로그인 화면에는 "간편 로그인" 아래 Google 버튼 하나만 있고, 계정 종류 안내 문구는 두지 않는다.
+- 로그인 수단은 Google 하나다(로컬 개발도 같다. 개발용 가짜 로그인은 v3.1.0 에서 코드째 제거했다). 로그인 화면에는 "간편 로그인" 아래 Google 버튼 하나만 있고, 계정 종류 안내 문구는 두지 않는다.
 - 구성원은 회사 Google 계정으로 로그인한다. 리뷰·찜·명예의 전당 기록이 회사 이메일 기준으로 쌓여 있어서, 다른 이메일로 들어오면 기존 기록과 이어지지 않는다.
 - 게스트는 개인 Google 계정으로 로그인한 뒤 관리자 승인을 받는다(시드에 없는 이메일은 `PENDING`). 계정 종류별 차단 검증은 없다. 승인 여부는 이메일 규칙으로만 정한다.
 - Google 계정 이메일이 검증되지 않았으면 로그인할 수 없다("이메일 인증이 완료된 계정으로 다시 로그인" 안내).
@@ -201,8 +201,8 @@
 - 만료(`expires_at`·`absolute_expires_at` 경과)되거나 폐기(`revoked_at`)된 세션 행은 IP·User-Agent 와 함께 누군가 로그인하거나 세션이 연장될 때 지운다(v3, 일일 타이머 없음). D1 Time Travel 에는 7일 더 남는다.
 - 앱 rate limit 은 없다(v3, 변경). `*.pages.dev` 에서는 Cloudflare 기본 DDoS 방어만 받는다. 도메인을 연결하면 그 존의 WAF rate limiting 규칙 1개로 `/auth/*` 를 제한한다(README).
 - 로그에는 RPC 이름·소요시간·성공 여부만 남긴다. 요청 본문, 토큰, OAuth code는 남기지 않는다.
-- 운영 시크릿(`APP_SECRET`, `GOOGLE_CLIENT_SECRET` 등)은 GitHub environment `prod` 에 두고 배포 때 Cloudflare Pages 시크릿으로 넘긴다. 로컬 값은 `.dev.vars`(gitignore)이고 저장소에는 `.dev.vars.example` 만 있다. Cloudflare 계정 권한은 사람이 `wrangler login` 으로 받고 토큰을 파일에 두지 않는다.
-- `OAUTH_FAKE_ENABLED=true` 는 로컬 전용이다. `NODE_ENV=production` 이거나 `APP_ORIGIN` 이 `http://localhost`·`http://127.0.0.1` 이 아니면 모든 요청을 500 으로 거부한다.
+- 운영 시크릿(`APP_SECRET`, `GOOGLE_CLIENT_SECRET` 등)은 GitHub environment `prod` 에 두고 배포 때 Cloudflare Pages 시크릿으로 넘긴다. 로컬 값은 `.env`(gitignore, `wrangler pages dev` 가 실행 폴더의 `.env` 자동 로드)이고 저장소에는 `.env.example` 만 있다. Cloudflare 계정 권한은 사람이 `wrangler login` 으로 받고 토큰을 파일에 두지 않는다.
+- Google 키(`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`)와 `APP_SECRET` 이 없으면 `NODE_ENV` 와 무관하게 모든 요청을 500 으로 거부한다(로그인 수단이 없으므로). 테스트는 `test/helpers.js` 의 테스트 전용 Google 어댑터를 `createHandler({ adapters })` 로 주입하고, 스모크는 임시 D1 에 세션 행을 직접 넣는다.
 - 문서·테스트 픽스처에는 실제 이메일을 쓰지 않는다(`@example.com` 사용).
 
 ---

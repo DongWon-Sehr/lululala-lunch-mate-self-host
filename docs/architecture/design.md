@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.17  
-**최근작성일:** 2026.12.10 15:21:26  
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.10 15:34:11  
 **관련 문서:** [design-v3-cloudflare.md](./design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -138,7 +138,7 @@ lululala-lunch-mate-self-host/
 │   ├── db.js                 # nowIso
 │   ├── avatar.js             # 기본 아바타 SVG, Google 사진 URL 검증(2.3)
 │   ├── auth/
-│   │   ├── oauth.js          # HttpOAuthAdapter + FakeOAuthAdapter (wangbijib 이식)
+│   │   ├── oauth.js          # HttpOAuthAdapter (Google, wangbijib 이식)
 │   │   ├── oauth-state.js    # HMAC state (wangbijib 그대로)
 │   │   ├── cookies.js        # parseCookies/serializeCookie (wangbijib 그대로)
 │   │   ├── session.js        # 세션 생성·조회·폐기, 요청 시점 정리, 역할 비교, 게스트 종료일(KST)
@@ -169,7 +169,7 @@ lululala-lunch-mate-self-host/
 ├── scripts/sqlite.js         # node:sqlite + migrations (테스트·시드용)
 ├── scripts/smoke.sh          # wrangler pages dev 스모크
 ├── test/*.test.js
-├── wrangler.toml  .dev.vars.example  .github/workflows/{ci,deploy}.yml  package.json  README.md
+├── wrangler.toml  .env.example  .github/workflows/{ci,deploy}.yml  package.json  README.md
 └── seed/                     # gitignore 대상. 개인정보 포함 CSV
 ```
 
@@ -183,7 +183,7 @@ lululala-lunch-mate-self-host/
 
 | wangbijib 파일 | 신규 파일 | 가져올 것 / 축소할 것 |
 |---|---|---|
-| `adapters/oauth/oauth.adapter.ts` | `src/auth/oauth.js` | `HttpOAuthAdapter` 는 Google 인가 URL, code 교환, userinfo 정규화만 남긴다. redirect URI는 env 대신 `${APP_ORIGIN}/auth/callback/<provider>` 로 계산. `FakeOAuthAdapter` 는 code를 이메일로 보고 `{provider:'fake', providerUserId:email, email, emailVerified:true}` 반환하도록 단순화 |
+| `adapters/oauth/oauth.adapter.ts` | `src/auth/oauth.js` | `HttpOAuthAdapter` 는 Google 인가 URL, code 교환, userinfo 정규화만 남긴다. redirect URI는 env 대신 `${APP_ORIGIN}/auth/callback/<provider>` 로 계산. 가짜 제공자는 v3.1.0 에서 제거(테스트 전용 어댑터는 `test/helpers.js`) |
 | `ports/oauth.port.ts` | (JSDoc 주석) | `OAuthUserProfile` 모양만 유지 |
 | `modules/auth/oauth-state.ts` | `src/auth/oauth-state.js` | 그대로(`APP_SECRET` 사용, TTL 10분) |
 | `infra/http/cookies.ts` | `src/auth/cookies.js` | 그대로 |
@@ -227,7 +227,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 ```
 
 - state 검증 실패, 제공자 오류 응답, code 교환 실패는 모두 302 `/login` 이다(세션 없음).
-- Fake: 로그인 화면 폼이 `GET /auth/fake?email=<입력값>` 으로 보내고, 서버는 state 쿠키를 발급한 뒤 `/auth/callback/fake?code=<이메일>&state=...` 로 302 한다. 이후 흐름은 실제 제공자와 같다.
+- 개발용 가짜 로그인(Fake, `/auth/fake`)은 v3.1.0 에서 제거했다. 로컬도 Google 로 로그인한다. 테스트는 `test/helpers.js` 의 `testGoogleAdapter`(code = 이메일)를 `createHandler({ adapters })` 로 주입한다(런타임 코드에는 없음).
 
 - 사용자 식별 키는 검증된 이메일이다. 계정 연결(linking) 기능은 없다. 같은 이메일이면 제공자가 달라도 같은 사용자다.
 - 쿠키: `llm_session` = 원문 토큰. `HttpOnly; SameSite=Lax; Path=/; Max-Age=30일`, `APP_ORIGIN` 이 `https` 이면 `Secure`.
@@ -242,7 +242,6 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 | 제공자 | 활성 조건 | 요청 scope / 동의항목 |
 |---|---|---|
 | Google | `GOOGLE_CLIENT_ID` 와 `GOOGLE_CLIENT_SECRET` 모두 설정 | `openid email profile`, `prompt=select_account` |
-| Fake | `OAUTH_FAKE_ENABLED=true` 이고 `APP_ORIGIN` 이 `http://localhost` 또는 `http://127.0.0.1`(포트 선택) | 로그인 화면에 이메일 입력칸. 로컬 개발·테스트 전용 |
 
 ### 4.5 로그인 화면 (`web/login.html`)
 
@@ -251,13 +250,12 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 | 블록 | 모양 |
 |---|---|
 | Google | 작은 회색 제목 "간편 로그인"(양옆 가는 선) 아래 전체 폭 버튼: 인라인 SVG 4색 "G" 로고(20px, `aria-hidden`) + 글자 `Google`, 흰 배경·회색 테두리·어두운 글자, hover 회색 배경, focus 주황 외곽선. 접근 가능한 이름은 `aria-label="Google 계정으로 로그인"`. 외부 이미지·아이콘 폰트를 쓰지 않는다 |
-| 개발용 로그인(Fake) | 이메일 입력 + 버튼, 아래 안내 "로컬 개발 전용 (이메일 입력)" |
 
 - 활성화된 제공자의 버튼과 문구만 렌더한다. 하나만 켜져 있으면 그 버튼 하나와 그 문구만 보인다. `login.html`·`pending.html` 은 각 블록을 `<!--google-->…<!--/google-->` 처럼 주석으로 감싸고, 서버가 남길 블록만 남긴다.
 - 제공자별로 로그인을 막는 검증은 없다(예전 "멤버 로그인 (회사 Google 계정 사용)" 안내는 지웠다). 게스트가 개인 gmail로 Google 로그인해도 되고, 판단은 4.3 승인제 규칙(이메일 일치 → 승인, 불일치 → PENDING) 하나로만 한다.
 - `/pending?reason=...` 화면 문구: `pending` "관리자 승인 대기 중입니다", `rejected` "가입이 거절되었습니다", `disabled` "비활성화된 계정입니다", `no_email` "이메일 인증이 완료된 계정으로 다시 로그인해 주세요", `expired` "이용 기간이 종료되었습니다. 관리자에게 문의해 주세요."(종료일 지난 게스트). 모두 [다른 계정으로 로그인] 링크(`/login`)를 둔다.
 
-기동 거부 조건(`src/env.js`, `NODE_ENV=production` 일 때): `OAUTH_FAKE_ENABLED=true`, 활성 실제 제공자 0개, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 `https://` 가 아님, `SUPER_ADMIN_EMAILS` 비어 있음. 위반 항목을 한 줄로 모두 로그에 남기고 모든 요청을 500 으로 응답한다(v3: 요청마다 env 를 읽음). `NODE_ENV` 와 무관하게 `OAUTH_FAKE_ENABLED=true` 인데 `APP_ORIGIN` 이 `http://localhost` 또는 `http://127.0.0.1`(포트 선택)이 아니어도 거부한다(`.dev.vars` 의 개발 값이 남은 채 공개 도메인으로 띄우는 사고 방지). `APP_SECRET` 은 개발 환경에서도 필수다(v3, isolate 마다 값이 달라지면 OAuth state 가 깨지므로).
+기동 거부 조건(`src/env.js`, `NODE_ENV=production` 일 때): Google 키 없음, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 `https://` 가 아님, `SUPER_ADMIN_EMAILS` 비어 있음. 위반 항목을 한 줄로 모두 로그에 남기고 모든 요청을 500 으로 응답한다(v3: 요청마다 env 를 읽음). `APP_SECRET` 은 개발 환경에서도 필수다(v3, isolate 마다 값이 달라지면 OAuth state 가 깨지므로). Google 키도 개발 환경에서 필수다(v3.1.0, 로그인 수단이 Google 하나뿐이라 없으면 "설정 거부: Google 로그인 키 없음").
 
 ---
 
@@ -398,7 +396,7 @@ CREATE TABLE IF NOT EXISTS users (
   status           TEXT NOT NULL DEFAULT 'PENDING'
                    CHECK (status IN ('PENDING','APPROVED','REJECTED','DISABLED','DELETED')),  -- DELETED = 소프트 삭제
   role             TEXT NOT NULL DEFAULT 'MEMBER' CHECK (role IN ('SUPER_ADMIN','ADMIN','MEMBER','GUEST')),
-  provider         TEXT CHECK (provider IN ('google','fake')),  -- 마지막 로그인 제공자
+  provider         TEXT CHECK (provider IN ('google','fake')),  -- 마지막 로그인 제공자('fake' 는 v3.1.0 이전 로컬 행 호환용으로 CHECK 에만 남음)
   provider_user_id TEXT,
   slack_id         TEXT,
   approved_by      TEXT REFERENCES users(id),
@@ -599,7 +597,7 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 
 정본은 [design-v3-cloudflare.md](./design-v3-cloudflare.md) 9장과 README "배포". 요약: PR 은 `ci.yml`(테스트·빌드·스모크), `main` 머지는 `deploy.yml`(CI → Pages 프로젝트·D1 확인 → `d1 migrations apply --remote` → 시크릿 → `pages deploy dist --branch=main` → `/healthz`). 시드는 로컬에서 `npm run seed -- --remote`(7장 규칙 그대로, 운영 중 `-f` 금지).
 
-### 9.1 환경변수 (`.dev.vars.example`, 운영은 GitHub environment `prod` → Pages 시크릿)
+### 9.1 환경변수 (`.env.example`, 운영은 GitHub environment `prod` → Pages 시크릿)
 
 | 키 | 예시 | 설명 |
 |---|---|---|
@@ -607,13 +605,12 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 | `APP_ORIGIN` | `https://lululala-lunchmate.pages.dev` | Origin 검사, OAuth redirect URI, 쿠키 Secure 판단 |
 | `APP_SECRET` | (32자 이상 랜덤) | OAuth state HMAC. 로컬에서도 필수 |
 | `SUPER_ADMIN_EMAILS` | `someone@example.com` | 쉼표 구분, 로그인 때 role `SUPER_ADMIN` |
-| `GOOGLE_CLIENT_ID` | | 비우면 Google 버튼 숨김 |
+| `GOOGLE_CLIENT_ID` | | 필수(로컬 포함). 로컬 리디렉션 URI `http://localhost:3300/auth/callback/google` |
 | `GOOGLE_CLIENT_SECRET` | | |
-| `OAUTH_FAKE_ENABLED` | `false` | 로컬 전용. 프로덕션이거나 `APP_ORIGIN` 이 localhost·127.0.0.1 이 아니면 `true` 일 때 거부 |
 | `DEPARTMENT_ORDER` | `임원,경영지원본부,사업개발본부` | 시드 실행 셸 환경변수 전용: 처음 만들어지는 부서의 `sort_order` 를 이 순서로(공백 무시), 나머지는 가나다순. 실행 중 순서는 DB `sort_order` 만 쓴다 |
 | `DEV_ORGS` | `솔루션개발본부` | 시드 실행 셸 환경변수 전용: "개발 조직" 플래그 초기값. 쉼표 구분, `부서` 또는 `부서/팀`. 실행 중에는 부서·팀 관리 체크박스로 바꾼다 |
 
-로컬 개발: `cp .dev.vars.example .dev.vars` → `npm run dev`(`http://localhost:8788`). 테스트는 `npm test`.
+로컬 개발: `cp .env.example .env` → 값 채우기 → `npm run dev`(`wrangler pages dev --port 3300`(실행 폴더의 `.env` 자동 로드), `http://localhost:3300`). 테스트는 `npm test`.
 
 ---
 
