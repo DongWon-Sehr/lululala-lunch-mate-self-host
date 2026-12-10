@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.12  
-**최근작성일:** 2026.12.10 13:55:04  
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.10 14:01:58  
 **관련 문서:** [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -54,6 +54,7 @@
 | `apiGetRestaurants` | 이식 | 로그인 | 8.2 참고. `rate`·`like_count`·`review_count` 는 조회 시 계산 |
 | `apiAddRestaurant(form)` | 이식 | 로그인 | 식당 + 메뉴를 한 트랜잭션으로 저장, `created_by` 는 세션 이메일 |
 | `apiUpdateRestaurant(form)` | 이식 | 로그인 | 메뉴 덮어쓰기 전략 유지(policy 3.2) |
+| (신규) `apiUpdateRestaurantMap(id, input)` | 추가 | 로그인 | 위치 정보(Google 지도 "지도 퍼가기" 주소) 저장·삭제. `input` 은 붙여넣은 iframe HTML 또는 주소, 빈 값은 삭제. `src/mapEmbed.js` `parseMapEmbed` 로 `src` 만 뽑아(`&amp;` 복원) `new URL` 검사: https, 호스트 `www.google.com`, 경로 `/maps/embed` 로 시작, 포트·계정 없음, 2,000자 이하. 실패는 `success:false` "지도 퍼가기 → HTML 복사 로 받은 내용만 사용할 수 있습니다." HTML 은 저장하지 않는다. 응답은 갱신된 식당(`mapUrl`) |
 | `apiDeleteRestaurant(id)` | 이식 | 로그인 | `enabled=0` |
 | `apiGetRestaurantMenus` | 미이식 | — | 프론트 미사용 |
 | `apiGetAllMenus` | 이식 | 로그인 | `[{id,restaurant_id,name,price,is_signature}]` (enabled만, `rowid` 순) |
@@ -112,7 +113,7 @@
 | `AdminDirectory.Users.list` (부서, `suspended` 제외, 회사 공용 `…/Common` 부서 제외) | `UserService.getAllUsers` | `users` 테이블(APPROVED만). 비활성 계정은 `status=DISABLED` |
 | `AdminDirectory.Users.get` (thumbnailPhotoUrl) | `UserService.getCurrentUser` | 로그인 때 Google userinfo `picture` 를 `users.photo_url` 에 저장(https `*.googleusercontent.com` 만). 없으면 서버가 만드는 기본 아바타 `/avatar/<사용자 id>.svg`(실루엣 + id 해시로 고른 8색 중 하나). `profileUrl`·`thumbnailPhotoUrl`·명예의 전당 사진이 항상 값을 가지므로 프론트의 이니셜 분기는 타지 않는다. Google 사진이 깨지면 `javascript.html` 의 전역 `error` 리스너가 no-referrer 로 한 번 재시도한 뒤 기본 아바타로 바꾼다 |
 | `AdminDirectory.Users.Photos.get`, `UrlFetchApp` 사진 프록시 | `WebApi.js` | `apiGetUserPhotoDataUri` 가 기본 아바타 SVG data URI 를 준다. 결과 캡처에서 CORS 로 못 읽은 Google 사진은 기본 아바타로 그려진다. 외부 URL fetch 는 하지 않는다 |
-| `SpreadsheetApp` (DB), 셀 RichText 링크(`location` → `mapUrl`) | 전 서비스 | SQLite. CSV 내보내기에는 링크가 없으므로 `mapUrl` 은 항상 `''` (프론트 지도 임베드는 `location`·`name` 텍스트만 씀) |
+| `SpreadsheetApp` (DB), 셀 RichText 링크(`location` → `mapUrl`) | 전 서비스 | SQLite. CSV 내보내기에는 링크가 없어 시드 후 `mapUrl` 은 `''`. 앱의 [위치 정보 수정하기]로 `map_embed_url` 을 넣으면 `mapUrl` 로 내려가고, 없으면 지도는 `location`(없으면 `name`) 검색 임베드로 그린다 |
 | `HtmlService` 템플릿 `<?!= include('X'); ?>` | `WebApi.doGet` | 서버 시작 시 1회 조립(5장) |
 | `ScriptApp.getService().getUrl()` → `BASE_WEBAPP_URL` | `doGet`, `LayoutHeader` 로고 링크 | `/` 로 치환 |
 | `Utilities.getUuid` | `Util` | `crypto.randomUUID()` |
@@ -295,6 +296,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
    - `LayoutHeader.html` 프로필 영역에 로그아웃 버튼(`<form method="post" action="/auth/logout">`).
    - 관리자 설정은 마이페이지에서 분리했다(8번).
 6. `ModalRestaurant.html` 의 "구글 시트" 복구 안내 링크 2곳(L342, L415)은 문구를 "관리자에게 문의"로 바꾼다. 그 링크가 쓰던 `javascript.html` 의 `GOOGLE_SHEET_URL` 상수(레거시 시트 주소)와, GAS 웹앱이 iframe 안에서 돌 때 필요했던 `index.html` 의 `<base target="_top">` 도 지웠다. `web/`·`src/` 에 시트·Apps Script 주소가 없는지 `test/e2e.test.js` 가 검사한다. `BASE_WEBAPP_URL` 은 헤더 로고 링크(`/`)로 아직 쓰여 남겨 둔다.
+   - 위치 정보 수정: 위 "관리자에게 문의" 문구 2곳(보기 화면 위치 칸, 수정 화면 지도 위)은 [위치 정보 수정하기] 버튼으로 바꿨다(읽기 전용 모드에서는 숨김, 지도가 없는 빈 상태에도 보임). 누르면 식당 모달 위에 두 번째 모달(`z-[70]`, `ModalAlert` 의 `z-[10000]` 아래)이 열린다: 따라 하기 5단계(1. Google 지도에서 식당 검색 + "Google 지도 열기" 새 탭 링크 `https://www.google.com/maps/search/?api=1&query=<식당 이름>`, `rel="noopener noreferrer"` / 2. **공유** / 3. **지도 퍼가기** (`&lt;&gt;`) / 4. **HTML 복사** / 5. 붙여넣기), "‘링크 복사’ 로 받은 주소(maps.app.goo.gl/…)는 사용할 수 없습니다." 안내, textarea(placeholder `<iframe src="https://www.google.com/maps/embed?pb=…"></iframe>`), 입력 즉시 검사 문구, 통과하면 미리보기, [저장](통과 전 비활성)·[취소], 값이 있으면 [위치 정보 삭제]. 브라우저 검사는 `javascript.html` `#map-embed` 블록(`src/mapEmbed.js` 의 사본, `test/map-embed.test.js` 가 같은 표로 둘 다 검사). Esc·바깥 클릭은 위 모달만 닫는다. 저장하면 새로고침 없이 열린 모달과 식당 목록의 `mapUrl` 을 바꾼다. 지도 iframe 은 모두 `:src="restaurantMapSrc(r)"`(검사 통과한 주소, 아니면 검색 임베드)·`loading="lazy"`·`referrerpolicy="no-referrer-when-downgrade"` 이고 `v-html` 은 쓰지 않는다.
 7. CDN(Tailwind, Vue, Phosphor, snapdom)은 그대로 쓴다.
 8. 관리자 설정 화면 `web/ViewAdmin.html`(신규, `index.html` 에 include 한 줄). 본문 위 가로 탭 사용자 관리(`/admin`, 승인 대기 수 배지)·부서·팀 관리(`/admin/org`)·기본 제외 인원(`/admin/excluded`). `role=tablist/tab/tabpanel`, `aria-selected`, ←→ 로 이동, 활성 탭은 주황 글자 + 주황 밑줄, 비활성은 회색, 좁은 화면에서는 탭 줄만 가로 스크롤(`overflow-y-hidden`, 회색 구분선은 안쪽 그림자로 그려 음수 여백 없이 1px 넘침을 없앰, 포커스 표시는 안쪽 링). 탭은 `v-show` 로 바꾸며 데이터는 공유하므로 한 탭의 변경이 다른 탭에 그대로 보인다. 진입은 헤더 프로필(아바타) 바로 왼쪽의 톱니바퀴 아이콘 버튼(`ph ph-gear`, ADMIN 이상만, `aria-label`·`title` "관리자 설정", 40px, 관리자 화면일 때 탭과 같은 주황 배경). 메뉴 탭은 4개 그대로이고, 기존 `currentTab` 값 `admin`(`/admin`)으로 전환. 마이페이지에는 내 정보·나의 리뷰·찜 리스트만 남는다. 섹션:
    - 사용자 관리: [사전 계정 등록] 버튼, 승인 대기 목록(PENDING 만, 가입 최근 순 `approvalQueue`. [승인] → 승인 폼에서 역할·종료일 선택, [거절]. 탭 배지는 이 수), 전체 사용자 표(이름·이메일·부서·팀·역할·상태·종료일·관리). 전체 표는 기본으로 활성·비활성만 보이고(`adminUserList`), 제목 줄 오른쪽 체크박스 "삭제 포함"·"거절 포함"(기본 해제, 탭을 옮겨도 유지, 새로고침하면 해제)으로 삭제·거절 행을 더한다. 제목의 인원 수는 지금 보이는 행 수. 거절된 사람의 재승인은 "거절 포함" 을 켠 뒤 케밥 [다시 승인]. 삭제 행은 흐리게(`opacity-50`) 읽기 전용이다(역할 드롭다운·종료일 버튼·케밥 없음). 표는 내부 세로 스크롤 없이 페이지 스크롤로 보고(가로로 넓으면 표 상자만 가로 스크롤, `overflow-y-hidden`), 머리는 고정하지 않는다(가로 스크롤 상자 안에서는 페이지 기준 sticky 가 걸리지 않음). 관리 열을 뺀 모든 열에 `AppSortHeader` 정렬: 문자열 가나다순, 부서는 조직 순서, 팀은 부서 순서 다음 이름, 역할은 GUEST<MEMBER<ADMIN<SUPER_ADMIN, 상태는 활성<비활성<삭제<거절, 종료일은 날짜순, 빈 값은 방향과 무관하게 맨 뒤, 같으면 이름순(`#admin-sort` 블록의 `sortAdminUsers`, `test/admin-sort.test.js`). 정렬 상태는 탭을 옮겨도 유지되고 주소에는 넣지 않는다. 승인 대기 표는 정렬 없이 같은 머리 모양. `manageable` 행만 역할 드롭다운(`AppSelect`, 자기 역할 이하). 관리 열은 케밥(⋮) 버튼 하나(`AppMenu`)이고 메뉴에는 그 행에서 가능한 것만 나온다: [수정](`editable`, 이름·부서·팀, 관리 가능하면 역할·종료일), [비활성화]/[다시 승인]/[승인](`manageable`, 상태에 따라), 구분선 아래 빨간 [삭제](`manageable`, 확인창 "작성한 리뷰는 남습니다"). 할 수 있는 것이 없는 행에는 케밥을 그리지 않는다(`adminUserActions`). 승인 대기 표의 [승인]/[거절] 은 버튼 그대로. 승인·수정·사전 등록은 `ModalAlert` 와 같은 틀의 작은 폼 하나를 모드만 바꿔 쓴다. 부서·팀은 `AppCombobox`(옵션은 `apiAdminListOrg`, 팀 옵션은 고른 부서의 팀, 부서를 바꿔 팀이 그 부서에 없으면 팀을 비움, 목록에 없는 이름은 "새로 추가" 로 보내 서버가 만든다), GUEST 를 고르면 `<input type="date">` 종료일이 필수로 나온다. GUEST 종료일이 없으면 "종료일 미지정"(빨강), 7일 이내면 주황으로 표시.
@@ -423,7 +425,8 @@ CREATE TABLE IF NOT EXISTS restaurant (
   tag            TEXT NOT NULL DEFAULT '',           -- 쉼표 구분, 응답에서 tags[] 로 분리
   signature_menu TEXT NOT NULL DEFAULT '',
   price          INTEGER NOT NULL DEFAULT 0,         -- 가격>0 메뉴 평균(반올림)
-  location       TEXT NOT NULL DEFAULT '',
+  location       TEXT NOT NULL DEFAULT '',           -- 지도 검색어(레거시, 시드 값은 가게 이름 형태)
+  map_embed_url  TEXT,                               -- 검사 통과한 지도 퍼가기 주소만(NULL = 검색 임베드)
   enabled        INTEGER NOT NULL DEFAULT 1,
   created_by     TEXT NOT NULL DEFAULT 'SYSTEM',
   created_at     TEXT NOT NULL,
@@ -572,7 +575,7 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 
 ### 8.2 `apiGetRestaurants` 응답 항목
 
-`id, name, category, tag, tags[], signature_menu, price, location, mapUrl:'', rate, like_count, review_count, enabled:true, created_by, created_at, updated_at`
+`id, name, category, tag, tags[], signature_menu, price, location, mapUrl(map_embed_url 또는 ''), rate, like_count, review_count, enabled:true, created_by, created_at, updated_at`
 
 ### 8.3 백업·일일 정리
 

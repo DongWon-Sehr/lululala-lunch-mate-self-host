@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS restaurant (
   tag            TEXT NOT NULL DEFAULT '',
   signature_menu TEXT NOT NULL DEFAULT '',
   price          INTEGER NOT NULL DEFAULT 0,
-  location       TEXT NOT NULL DEFAULT '',
+  location       TEXT NOT NULL DEFAULT '',  -- 지도 검색어(레거시). map_embed_url 이 없을 때 지도 검색에 쓴다
+  map_embed_url  TEXT,                      -- Google 지도 "지도 퍼가기" 주소(검사 통과한 값만, src/mapEmbed.js)
   enabled        INTEGER NOT NULL DEFAULT 1,
   created_by     TEXT NOT NULL DEFAULT 'SYSTEM',
   created_at     TEXT NOT NULL,

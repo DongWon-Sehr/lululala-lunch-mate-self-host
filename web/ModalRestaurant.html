@@ -333,9 +333,9 @@
             </div>
           </div>
           <div v-if="modalMode === 'edit'" class="mt-4 pt-4 border-t">
-            <p class="text-xs text-gray-500 mb-2 flex items-center">
-              <i class="ph ph-info mr-1 text-orange-500"></i>위치 정보 수정은 관리자에게 문의해주세요.
-            </p>
+            <button v-if="selectedRestaurant.id" type="button" @click="openMapForm" class="text-xs text-orange-600 hover:underline mb-2 flex items-center gap-1">
+              <i class="ph ph-map-pin" aria-hidden="true"></i>위치 정보 수정하기
+            </button>
             <div
               class="w-full h-32 bg-gray-200 rounded overflow-hidden opacity-60 pointer-events-none"
             >
@@ -344,7 +344,10 @@
                 height="100%"
                 frameborder="0"
                 style="border: 0"
-                :src="selectedRestaurant.mapUrl ? `https://maps.google.com/maps?q=${encodeURIComponent(selectedRestaurant.location || selectedRestaurant.name)}&hl=ko&z=15&output=embed` : `https://maps.google.com/maps?q=${encodeURIComponent(selectedRestaurant.location || selectedRestaurant.name)}&hl=ko&z=15&output=embed`"
+                :src="restaurantMapSrc(selectedRestaurant)"
+                loading="lazy"
+                referrerpolicy="no-referrer-when-downgrade"
+                title="식당 위치 지도"
                 allowfullscreen
               ></iframe>
             </div>
@@ -399,9 +402,9 @@
 
             <div class="col-span-2 bg-gray-50 p-3 rounded">
               <p class="text-xs text-gray-500 mb-2">위치</p>
-              <p class="text-[10px] text-gray-400 flex items-center mb-2">
-                <i class="ph ph-info mr-1 text-orange-500"></i>위치 정보 수정은 관리자에게 문의해주세요.
-              </p>
+              <button v-if="modalMode !== 'readonly' && selectedRestaurant.id" type="button" @click="openMapForm" class="text-xs text-orange-600 hover:underline mb-2 flex items-center gap-1">
+                <i class="ph ph-map-pin" aria-hidden="true"></i>위치 정보 수정하기
+              </button>
               <div
                 v-if="selectedRestaurant.location || selectedRestaurant.name"
                 class="w-full h-48 bg-gray-200 rounded overflow-hidden mb-2 relative"
@@ -410,7 +413,10 @@
                   class="w-full h-full pointer-events-auto"
                   frameborder="0"
                   style="border: 0; pointer-events: auto"
-                  :src="selectedRestaurant.mapUrl ? `https://maps.google.com/maps?q=${encodeURIComponent(selectedRestaurant.location || selectedRestaurant.name)}&hl=ko&z=15&output=embed` : `https://maps.google.com/maps?q=${encodeURIComponent(selectedRestaurant.location || selectedRestaurant.name)}&hl=ko&z=15&output=embed`"
+                  :src="restaurantMapSrc(selectedRestaurant)"
+                loading="lazy"
+                referrerpolicy="no-referrer-when-downgrade"
+                title="식당 위치 지도"
                   allowfullscreen
                 ></iframe>
               </div>
@@ -570,6 +576,49 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 위치 정보 수정: second modal over the restaurant modal. Outside the restaurant overlay on purpose (its blur/transform
+       would trap a fixed child). Only the checked embed URL reaches the iframe (:src, never v-html). -->
+  <div
+    v-if="mapForm.visible"
+    class="fixed inset-0 bg-black bg-opacity-50 z-[70] flex items-center justify-center p-4 backdrop-blur-sm animate-fade-in"
+    @click.self="!mapForm.saving && (mapForm.visible = false)"
+  >
+    <div role="dialog" aria-modal="true" aria-labelledby="map-form-title" class="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-full flex flex-col overflow-hidden animate-scale-in">
+      <div class="p-6 space-y-3 overflow-y-auto">
+        <h3 id="map-form-title" class="text-lg font-bold text-gray-900 text-center">위치 정보 수정</h3>
+        <p class="text-sm text-gray-500 text-center break-all">{{ selectedRestaurant.name }}</p>
+        <ol class="list-decimal pl-5 text-sm text-gray-700 space-y-1">
+          <li>Google 지도에서 식당을 검색해 엽니다. <a :href="googleMapsSearchUrl" target="_blank" rel="noopener noreferrer" class="text-orange-600 hover:underline whitespace-nowrap">Google 지도 열기<i class="ph ph-arrow-square-out ml-0.5" aria-hidden="true"></i></a></li>
+          <li><b>공유</b> 를 누릅니다.</li>
+          <li><b>지도 퍼가기</b> (<code class="text-xs">&lt;&gt;</code>) 탭을 누릅니다.</li>
+          <li><b>HTML 복사</b> 를 누릅니다.</li>
+          <li>복사한 내용을 아래에 그대로 붙여넣습니다.</li>
+        </ol>
+        <p class="text-xs text-gray-500">‘링크 복사’ 로 받은 주소(maps.app.goo.gl/…)는 사용할 수 없습니다.</p>
+        <textarea
+          v-model="mapForm.input"
+          @input="mapForm.error = ''"
+          rows="4"
+          :placeholder="MAP_EMBED_PLACEHOLDER"
+          aria-label="지도 퍼가기 HTML"
+          :aria-invalid="(mapForm.error || mapPreview.error) ? 'true' : 'false'"
+          class="w-full p-2 border rounded text-xs font-mono break-all focus:outline-none focus:border-orange-500"
+        ></textarea>
+        <p v-if="mapForm.error || (mapForm.input.trim() && mapPreview.error)" class="text-xs text-red-500" role="alert">{{ mapForm.error || mapPreview.error }}</p>
+        <div v-if="mapPreview.url" class="w-full h-48 bg-gray-200 rounded overflow-hidden">
+          <iframe :src="mapPreview.url" class="w-full h-full" style="border: 0" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="지도 미리보기"></iframe>
+        </div>
+      </div>
+      <div class="bg-gray-50 px-4 py-3 sm:px-6 flex flex-col-reverse sm:flex-row sm:items-center gap-2">
+        <button v-if="selectedRestaurant.mapUrl" type="button" @click="saveMapForm(true)" :disabled="mapForm.saving" class="text-sm text-red-500 hover:text-red-700 hover:underline sm:mr-auto disabled:opacity-50">위치 정보 삭제</button>
+        <button type="button" @click="mapForm.visible = false" :disabled="mapForm.saving"
+          class="w-full sm:w-auto sm:ml-auto inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none sm:text-sm">취소</button>
+        <button type="button" @click="saveMapForm()" :disabled="mapForm.saving || !mapPreview.url"
+          class="w-full sm:w-auto inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-orange-500 text-base font-medium text-white hover:bg-orange-600 focus:outline-none sm:text-sm disabled:opacity-50">저장</button>
       </div>
     </div>
   </div>

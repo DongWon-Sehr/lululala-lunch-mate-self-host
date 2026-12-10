@@ -83,6 +83,36 @@
   };
   // #/merge-selection
 
+  // #map-embed: browser copy of src/mapEmbed.js parseMapEmbed (same rule; test/map-embed.test.js checks both on one table).
+  const MAP_EMBED_MAX = 2000;
+  const MAP_EMBED_ERROR = '지도 퍼가기 → HTML 복사 로 받은 내용만 사용할 수 있습니다.';
+  const parseMapEmbed = (input) => {
+    const text = String(input ?? '').trim();
+    if (!text) return { url: '' };
+    let raw = text;
+    if (/<iframe\b/i.test(text)) {
+      const m = text.match(/\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+      if (!m) return { error: MAP_EMBED_ERROR };
+      raw = (m[1] ?? m[2]).trim().replace(/&amp;|&#0*38;/gi, '&');
+    }
+    if (raw.length > MAP_EMBED_MAX) return { error: `지도 주소가 너무 깁니다(${MAP_EMBED_MAX.toLocaleString('en-US')}자 이하).` };
+    let u;
+    try {
+      u = new URL(raw);
+    } catch {
+      return { error: MAP_EMBED_ERROR };
+    }
+    if (u.protocol !== 'https:' || u.hostname !== 'www.google.com' || u.port || u.username || u.password || !u.pathname.startsWith('/maps/embed')) {
+      return { error: MAP_EMBED_ERROR };
+    }
+    return { url: u.href };
+  };
+  /** iframe src for a restaurant: its checked embed URL, else the legacy map search by location (or name). */
+  const restaurantMapSrc = (r) =>
+    parseMapEmbed(r && r.mapUrl).url ||
+    `https://maps.google.com/maps?q=${encodeURIComponent((r && (r.location || r.name)) || '')}&hl=ko&z=15&output=embed`;
+  // #/map-embed
+
   const {
     createApp,
     ref,
@@ -1593,8 +1623,36 @@
         showKebabMenu.value = false;
       };
 
+      // 위치 정보 수정 (second modal over the restaurant modal)
+      const MAP_EMBED_PLACEHOLDER = '<iframe src="https://www.google.com/maps/embed?pb=…"></iframe>';
+      const mapForm = ref({ visible: false, input: '', saving: false, error: '' });
+      const mapPreview = computed(() => parseMapEmbed(mapForm.value.input));
+      const googleMapsSearchUrl = computed(() => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(selectedRestaurant.value.name || '')}`);
+      const openMapForm = () => {
+        mapForm.value = { visible: true, input: selectedRestaurant.value.mapUrl || '', saving: false, error: '' };
+      };
+      const saveMapForm = (remove = false) => {
+        const parsed = remove ? { url: '' } : parseMapEmbed(mapForm.value.input);
+        if (parsed.error) { mapForm.value.error = parsed.error; return; }
+        const id = selectedRestaurant.value.id;
+        mapForm.value.saving = true;
+        google.script.run
+          .withSuccessHandler((res) => {
+            mapForm.value.saving = false;
+            if (!res || !res.success) { mapForm.value.error = res && res.message ? res.message : '저장하지 못했습니다.'; return; }
+            const mapUrl = res.data.mapUrl;
+            if (selectedRestaurant.value.id === id) selectedRestaurant.value = { ...selectedRestaurant.value, mapUrl };
+            restaurants.value = restaurants.value.map((r) => (r.id === id ? { ...r, mapUrl } : r));
+            mapForm.value.visible = false;
+            showToast(res.message);
+          })
+          .withFailureHandler(() => { mapForm.value.saving = false; mapForm.value.error = '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'; })
+          .apiUpdateRestaurantMap(id, parsed.url);
+      };
+
       const closeModal = () => {
         if (isSubmitting.value) return;
+        mapForm.value.visible = false;
         modalOpen.value = false;
         cancelEditReview();
         showCategoryDropdown.value = false;
@@ -2793,6 +2851,7 @@
             }
 
             if (alertState.value.visible) onAlertCancel();
+            else if (mapForm.value.visible) { if (!mapForm.value.saving) mapForm.value.visible = false; } // only the top modal
             else if (showUserModal.value) closeUserModal();
             else if (modalOpen.value) {
               if (modalMode.value === "view" || modalMode.value === "readonly")
@@ -3020,6 +3079,13 @@
         USER_STATUS_BADGES,
         USER_ROLE_BADGES,
         ORG_BADGES,
+        MAP_EMBED_PLACEHOLDER,
+        mapForm,
+        mapPreview,
+        googleMapsSearchUrl,
+        openMapForm,
+        saveMapForm,
+        restaurantMapSrc,
         setAdminUserStatus,
         isAdminLoading,
         USER_FORM_TITLES,
