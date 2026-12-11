@@ -1092,6 +1092,8 @@
           groups[deptName].users.push(u);
         });
 
+        // Viewers get no staff list: one group for names they type in.
+        if (isViewer.value) groups[VIEWER_GROUP] = { users: [], custom: [] };
         Object.keys(customUsersMap.value).forEach(dept => {
            if (!groups[dept]) groups[dept] = { users: [], custom: [] };
            groups[dept].custom = customUsersMap.value[dept];
@@ -1154,7 +1156,8 @@
       const canEditRestaurant = computed(() => !!currentUser.value.email);
       // 로그인 없이 둘러보기(읽기 전용): 식당 리스트·오늘 뭐먹지? 만, 쓰기는 서버도 막는다(src/services/index.js viewerAllowed)
       const isViewer = computed(() => !!currentUser.value.isViewer);
-      const VIEWER_TABS = ["list", "wheel", "halloffame"];
+      const VIEWER_TABS = ["list", "wheel", "lunchmate", "halloffame"];
+      const VIEWER_GROUP = "참가자";
 
       const userReviewCount = computed(() => {
         if (!currentUser.value.email || allReviews.value.length === 0) return 0;
