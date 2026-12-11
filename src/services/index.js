@@ -23,6 +23,9 @@ export const handlers = {
   ...pick(hallOfFame),
 };
 
+/** 둘러보기(VIEWER)가 부를 수 있는 RPC: 식당 리스트·오늘 뭐먹지? 에 필요한 읽기만. 나머지는 모두 거부. */
+export const viewerAllowed = new Set(['apiGetCurrentUser', 'apiGetRestaurants', 'apiGetAllMenus', 'apiGetAllReviews']);
+
 /** Handlers that require role ADMIN or higher (policy 2). */
 export const adminOnly = new Set([
   'apiSaveExcludedEmails',

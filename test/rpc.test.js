@@ -264,3 +264,61 @@ test('review author email goes out only to the author (admins included); edit/de
   assert.equal((await call('member', 'apiDeleteReview', mine.id)).success, true);
   assert.equal((await call('admin', 'apiDeleteReview', theirs.id)).success, true);
 });
+
+test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, list/wheel pages only; login and logout clear it', async (t) => {
+  const { app, s } = await setup(t);
+  const id = addRestaurant(app.db, { name: '김밥집', created_by: 'member@example.com' });
+  const start = await app.get('/auth/viewer');
+  assert.equal(start.status, 302);
+  assert.equal(start.headers.get('location'), '/');
+  const v = app.cookieOf(start, 'llm_viewer');
+  assert.equal(v, 'llm_viewer=1');
+  const call = async (name, ...args) => (await app.rpc(name, args, v)).json();
+
+  const me = await call('apiGetCurrentUser');
+  assert.deepEqual([me.success, me.data.email, me.data.role, me.data.isAdmin], [true, '', 'VIEWER', false]);
+  const list = await call('apiGetRestaurants');
+  assert.equal(list.success, true);
+  assert.equal(list.data.find((r) => r.id === id).created_by, null); // 등록자 이메일은 숨김
+  assert.equal((await (await app.rpc('apiGetRestaurants', [], s.member)).json()).data.find((r) => r.id === id).created_by, 'member@example.com');
+  assert.equal((await call('apiGetAllMenus')).success, true);
+  assert.equal((await call('apiGetAllReviews')).success, true);
+
+  // 쓰기·다른 메뉴 읽기는 HTTP 200 + success:false, DB 는 그대로
+  for (const [name, args] of [
+    ['apiToggleLike', [id]],
+    ['apiAddReview', [{ restaurant_id: id, rate: 5, user_name: 'x', comment: 'x' }]],
+    ['apiAddRestaurant', [{ name: '새집', category: '한식' }]],
+    ['apiDeleteRestaurant', [id]],
+    ['apiUpdateRestaurantMap', [id, '']],
+    ['apiDismissTutorial', ['x']],
+    ['apiUpdateMyProfile', [{ name: 'x' }]],
+    ['apiGetAllUsers', []],
+    ['apiGetHallOfFame', []],
+    ['apiGetUserLikes', []],
+    ['apiAdminListUsers', []],
+  ]) {
+    const res = await app.rpc(name, args, v);
+    assert.equal(res.status, 200, name);
+    assert.equal((await res.json()).success, false, name);
+  }
+  assert.equal(app.db.prepare('SELECT enabled FROM restaurant WHERE id = ?').get(id).enabled, 1);
+  assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM likes').get().n, 0);
+  assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM review').get().n, 0);
+
+  const page = (path) => app.fetch(path, { headers: { cookie: v, accept: 'text/html' } });
+  assert.equal((await page('/')).status, 200);
+  assert.equal((await page('/wheel')).status, 200);
+  for (const p of ['/lunch-mate', '/hall-of-fame', '/mypage', '/admin']) {
+    const r = await page(p);
+    assert.deepEqual([r.status, r.headers.get('location')], [302, '/'], p);
+  }
+  assert.equal((await app.get('/avatar/abc.svg', v)).status, 401);
+  assert.equal((await app.get('/', 'llm_viewer=0')).status, 302); // 값이 1 이 아니면 둘러보기 아님
+
+  const out = await app.fetch('/auth/logout', { method: 'POST', headers: { cookie: v, origin: app.env.appOrigin } });
+  assert.equal(out.headers.get('location'), '/login');
+  assert.ok(out.headers.getSetCookie().some((c) => c.startsWith('llm_viewer=;') && /Max-Age=0/i.test(c)));
+  const { res } = await app.login('member@example.com');
+  assert.ok(res.headers.getSetCookie().some((c) => c.startsWith('llm_viewer=;') && /Max-Age=0/i.test(c)));
+});

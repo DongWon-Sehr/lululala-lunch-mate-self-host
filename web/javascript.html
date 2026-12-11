@@ -1105,6 +1105,9 @@
 
       // Restaurant info/menu editing is open to all signed-in users
       const canEditRestaurant = computed(() => !!currentUser.value.email);
+      // 로그인 없이 둘러보기(읽기 전용): 식당 리스트·오늘 뭐먹지? 만, 쓰기는 서버도 막는다(src/services/index.js viewerAllowed)
+      const isViewer = computed(() => !!currentUser.value.isViewer);
+      const VIEWER_TABS = ["list", "wheel"];
 
       const userReviewCount = computed(() => {
         if (!currentUser.value.email || allReviews.value.length === 0) return 0;
@@ -1425,9 +1428,9 @@
               if (res && res.success) {
                 currentUser.value = res.data.email
                   ? res.data
-                  : { email: "", profileUrl: "", isAdmin: false };
-                // /admin opened directly by a non-admin: back to the default view
-                if (currentTab.value === "admin" && !currentUser.value.isAdmin) {
+                  : { email: "", profileUrl: "", isAdmin: false, isViewer: res.data.role === "VIEWER" };
+                // /admin opened directly by a non-admin (or a viewer on a menu it can't open): back to the default view
+                if ((currentTab.value === "admin" && !currentUser.value.isAdmin) || (currentUser.value.isViewer && !VIEWER_TABS.includes(currentTab.value))) {
                   history.replaceState(null, "", "/");
                   currentTab.value = "list";
                 }
@@ -1716,6 +1719,7 @@
       };
 
       const openModal = (restId) => {
+        if (isViewer.value) return openReadOnlyModal(restId);
         modalMode.value = "view";
 
         const rest = restaurants.value.find((r) => r.id === restId);
@@ -3187,6 +3191,7 @@
         focusedCategoryIndex,
         openModal,
         openReadOnlyModal,
+        isViewer,
         openAddRestaurantModal,
         startEditRestaurant,
         closeModal,

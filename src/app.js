@@ -4,13 +4,15 @@ import { loadEnv } from './env.js';
 import { createAdapters } from './auth/oauth.js';
 import { assertSameOrigin, currentUser, handleAuth, sendHtml } from './auth/routes.js';
 import { hasRole } from './auth/session.js';
-import { adminOnly, handlers } from './services/index.js';
+import { adminOnly, handlers, viewerAllowed } from './services/index.js';
 
 const MAX_BODY = 100 * 1024;
 const STATUS_TEXT = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large', 500: 'Internal Server Error', 503: 'Service Unavailable' };
 
 /** Menu paths served as the SPA (web/javascript.html VIEW_PATHS must list the same; checked in test/e2e.test.js). */
 export const VIEW_PATHS = ['/', '/wheel', '/lunch-mate', '/hall-of-fame', '/mypage', '/admin', '/admin/org', '/admin/excluded'];
+/** 둘러보기가 열 수 있는 메뉴. 다른 메뉴 주소는 / 로 보낸다. */
+const VIEWER_PATHS = ['/', '/wheel'];
 
 /** Error page wording by status (web/error.html). Fixed strings only: no request data or exception text reaches the page. */
 const ERROR_TEXT = {
@@ -73,7 +75,10 @@ async function handleRpc(app, request, name) {
 
   const started = Date.now();
   let result;
-  if (adminOnly.has(name) && !hasRole(user, 'ADMIN')) {
+  // 거부도 HTTP 200 + success:false: 프런트 로딩(Promise.all)이 실패 처리 없이 기다리는 호출이 있어서
+  if (user.viewer && !viewerAllowed.has(name)) {
+    result = { success: false, data: null, message: '둘러보기에서는 사용할 수 없습니다. 로그인해 주세요.' };
+  } else if (adminOnly.has(name) && !hasRole(user, 'ADMIN')) {
     result = { success: false, data: null, message: '권한 없음: 관리자만 사용할 수 있습니다.' };
   } else {
     try {
@@ -101,12 +106,15 @@ async function route(app, request, url) {
   if (rpc) return handleRpc(app, request, rpc[1]);
   const avatar = request.method === 'GET' && url.pathname.match(/^\/avatar\/([^/]+)\.svg$/);
   if (avatar) {
-    if (!(await currentUser(app, request))) return text(401, 'Unauthorized', { 'Content-Type': 'text/plain' });
+    const user = await currentUser(app, request);
+    if (!user || user.viewer) return text(401, 'Unauthorized', { 'Content-Type': 'text/plain' });
     if (!AVATAR_KEY_RE.test(avatar[1])) return text(404, 'Not Found', { 'Content-Type': 'text/plain' });
     return new Response(avatarSvg(avatar[1]), { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'private, max-age=31536000, immutable' } });
   }
   if (request.method === 'GET' && VIEW_PATHS.includes(url.pathname)) {
-    if (!(await currentUser(app, request))) return new Response(null, { status: 302, headers: { Location: '/login' } });
+    const user = await currentUser(app, request);
+    if (!user) return new Response(null, { status: 302, headers: { Location: '/login' } });
+    if (user.viewer && !VIEWER_PATHS.includes(url.pathname)) return new Response(null, { status: 302, headers: { Location: '/' } });
     if (!pages.indexHtml) return sendError(pages, request, url.pathname, 503);
     return sendHtml(200, pages.indexHtml);
   }
