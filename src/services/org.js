@@ -1,6 +1,13 @@
 // 부서(departments)·팀(teams) 관리와 사용자 연결 (design 2.1·6, policy 2.3).
 import { nowIso } from '../db.js';
+import { hasRole } from '../auth/session.js';
 import { fail, ok } from './util.js';
+
+/**
+ * 임직원 명단을 못 보는 사람: 둘러보기, 그리고 부서가 없는 로그인 사용자(관리자 이상 제외 — 관리자 설정에서 어차피 전원을 본다).
+ * 누구랑 먹지? 명단·기본 제외 인원은 빈 목록, 명예의 전당은 둘러보기처럼 가린다(policy 2).
+ */
+export const isRosterHidden = (user) => Boolean(user.viewer || (!user.department_id && !hasRole(user, 'ADMIN')));
 
 const MAX_LEN = 50;
 

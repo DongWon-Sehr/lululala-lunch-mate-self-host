@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.46  
-**최근작성일:** 2026.12.11 15:39:35  
+**버전:** Draft 0.47  
+**최근작성일:** 2026.12.11 16:52:25  
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -81,6 +81,7 @@
 - [x] v3.3.0 로그인 없이 둘러보기(공개 서비스 전환, policy 1.1·2, design 4.2): `llm_viewer` 쿠키·`VIEWER`, RPC 허용 목록(나머지 200 + success:false)·`created_by` 숨김·`/`·`/wheel` 만·아바타 401·로그인/로그아웃 시 쿠키 삭제(`test/rpc.test.js`), 헤더 읽기 전용 배지·탭 흐리게·프로필 팝업 안내·읽기 전용 상세 모달, 로그인 화면 소개 문구, 개인정보 처리방침 쿠키 항목. 상세 모달 리뷰 수가 늘 0 이던 버그(`reviewCount` → `review_count`) 수정. 로컬 브라우저 확인(1280·390)
 - [x] v3.3.1 링크 미리보기: 로그인 페이지 title·description·Open Graph·`og.png`(1200×630), `{{origin}}` → `APP_ORIGIN`(`test/e2e.test.js`)
 - [ ] (나중에) 명예의 전당에 "가장 조회가 많은 식당" — 방문 통계의 식당 상세 조회(`/restaurants/<id>`)를 가져와 랭킹으로. 공개 화면이라 Cloudflare 조회를 요청마다 하지 않게 캐시 필요
+- [x] v3.12.0 부서 없는 사용자: 명단 제외·`isRosterHidden`(누구랑 먹지? 직접 입력만, 명예의 전당 가림), 로컬에서 부서 없는 멤버로 두 화면 확인. `test/rpc.test.js`
 - [x] v3.11.0 봇 확인(Turnstile): 로그인 폼 POST·`verifyTurnstile`·서명 둘러보기 쿠키, 배포 시크릿 `TURNSTILE_SECRET_KEY` 동기화, `test/auth.test.js`·`test/rpc.test.js`·스모크 POST
 - [ ] v3.11.0 운영: Turnstile 사이트 키 `wrangler.toml` 반영·GitHub 시크릿 `TURNSTILE_SECRET_KEY` 등록 후 카톡 인앱·PC·모바일에서 로그인·둘러보기 확인
 - [x] v3.10.0 유입 출처: `classifySource`·`countAppSource`·`app_sources`(0004), 방문 통계 탭 "유입 출처", 메뉴별 조회에 주소 표기. `test/traffic.test.js`(판별 표·하루 1번·봇 제외·통계 라벨·메뉴 주소)
