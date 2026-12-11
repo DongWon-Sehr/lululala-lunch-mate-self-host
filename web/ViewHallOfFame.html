@@ -6,6 +6,9 @@
         <i class="ph-fill ph-trophy text-amber-500"></i> 명예의 전당
       </h2>
       <p class="text-sm text-gray-500 mt-1">뉴슐랭 가이드를 함께 만들어가는 기여자들을 소개합니다 👏</p>
+      <p v-if="isViewer" class="mt-2 inline-flex items-center gap-1 text-xs font-bold px-2 py-1 rounded-full bg-gray-100 text-gray-600 border border-gray-200">
+        <i class="ph ph-mask-happy" aria-hidden="true"></i> 둘러보기에서는 이름과 사진을 가리고 랜덤 별명으로 보여드려요
+      </p>
     </div>
   </div>
 
@@ -33,7 +36,7 @@
           <div :class="['rounded-full bg-gray-100 overflow-hidden border-2 shadow-sm mb-3 shrink-0',
                        idx === 0 ? 'w-20 h-20 border-amber-300' : idx === 1 ? 'w-16 h-16 border-slate-300' : 'w-16 h-16 border-orange-100']">
             <img v-if="user.thumbnailPhotoUrl" :src="user.thumbnailPhotoUrl" class="w-full h-full object-cover" />
-            <div v-else class="w-full h-full flex items-center justify-center text-xl font-bold text-gray-400">{{ user.name.charAt(0) }}</div>
+            <div v-else class="w-full h-full flex items-center justify-center text-xl font-bold text-gray-400">{{ user.avatar || user.name.charAt(0) }}</div>
           </div>
           <div class="font-bold text-gray-800 flex items-center gap-1">
             {{ user.name }}
@@ -69,7 +72,7 @@
             </div>
             <div class="w-6 h-6 rounded-full bg-gray-100 overflow-hidden shrink-0">
               <img v-if="user.thumbnailPhotoUrl" :src="user.thumbnailPhotoUrl" class="w-full h-full object-cover" />
-              <div v-else class="w-full h-full flex items-center justify-center text-[9px] font-bold text-gray-400">{{ user.name.charAt(0) }}</div>
+              <div v-else class="w-full h-full flex items-center justify-center text-[9px] font-bold text-gray-400">{{ user.avatar || user.name.charAt(0) }}</div>
             </div>
             <div class="text-xs font-medium text-gray-700 truncate flex-1 flex items-center gap-1">
               {{ user.name }}
@@ -98,7 +101,7 @@
             </div>
             <div class="w-6 h-6 rounded-full bg-gray-100 overflow-hidden shrink-0">
               <img v-if="user.thumbnailPhotoUrl" :src="user.thumbnailPhotoUrl" class="w-full h-full object-cover" />
-              <div v-else class="w-full h-full flex items-center justify-center text-[9px] font-bold text-gray-400">{{ user.name.charAt(0) }}</div>
+              <div v-else class="w-full h-full flex items-center justify-center text-[9px] font-bold text-gray-400">{{ user.avatar || user.name.charAt(0) }}</div>
             </div>
             <div class="text-xs font-medium text-gray-700 truncate flex-1 flex items-center gap-1">
               {{ user.name }}

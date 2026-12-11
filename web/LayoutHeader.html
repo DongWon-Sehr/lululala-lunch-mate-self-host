@@ -56,10 +56,8 @@
         </button>
         <button
           @click="currentTab = 'halloffame'"
-          :disabled="isViewer"
-          :title="isViewer ? '로그인하면 볼 수 있습니다' : undefined"
           :aria-current="currentTab === 'halloffame' ? 'page' : undefined"
-          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', isViewer ? 'text-gray-300 cursor-not-allowed' : currentTab === 'halloffame' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
+          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'halloffame' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
         >
           명예의 전당
         </button>
@@ -194,7 +192,7 @@
                 </span>
                 <p class="text-gray-800 font-bold text-lg mt-2">둘러보는 중</p>
                 <p class="text-gray-500 text-sm mt-1 break-keep">
-                  식당 리스트와 오늘 뭐먹지? 만 볼 수 있어요. 리뷰·찜·식당 추가·수정은 로그인하면 할 수 있어요.
+                  식당 리스트·오늘 뭐먹지?·명예의 전당만 볼 수 있어요(명예의 전당 이름은 랜덤 별명). 리뷰·찜·식당 추가·수정은 로그인하면 할 수 있어요.
                 </p>
               </template>
               <template v-else>

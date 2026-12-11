@@ -284,6 +284,21 @@ test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, li
   assert.equal((await call('apiGetAllMenus')).success, true);
   assert.equal((await call('apiGetAllReviews')).success, true);
 
+  // 명예의 전당: 순위·숫자는 같고, 이메일·이름·부서·사진은 랜덤 별명으로 가림
+  app.db.prepare("UPDATE users SET name = '진짜이름' WHERE email = 'member@example.com'").run();
+  addRestaurant(app.db, { name: '두번째', created_by: 'admin@example.com' });
+  const real = (await (await app.rpc('apiGetHallOfFame', [], s.member)).json()).data;
+  const hof = await call('apiGetHallOfFame');
+  assert.equal(hof.success, true);
+  const text = JSON.stringify(hof.data.users);
+  assert.doesNotMatch(text, /@|진짜이름|example|googleusercontent|avatar\//);
+  assert.deepEqual(hof.data.users.map((u) => u.score), real.users.map((u) => u.score));
+  assert.equal(new Set(hof.data.users.map((u) => u.name)).size, hof.data.users.length);
+  for (const u of hof.data.users) {
+    assert.match(u.name, /^\S+ \S+$/);
+    assert.ok(u.avatar && !u.thumbnailPhotoUrl && !u.department && !u.isGuest && !u.inactive);
+  }
+
   // 쓰기·다른 메뉴 읽기는 HTTP 200 + success:false, DB 는 그대로
   for (const [name, args] of [
     ['apiToggleLike', [id]],
@@ -294,7 +309,6 @@ test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, li
     ['apiDismissTutorial', ['x']],
     ['apiUpdateMyProfile', [{ name: 'x' }]],
     ['apiGetAllUsers', []],
-    ['apiGetHallOfFame', []],
     ['apiGetUserLikes', []],
     ['apiAdminListUsers', []],
   ]) {
@@ -309,7 +323,8 @@ test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, li
   const page = (path) => app.fetch(path, { headers: { cookie: v, accept: 'text/html' } });
   assert.equal((await page('/')).status, 200);
   assert.equal((await page('/wheel')).status, 200);
-  for (const p of ['/lunch-mate', '/hall-of-fame', '/mypage', '/admin']) {
+  assert.equal((await page('/hall-of-fame')).status, 200);
+  for (const p of ['/lunch-mate', '/mypage', '/admin']) {
     const r = await page(p);
     assert.deepEqual([r.status, r.headers.get('location')], [302, '/'], p);
   }
