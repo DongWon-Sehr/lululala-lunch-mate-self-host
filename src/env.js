@@ -15,6 +15,8 @@ export function loadEnv(src = {}) {
     // 방문 통계(관리자 설정, SUPER_ADMIN): 셋 다 있어야 켜진다. 토큰에 Account Analytics Read 권한 필요
     // Cloudflare Turnstile(봇 확인): 둘 다 있을 때만 켠다. 사이트 키는 공개 값
     turnstile: { siteKey: src.TURNSTILE_SITE_KEY || '', secretKey: src.TURNSTILE_SECRET_KEY || '' },
+    // 카카오맵 JavaScript 키(식당 리스트 지도 보기): 공개 값, 카카오 앱에 등록한 도메인에서만 동작. 비면 지도 버튼을 숨긴다
+    kakaoMapKey: src.KAKAO_MAP_JS_KEY || '',
     cfAnalytics: { token: src.CLOUDFLARE_API_TOKEN || '', accountId: src.CLOUDFLARE_ACCOUNT_ID || '', siteTag: src.CF_ANALYTICS_SITE_TAG || '' },
   };
   env.providers = env.google.clientId && env.google.clientSecret ? ['google'] : [];

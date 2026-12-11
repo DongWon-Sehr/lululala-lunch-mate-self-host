@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { MAP_EMBED_ERROR, parseMapEmbed } from '../src/mapEmbed.js';
+import { MAP_EMBED_ERROR, embedPosition, parseMapEmbed } from '../src/mapEmbed.js';
 import { addRestaurant, addUser, startApp } from './helpers.js';
 
 const js = fs.readFileSync(new URL('../web/javascript.html', import.meta.url), 'utf8');
@@ -65,4 +65,33 @@ test('apiUpdateRestaurantMap: any signed-in user (same as restaurant edit), vali
   const removed = await call(id, '');
   assert.deepEqual([removed.data.mapUrl, removed.message], ['', '위치 정보를 삭제했습니다.']);
   assert.equal(app.db.prepare('SELECT map_embed_url FROM restaurant WHERE id = ?').get(id).map_embed_url, null);
+});
+
+test('embedPosition: !2d 경도 !3d 위도 → { lat, lng }, 없거나 한국 밖이면 null', () => {
+  assert.deepEqual(embedPosition(EMBED), { lat: 37.5, lng: 127 });
+  assert.equal(embedPosition('https://www.google.com/maps/embed?pb=!1m3!1d1'), null);
+  assert.equal(embedPosition('https://www.google.com/maps/embed?pb=!2d-74.0!3d40.7'), null); // 뉴욕
+  assert.equal(embedPosition(null), null);
+});
+
+test('apiUpdateRestaurantPosition: 지도 핀 위치 저장(로그인 사용자), 범위 검사, 퍼가기 좌표보다 우선, 새 퍼가기 주소는 핀을 옮김', async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  addUser(app.db, { email: 'member@example.com' });
+  const { session } = await app.login('member@example.com');
+  const id = addRestaurant(app.db, { name: '식당' });
+  const rpc = async (name, ...args) => (await app.rpc(name, args, session)).json();
+  const pos = async () => (await rpc('apiGetRestaurants')).data.find((r) => r.id === id);
+  assert.deepEqual([(await pos()).lat, (await pos()).lng], [null, null]); // 아무 위치도 없으면 지도에 안 나옴
+  await rpc('apiUpdateRestaurantMap', id, EMBED);
+  assert.deepEqual([(await pos()).lat, (await pos()).lng], [37.5, 127]); // 퍼가기 주소의 좌표
+  assert.equal((await rpc('apiUpdateRestaurantPosition', id, 40.7, -74)).message, '지도 위치가 올바르지 않습니다.');
+  assert.equal((await rpc('apiUpdateRestaurantPosition', id, 'x', 127)).success, false);
+  assert.equal((await rpc('apiUpdateRestaurantPosition', 'nope', 37.5, 127)).message, '식당을 찾을 수 없습니다.');
+  const saved = await rpc('apiUpdateRestaurantPosition', id, 37.51, 127.02);
+  assert.deepEqual([saved.success, saved.data.lat, saved.data.lng, saved.message], [true, 37.51, 127.02, '지도 위치를 저장했습니다.']);
+  await rpc('apiUpdateRestaurantMap', id, ''); // 퍼가기 주소를 지워도 핀은 그대로
+  assert.deepEqual([(await pos()).lat, (await pos()).lng], [37.51, 127.02]);
+  await rpc('apiUpdateRestaurantMap', id, EMBED); // 새 퍼가기 주소에 좌표가 있으면 핀도 그리로
+  assert.deepEqual([(await pos()).lat, (await pos()).lng], [37.5, 127]);
 });

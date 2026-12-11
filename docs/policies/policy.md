@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 접근·권한·데이터 정책  
-**버전:** Draft 0.25  
-**최근작성일:** 2026.12.11 16:52:25  
+**버전:** Draft 0.26  
+**최근작성일:** 2026.12.11 23:57:50  
 **관련 문서:** [design.md](../architecture/design.md) · [checklist.md](../checklists/checklist.md)
 
 > 레거시 규칙은 `../lululala-lunch-mate/src/*Service.js` 에서 그대로 옮겼다. 레거시와 다르게 바꾼 규칙은 "변경" 으로 표시했다.
@@ -125,6 +125,7 @@
 - 추가 시 `rate=0`, `enabled=1`, `created_at=updated_at=now`, `created_by` = 세션 이메일(없으면 `SYSTEM`). `created_by` 는 처음 한 번만 쓰고 수정 시 바꾸지 않는다.
 - 수정 시 `name`·`category`·`tag`·`signature_menu`·`price`·`updated_at` 만 바꾼다. 수정에도 `name` 필수, 빈 `category` 는 `'기타'` 를 적용한다("변경": 레거시는 수정 시 검사 없음). `location`(지도 검색어)은 앱에서 수정할 수 없다(DB·시드에서만).
 - 위치 정보(지도 퍼가기 주소 `map_embed_url`)는 식당 수정과 같은 권한(로그인한 모든 사용자)으로 [위치 정보 수정하기]에서 넣고 지운다. Google 지도 **공유** → **지도 퍼가기** → **HTML 복사** 로 받은 iframe HTML(또는 그 `src`)만 받는다: https·`www.google.com`·`/maps/embed` 경로·2,000자 이하가 아니면 "지도 퍼가기 → HTML 복사 로 받은 내용만 사용할 수 있습니다." 붙여넣은 HTML 은 저장하지 않고 주소만 저장한다. 값이 없으면 지금처럼 `location`(없으면 이름)으로 검색한 지도를 보인다.
+- 지도 보기 핀 위치(v3.13.0)도 같은 권한(로그인한 모든 사용자, 둘러보기 불가)으로 식당 리스트 지도 보기의 [위치 편집]·[위치 자동 찾기]에서 정한다. 좌표는 대략 한국 안(위도 33~39·경도 124~132)만 받는다. 핀 위치가 없으면 지도 퍼가기 주소의 좌표를 쓰고, 새 퍼가기 주소를 저장하면 핀도 그 좌표로 옮긴다.
 - `form.menus` 가 오면 메뉴 덮어쓰기(3.2) 후 평균가를 `price` 에, `is_signature=true` 인 첫 메뉴 이름을 `signature_menu` 에 넣는다. 대표메뉴가 없으면 `''`. `form.menus` 가 없으면 기존 `price`·`signature_menu` 를 유지한다.
 - 삭제는 `enabled=0`. 대상이 없으면 "식당을 찾을 수 없습니다."
 - 목록은 `enabled=1` 만. `rate`(활성 리뷰 평균, 소수 1자리, 없으면 0), `like_count`, `review_count` 는 조회 시 계산한다("변경": 레거시는 캐시 컬럼).

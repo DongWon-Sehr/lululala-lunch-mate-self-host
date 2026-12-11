@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.47  
-**최근작성일:** 2026.12.11 16:52:25  
+**버전:** Draft 0.48  
+**최근작성일:** 2026.12.11 23:57:50  
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -84,6 +84,9 @@
 - [x] v3.12.0 부서 없는 사용자: 명단 제외·`isRosterHidden`(누구랑 먹지? 직접 입력만, 명예의 전당 가림), 로컬에서 부서 없는 멤버로 두 화면 확인. `test/rpc.test.js`
 - [x] v3.11.0 봇 확인(Turnstile): 로그인 폼 POST·`verifyTurnstile`·서명 둘러보기 쿠키, 배포 시크릿 `TURNSTILE_SECRET_KEY` 동기화, `test/auth.test.js`·`test/rpc.test.js`·스모크 POST
 - [ ] v3.11.0 운영: Turnstile 사이트 키 `wrangler.toml` 반영·GitHub 시크릿 `TURNSTILE_SECRET_KEY` 등록 후 카톡 인앱·PC·모바일에서 로그인·둘러보기 확인
+- [x] v3.12.1 방문 통계 상단 방문 = 서버 집계(`app_opens`·`app_open_hours`, 마이그레이션 `0005`), `test/traffic.test.js`
+- [x] v3.13.0 식당 리스트 지도 보기(카카오맵): `restaurant.lat·lng`(마이그레이션 `0006`)·`embedPosition`·`apiUpdateRestaurantPosition`, `test/map-embed.test.js`·`test/rpc.test.js`(둘러보기 거부)
+- [ ] v3.13.0 운영: 배포 후 지도 보기에서 [위치 자동 찾기] 한 번 실행하고, 다른 지점이 잡힌 체인점·못 찾은 식당은 [위치 편집]으로 바로잡기
 - [x] v3.10.0 유입 출처: `classifySource`·`countAppSource`·`app_sources`(0004), 방문 통계 탭 "유입 출처", 메뉴별 조회에 주소 표기. `test/traffic.test.js`(판별 표·하루 1번·봇 제외·통계 라벨·메뉴 주소)
 - [x] v3.9.0 로그인 vs 둘러보기: `test/traffic.test.js`(같은 날 쿠키 있으면 안 셈·어제 쿠키·쿠키 없는 브라우저·로그인 화면·RPC 는 안 셈), 로컬 D1 마이그레이션 0003, 새로고침 3번 안 셈·둘러보기 1회 확인, 도넛·누적 막대 화면
 - [ ] v3.8.0 방문 통계(ADMIN 이상): `test/traffic.test.js`(요약·권한 MEMBER 거부·ADMIN 허용·미설정·Cloudflare 오류), 로컬에서 실제 Cloudflare 응답(로컬 토큰), 그래프·도넛·국기 목록·회전 지구본, d3 CDN 차단 시 지구본 빠지고 목록만 확인. 운영(-prod 토큰) 응답 확인 남음

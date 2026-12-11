@@ -3,6 +3,15 @@
 export const MAP_EMBED_MAX = 2000;
 export const MAP_EMBED_ERROR = '지도 퍼가기 → HTML 복사 로 받은 내용만 사용할 수 있습니다.';
 
+/** 지도 퍼가기 주소 안의 좌표(pb 의 !2d 경도 !3d 위도) → { lat, lng } or null. 지도 보기 핀 위치의 기본값. */
+export function embedPosition(url) {
+  const m = String(url || '').match(/!2d(-?\d+(?:\.\d+)?)!3d(-?\d+(?:\.\d+)?)/);
+  return m && isPosition(Number(m[2]), Number(m[1])) ? { lat: Number(m[2]), lng: Number(m[1]) } : null;
+}
+
+/** 지도 보기 핀으로 받을 좌표: 숫자이고 대략 한국 안(위도 33~39, 경도 124~132). */
+export const isPosition = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && lat >= 33 && lat <= 39 && lng >= 124 && lng <= 132;
+
 /**
  * Pasted text → { url } or { error }. Empty → { url: '' } (= remove). Pasted HTML is never kept: only the iframe's src is
  * taken (&amp; restored). Allowed: https://www.google.com/maps/embed… (a share link or a /maps/place page cannot be framed).
