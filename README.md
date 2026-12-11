@@ -112,6 +112,7 @@ npx wrangler d1 export lululala-lunchmate --remote --output data/backups/manual-
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. `npm run build` 가 읽어 화면 헤더에 `v<version>` 으로 넣으므로, 값을 올리고 배포하면 화면에 반영된다.
 
+- v3.3.1: 링크 미리보기(카톡·슬랙): 로그인 페이지 제목·소개·미리보기 이미지(`web/assets/og.png`). 이미지·문구를 바꾸면 카톡 캐시를 [카카오 공유 디버거](https://developers.kakao.com/tool/debugger/sharing)에서 초기화한다(운영 주소 입력 → 캐시 초기화).
 - v3.3.0: 공개 서비스 전환 — 로그인 없이 둘러보기(식당 리스트·오늘 뭐먹지? 읽기 전용, 서버가 읽기 RPC 만 허용), 로그인 화면 소개 문구, 상세 모달 리뷰 수 표시 수정.
 - v3.2.0: 식당 리스트 검색·필터 변경 시 1쪽으로, 오늘 뭐먹지? 후보 X 넓힘·태그 검색·[#배달]·[#밖밥]·도는 중 후보 변경 막기.
 - v3.1.0 (DB 마이그레이션 `0002_team_sort_order.sql`, 배포 때 자동 적용):
