@@ -126,7 +126,7 @@
         <div class="text-xs text-gray-500 mb-3">리뷰 수를 반영한 가중 평점이 높은 식당 (리뷰 3개 이상)</div>
         <div v-if="hallOfFame.topRated.length === 0" class="text-xs text-gray-400 italic py-2">아직 집계 대상이 없어요</div>
         <div v-else class="space-y-2.5">
-          <div v-for="(r, idx) in hallOfFame.topRated" :key="r.id" class="flex items-center gap-2.5">
+          <button v-for="(r, idx) in hallOfFame.topRated" :key="r.id" type="button" @click="openReadOnlyModal(r.id)" class="w-[calc(100%+0.75rem)] text-left flex items-center gap-2.5 -mx-1.5 px-1.5 py-1 rounded-lg hover:bg-orange-50 transition-colors">
             <div :class="['w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0',
                          idx === 0 ? 'bg-amber-100 text-amber-600' : idx === 1 ? 'bg-gray-100 text-gray-500' : 'bg-orange-50 text-amber-700']">
               {{ idx + 1 }}
@@ -139,7 +139,7 @@
               <i class="ph-fill ph-star text-amber-400"></i>{{ r.avgRate.toFixed(1) }}
               <span class="text-[10px] text-gray-400 font-normal">리뷰 {{ r.reviewCount }}</span>
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -150,7 +150,7 @@
         <div class="text-xs text-gray-500 mb-3">별점이 극과 극! 호불호가 갈리는 식당 (리뷰 3개 이상)</div>
         <div v-if="hallOfFame.controversial.length === 0" class="text-xs text-gray-400 italic py-2">아직 집계 대상이 없어요</div>
         <div v-else class="space-y-2.5">
-          <div v-for="(r, idx) in hallOfFame.controversial" :key="r.id" class="flex items-center gap-2.5">
+          <button v-for="(r, idx) in hallOfFame.controversial" :key="r.id" type="button" @click="openReadOnlyModal(r.id)" class="w-[calc(100%+0.75rem)] text-left flex items-center gap-2.5 -mx-1.5 px-1.5 py-1 rounded-lg hover:bg-orange-50 transition-colors">
             <div :class="['w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0',
                          idx === 0 ? 'bg-amber-100 text-amber-600' : idx === 1 ? 'bg-gray-100 text-gray-500' : 'bg-orange-50 text-amber-700']">
               {{ idx + 1 }}
@@ -164,7 +164,7 @@
               <span class="text-[10px] text-violet-500 font-bold">±{{ r.weightedStdDev.toFixed(2) }}</span>
               <span class="text-[10px] text-gray-400 font-normal">리뷰 {{ r.reviewCount }}</span>
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -175,7 +175,7 @@
         <div class="text-xs text-gray-500 mb-3">최근 30일 동안 리뷰가 가장 활발했던 식당</div>
         <div v-if="!hallOfFame.trending || hallOfFame.trending.length === 0" class="text-xs text-gray-400 italic py-2">최근 30일 리뷰가 없어요</div>
         <div v-else class="space-y-2.5">
-          <div v-for="(r, idx) in hallOfFame.trending" :key="r.id" class="flex items-center gap-2.5">
+          <button v-for="(r, idx) in hallOfFame.trending" :key="r.id" type="button" @click="openReadOnlyModal(r.id)" class="w-[calc(100%+0.75rem)] text-left flex items-center gap-2.5 -mx-1.5 px-1.5 py-1 rounded-lg hover:bg-orange-50 transition-colors">
             <div :class="['w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0',
                          idx === 0 ? 'bg-amber-100 text-amber-600' : idx === 1 ? 'bg-gray-100 text-gray-500' : 'bg-orange-50 text-amber-700']">
               {{ idx + 1 }}
@@ -187,7 +187,7 @@
             <div class="text-xs font-bold text-gray-600 shrink-0 flex items-center gap-1">
               <i class="ph-fill ph-chat-circle-text text-orange-400"></i>{{ r.recentReviewCount }}건
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
