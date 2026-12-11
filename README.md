@@ -112,6 +112,7 @@ npx wrangler d1 export lululala-lunchmate --remote --output data/backups/manual-
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. `npm run build` 가 읽어 화면 헤더에 `v<version>` 으로 넣으므로, 값을 올리고 배포하면 화면에 반영된다.
 
+- v3.9.0: 방문 통계에 로그인 vs 둘러보기 — 하루 방문 브라우저 수를 서버가 셈(쿠키 `llm_seen` 에 날짜만, IP·사용자 id 저장 없음, D1 `app_opens`), 도넛·날짜별 누적 막대.
 - v3.8.0: 관리자 설정 → 방문 통계(관리자 이상): Cloudflare Web Analytics 를 서버가 불러와 기간(24시간·7일·30일)별 조회·방문, 시간대·일별 막대, 국가별 회전 지구본(CDN 실패 시 목록만)·국기 목록, 메뉴별·식당별 TOP 10, 유입 경로, 기기 도넛. 설정은 `.env.example` 의 방문 통계 항목.
 - v3.7.1: 방문 통계 — Cloudflare Web Analytics 비컨(쿠키 없음, 메뉴·식당 상세 주소별 조회는 Cloudflare 대시보드 Web Analytics), 개인정보 처리방침에 방문 통계 항목.
 - v3.7.0: 메뉴·상세 주소 — 메인 `/` 는 식당 리스트 `/restaurants` 로 보내고, 식당 상세 모달을 열면 주소가 `/restaurants/<id>`(뒤로 가기로 닫힘, 그 주소로 바로 들어오면 모달이 열림). 메뉴·식당별 방문을 주소로 볼 수 있게.

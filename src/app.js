@@ -4,6 +4,8 @@ import { loadEnv } from './env.js';
 import { createAdapters } from './auth/oauth.js';
 import { assertSameOrigin, currentUser, handleAuth, sendHtml } from './auth/routes.js';
 import { hasRole } from './auth/session.js';
+import { parseCookies } from './auth/cookies.js';
+import { SEEN_COOKIE, countAppOpen } from './services/traffic.js';
 import { adminOnly, handlers, viewerAllowed } from './services/index.js';
 
 const MAX_BODY = 100 * 1024;
@@ -121,7 +123,8 @@ async function route(app, request, url) {
     if (!user) return new Response(null, { status: 302, headers: { Location: '/login' } });
     if (user.viewer && !detail && !VIEWER_PATHS.includes(url.pathname)) return new Response(null, { status: 302, headers: { Location: '/restaurants' } });
     if (!pages.indexHtml) return sendError(pages, request, url.pathname, 503);
-    return sendHtml(200, pages.indexHtml);
+    const seen = await countAppOpen(db, user, parseCookies(request.headers.get('cookie'))[SEEN_COOKIE], { secure: app.env.appOrigin.startsWith('https://') });
+    return sendHtml(200, pages.indexHtml, seen ? { 'Set-Cookie': seen } : {});
   }
   return sendError(pages, request, url.pathname, 404);
 }

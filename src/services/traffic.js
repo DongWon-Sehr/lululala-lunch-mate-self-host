@@ -1,3 +1,5 @@
+import { serializeCookie } from '../auth/cookies.js';
+import { todayKst } from '../auth/session.js';
 import { fail, ok } from './util.js';
 
 // Cloudflare Web Analytics (RUM) via the GraphQL Analytics API. ADMIN 이상(services/index.js adminOnly).
@@ -95,10 +97,43 @@ export function summarizeTraffic(acc, names, days, now = new Date(), selfHost = 
   };
 }
 
+export const SEEN_COOKIE = 'llm_seen';
+
+/**
+ * 화면 HTML 을 내줄 때, 이 브라우저가 오늘(KST) 처음이면 한 번 센다(하루 방문 브라우저 수).
+ * llm_seen 쿠키에 오늘 날짜만 적어 새로고침·재방문을 거른다(IP·사용자 id 는 남기지 않음).
+ * Returns the Set-Cookie value to send, or null when already counted today. 기록 실패는 화면을 막지 않게 로그만.
+ */
+export async function countAppOpen(db, user, seen, { secure }, now = new Date()) {
+  const today = todayKst(now);
+  if (seen === today) return null;
+  try {
+    await db
+      .prepare('INSERT INTO app_opens (date, kind, count) VALUES (?, ?, 1) ON CONFLICT (date, kind) DO UPDATE SET count = count + 1')
+      .bind(today, user.viewer ? 'viewer' : 'member')
+      .run();
+  } catch (err) {
+    console.error(`[app_opens] ${err}`);
+  }
+  return serializeCookie(SEEN_COOKIE, today, { httpOnly: true, secure, sameSite: 'Lax', path: '/', maxAge: 2 * 86400 });
+}
+
+/** 로그인 vs 둘러보기 앱 열기: 기간의 KST 날짜별(1일이면 오늘 하루), 빈 날 0. Cloudflare 설정과 무관하게 나온다. */
+export async function appOpenStats(db, days, now = new Date()) {
+  const keys = [];
+  for (let i = days - 1; i >= 0; i--) keys.push(todayKst(new Date(now.getTime() - i * 86400000)));
+  const rows = (await db.prepare('SELECT date, kind, count FROM app_opens WHERE date >= ? AND date <= ?').bind(keys[0], keys.at(-1)).all()).results;
+  const daily = keys.map((key) => ({ key, label: key.slice(5).replace('-', '/'), member: 0, viewer: 0 }));
+  const byKey = Object.fromEntries(daily.map((d) => [d.key, d]));
+  for (const r of rows) if (byKey[r.date]) byKey[r.date][r.kind] += r.count;
+  return { member: daily.reduce((n, d) => n + d.member, 0), viewer: daily.reduce((n, d) => n + d.viewer, 0), daily };
+}
+
 export async function apiAdminGetTrafficStats({ db, env }, days = 7) {
-  const { token, accountId, siteTag } = env.cfAnalytics || {};
-  if (!token || !accountId || !siteTag) return ok({ configured: false });
   const n = TRAFFIC_DAYS.includes(Number(days)) ? Number(days) : 7;
+  const appOpens = await appOpenStats(db, n);
+  const { token, accountId, siteTag } = env.cfAnalytics || {};
+  if (!token || !accountId || !siteTag) return ok({ configured: false, appOpens });
   const { from, to } = trafficRange(n);
   let body;
   try {
@@ -128,5 +163,5 @@ export async function apiAdminGetTrafficStats({ db, env }, days = 7) {
     const found = await db.prepare(`SELECT id, name FROM restaurant WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
     for (const r of found.results) names[r.id] = r.name;
   }
-  return ok(summarizeTraffic(acc, names, n, to, new URL(env.appOrigin).host));
+  return ok({ ...summarizeTraffic(acc, names, n, to, new URL(env.appOrigin).host), appOpens });
 }

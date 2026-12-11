@@ -501,6 +501,43 @@
           </div>
         </div>
       </div>
+
+      <!-- 로그인 vs 둘러보기: 서버가 화면을 내줄 때 센 앱 열기 횟수(D1 app_opens). Cloudflare 설정과 무관 -->
+      <div v-if="trafficStats && trafficStats.appOpens" class="mt-6 pt-6 border-t border-gray-100">
+        <h3 class="text-sm font-bold text-gray-700">로그인 vs 둘러보기</h3>
+        <p class="text-[11px] text-gray-400 mb-3">하루에 방문한 브라우저 수예요(같은 날 새로고침·재방문은 1번, PC·폰은 따로 셈). 기록은 v3.9.0 배포부터 쌓여요.</p>
+        <div v-if="!trafficStats.appOpens.member && !trafficStats.appOpens.viewer" class="text-xs text-gray-400 italic py-2">아직 기록이 없어요</div>
+        <div v-else class="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
+          <div class="flex items-center gap-5">
+            <svg viewBox="0 0 42 42" class="w-28 h-28 -rotate-90 shrink-0" role="img" :aria-label="appOpenParts.map(p => p.name + ' ' + p.pct + '%').join(', ')">
+              <circle cx="21" cy="21" r="15.915" fill="none" stroke="#f3f4f6" stroke-width="6"></circle>
+              <circle v-for="p in appOpenParts" :key="p.name" cx="21" cy="21" r="15.915" fill="none" :stroke="p.color" stroke-width="6"
+                :stroke-dasharray="Math.max(0, p.pct - (appOpenParts.length > 1 ? 1 : 0)) + ' ' + (100 - p.pct + (appOpenParts.length > 1 ? 1 : 0))" :stroke-dashoffset="-p.offset"></circle>
+            </svg>
+            <div class="space-y-1.5 text-xs">
+              <div v-for="p in appOpenParts" :key="p.name" class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-sm" :style="{ background: p.color }"></span>
+                <span class="text-gray-700 w-14">{{ p.name }}</span>
+                <span class="font-bold text-gray-600">{{ p.pct }}%</span>
+                <span class="text-gray-400">({{ p.count.toLocaleString() }})</span>
+              </div>
+            </div>
+          </div>
+          <div v-if="trafficStats.appOpens.daily.length > 1" class="md:col-span-2">
+            <div class="flex items-end gap-[3px] h-28 border-b border-gray-200">
+              <div v-for="d in trafficStats.appOpens.daily" :key="d.key" class="flex-1 h-full flex flex-col justify-end items-center gap-[2px]" :title="d.label + ' · 로그인 ' + d.member + ' · 둘러보기 ' + d.viewer">
+                <div v-if="d.viewer" class="w-full max-w-[22px] rounded-t" :style="{ background: TRAFFIC_COLORS.visits, height: (d.viewer / trafficMax(trafficStats.appOpens.daily.map(x => ({ count: x.member + x.viewer }))) * 100) + '%' }"></div>
+                <div v-if="d.member" :class="['w-full max-w-[22px]', d.viewer ? '' : 'rounded-t']" :style="{ background: TRAFFIC_COLORS.views, height: (d.member / trafficMax(trafficStats.appOpens.daily.map(x => ({ count: x.member + x.viewer }))) * 100) + '%' }"></div>
+              </div>
+            </div>
+            <div class="flex gap-[3px] mt-1">
+              <span v-for="(d, i) in trafficStats.appOpens.daily" :key="d.key" class="flex-1 text-center text-[10px] text-gray-400 whitespace-nowrap">
+                {{ i % Math.ceil(trafficStats.appOpens.daily.length / 8) === 0 ? d.label : '' }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </div>

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 접근·권한·데이터 정책  
-**버전:** Draft 0.20  
-**최근작성일:** 2026.12.11 15:02:08  
+**버전:** Draft 0.21  
+**최근작성일:** 2026.12.11 15:08:39  
 **관련 문서:** [design.md](../architecture/design.md) · [checklist.md](../checklists/checklist.md)
 
 > 레거시 규칙은 `../lululala-lunch-mate/src/*Service.js` 에서 그대로 옮겼다. 레거시와 다르게 바꾼 규칙은 "변경" 으로 표시했다.
@@ -79,7 +79,7 @@
 | 사용자 이름·부서·팀 수정 | X | X | 대상 역할 ≤ ADMIN(본인 포함) | 전원(본인 포함) | 잠김 위험이 없어 본인·환경 설정 최고 관리자도 허용 |
 | 사전 계정 등록 | X | X | 역할 ≤ ADMIN | 전 역할 | GUEST 는 종료일 필수 |
 | 부서·팀 관리(추가·이름 수정·순서·삭제) | X | X | O | O | 2.3 |
-| 방문 통계 조회(`apiAdminGetTrafficStats`) | X | X | O | O | v3.8.0. Cloudflare Web Analytics 집계(개인 식별 없음). 관리자 설정의 탭 |
+| 방문 통계 조회(`apiAdminGetTrafficStats`) | X | X | O | O | v3.8.0. Cloudflare Web Analytics 집계(개인 식별 없음). 관리자 설정의 탭. v3.9.0: 로그인 vs 둘러보기 하루 방문 브라우저 수(쿠키 `llm_seen` 에 날짜만, IP·사용자 id 저장 없음) |
 
 ### 2.1 관리 규칙 (역할·상태 변경·삭제)
 

@@ -94,5 +94,28 @@ test('apiAdminGetTrafficStats: missing settings → configured:false without cal
   addUser(app.db, { email: 'super@example.com', role: 'SUPER_ADMIN' });
   const sup = (await app.login('super@example.com')).session;
   const res = await (await app.rpc('apiAdminGetTrafficStats', [7], sup)).json();
-  assert.deepEqual(res.data, { configured: false });
+  assert.equal(res.data.configured, false);
+  assert.ok(res.data.appOpens); // 로그인 vs 둘러보기는 Cloudflare 설정 없이도
+});
+
+test('app opens: each browser counts once per KST day (llm_seen cookie) as member or viewer; stats even without Cloudflare', async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  addUser(app.db, { email: 'admin@example.com', role: 'ADMIN' });
+  const adm = (await app.login('admin@example.com')).session;
+  const viewer = app.cookieOf(await app.get('/auth/viewer'), 'llm_viewer');
+  const first = await app.get('/restaurants', adm);
+  const seen = app.cookieOf(first, 'llm_seen');
+  assert.match(seen, /^llm_seen=\d{4}-\d{2}-\d{2}$/);
+  assert.equal(app.cookieOf(await app.get('/wheel', `${adm}; ${seen}`), 'llm_seen'), undefined); // 같은 날 다시: 안 셈
+  await app.get('/wheel', adm); // 쿠키 없는 다른 브라우저: 셈
+  await app.get('/restaurants', `${viewer}; llm_seen=2000-01-01`); // 어제 쿠키: 셈
+  await app.get('/login'); // 로그인 화면은 앱 열기가 아님
+  await app.get('/restaurants'); // 로그인 안 함 → /login, 세지 않음
+  await app.rpc('apiGetRestaurants', [], adm); // RPC 도 세지 않음
+  const res = await (await app.rpc('apiAdminGetTrafficStats', [7], adm)).json();
+  assert.equal(res.data.configured, false);
+  assert.deepEqual([res.data.appOpens.member, res.data.appOpens.viewer], [2, 1]);
+  assert.equal(res.data.appOpens.daily.length, 7);
+  assert.equal(res.data.appOpens.daily.at(-1).member, 2);
 });
