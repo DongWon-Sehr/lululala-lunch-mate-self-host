@@ -43,5 +43,6 @@ curl -s -c "$JAR" -o /dev/null -w '%{redirect_url}' "$BASE/auth/google" | grep -
 grep -q llm_oauth_state "$JAR" || fail "OAuth state 쿠키 없음"
 curl -s -b "llm_session=$TOKEN" -H "origin: $BASE" -H 'content-type: application/json' -d '{"args":[]}' "$BASE/api/rpc/apiGetCurrentUser" \
   | grep -q '"success":true,"data":{"email":"smoke@example.com"' || fail "apiGetCurrentUser"
-[ "$(curl -s -b "llm_session=$TOKEN" -o /dev/null -w '%{http_code}' "$BASE/")" = 200 ] || fail "GET / (로그인 후)"
+curl -s -b "llm_session=$TOKEN" -o /dev/null -w '%{redirect_url}' "$BASE/" | grep -q '/restaurants$' || fail "GET / → /restaurants"
+[ "$(curl -s -b "llm_session=$TOKEN" -o /dev/null -w '%{http_code}' "$BASE/restaurants")" = 200 ] || fail "GET /restaurants (로그인 후)"
 echo "[smoke] ok"
