@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>룰루랄라 뉴슐랭 가이드</title>
     <!-- 링크 미리보기(카톡·슬랙 등). {{origin}} 은 서버가 APP_ORIGIN 으로 채운다(src/auth/routes.js): 카톡은 이미지 주소가 절대 주소여야 함. ?v=버전: 카톡이 이미지를 주소로 캐시하므로 배포마다 새 주소 -->
-    <meta name="description" content="뉴아이디 직원들이 직접 먹어보고 고른 논현동 찐맛집 리스트 🍚 로그인 없이 둘러보기도 OK 👀" />
+    <meta name="description" content="뉴아이디 직원들이 직접 먹어보고 고른 논현동 찐맛집 리스트 🍚" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="룰루랄라 뉴슐랭 가이드" />
     <meta property="og:title" content="룰루랄라 뉴슐랭 가이드" />
-    <meta property="og:description" content="뉴아이디 직원들이 직접 먹어보고 고른 논현동 찐맛집 리스트 🍚 로그인 없이 둘러보기도 OK 👀" />
+    <meta property="og:description" content="뉴아이디 직원들이 직접 먹어보고 고른 논현동 찐맛집 리스트 🍚" />
     <meta property="og:url" content="{{origin}}/" />
     <meta property="og:image" content="{{origin}}/assets/og.png?v=<?!= APP_VERSION ?>" />
     <meta property="og:image:width" content="1200" />
@@ -25,6 +25,7 @@
       h1 { font-size: 1.25rem; margin: 0 0 .75rem; text-align: center; }
       .intro { font-size: .875rem; line-height: 1.6; color: #4b5563; text-align: center; margin: 0 0 1.5rem; word-break: keep-all; }
       .intro strong { color: #1f2937; }
+      .intro.lead { font-size: .95rem; margin-bottom: .75rem; }
       .row { margin-bottom: 1rem; }
       .btn { display: block; width: 100%; box-sizing: border-box; padding: .75rem; border-radius: .5rem; border: 1px solid #e5e7eb; background: #fff; font-size: 1rem; text-align: center; text-decoration: none; color: inherit; cursor: pointer; }
       .social-label { display: flex; align-items: center; gap: .75rem; font-size: .8rem; color: #9ca3af; margin: 0 0 .5rem; }
@@ -43,8 +44,8 @@
     <main>
       <img class="logo" src="/assets/favicon.svg" alt="" width="60" height="60" />
       <h1>🐷 룰루랄라 뉴슐랭 가이드</h1>
+      <p class="intro lead"><strong>뉴아이디 직원들이 직접 먹어보고 고른<br />논현동 찐맛집 리스트 🍚</strong></p>
       <p class="intro">
-        <strong>뉴아이디 직원들이 직접 먹어보고 고른<br />논현동 찐맛집 리스트 🍚</strong><br />
         로그인은 뉴아이디 임직원 전용이에요.<br />
         구경만 하실 분은 로그인 없이 슥 둘러보세요 👀
       </p>
@@ -64,7 +65,6 @@
       <!--/google-->
       <div class="row">
         <a class="btn btn-viewer" href="/auth/viewer">로그인 없이 둘러보기 👀</a>
-        <span class="hint">읽기 전용 · 식당 리스트, 오늘 뭐먹지?, 명예의 전당까지 볼 수 있어요</span>
       </div>
       <a class="hint" href="/privacy">개인정보 처리방침</a>
     </main>
