@@ -786,7 +786,7 @@
 
       // 방문 통계(Cloudflare Web Analytics): 탭을 열 때·기간을 바꿀 때 불러온다
       const trafficDays = ref(7);
-      const trafficStats = ref(null); // { configured, pageViews, visits, daily, menus, restaurants, referers, devices, countries }
+      const trafficStats = ref(null); // { configured, pageViews, visits, daily, menus, restaurants, devices, countries, appOpens, appSources }
       const trafficError = ref("");
       const trafficLoading = ref(false);
       const loadTrafficStats = async () => {
@@ -801,6 +801,12 @@
         if (tab === 'admin' && sub === 'traffic' && isAdmin) loadTrafficStats();
       });
       const trafficMax = (rows, key = 'count') => Math.max(1, ...(rows || []).map((r) => r[key]));
+      // 순위 진하기: 1위는 원래 색, 꼴찌는 흰색 쪽으로 55% (#rrggbb → rgb())
+      const rankShade = (hex, i, n) => {
+        const t = n > 1 ? (i / (n - 1)) * 0.55 : 0;
+        const [r, g, b] = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
+        return `rgb(${[r, g, b].map((v) => Math.round(v + (255 - v) * t)).join(",")})`;
+      };
       const regionNames = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ko"], { type: "region" }) : null;
       const countryName = (code) => { try { return regionNames?.of(code) || code; } catch { return code; } };
       const flagOf = (code) => (/^[A-Z]{2}$/.test(code) ? String.fromCodePoint(...[...code].map((c) => 127397 + c.charCodeAt(0))) : "🏳️");
@@ -809,9 +815,11 @@
         const total = rows.reduce((n, r) => n + r.count, 0) || 1;
         return rows.map((r) => ({ code: r.name, name: countryName(r.name), flag: flagOf(r.name), count: r.count, pct: Math.round((r.count / total) * 1000) / 10 }));
       });
-      // 차트 색: 색각 이상에도 구분되는 범주 3색(dataviz 검증: 파랑·주황·청록), 지구본 칠하기는 파랑 한 색의 진하기
-      const TRAFFIC_COLORS = { views: "#257de0", visits: "#f47230", third: "#00b894", seqLight: [204, 227, 253], seqDark: [23, 87, 172] };
-      const DEVICE_LABELS = { desktop: ["PC", TRAFFIC_COLORS.views], mobile: ["모바일", TRAFFIC_COLORS.visits], tablet: ["태블릿", TRAFFIC_COLORS.third] };
+      // 차트 색: 한 차트 안의 계열은 dataviz 검증 범주색(조회 파랑·방문 주황, 로그인 보라·비로그인 분홍, 기기 노랑/초록/빨강).
+      // 막대 목록 카드는 카드마다 한 색(메뉴 파랑·식당 라즈베리·국가 청록빛 파랑·유입 청록)이고 순위가 내려갈수록 연해진다(rankShade).
+      // 지구본은 국가 카드 색 한 가지의 진하기
+      const TRAFFIC_COLORS = { views: "#257de0", visits: "#f47230", sources: "#00b894", restaurants: "#c2185b", countries: "#0b8fa8", member: "#6a4ce2", viewer: "#ee7fac", desktop: "#f2a600", mobile: "#008a17", tablet: "#ec4647", seqLight: [207, 238, 244], seqDark: [6, 86, 102] };
+      const DEVICE_LABELS = { desktop: ["PC", TRAFFIC_COLORS.desktop], mobile: ["모바일", TRAFFIC_COLORS.mobile], tablet: ["태블릿", TRAFFIC_COLORS.tablet] };
       const trafficDevices = computed(() => {
         const rows = trafficStats.value?.devices || [];
         const total = rows.reduce((n, r) => n + r.count, 0) || 1;
@@ -831,8 +839,8 @@
         const total = a.member + a.viewer || 1;
         const member = Math.round((a.member / total) * 1000) / 10;
         return [
-          { name: "로그인", color: TRAFFIC_COLORS.views, count: a.member, pct: member, offset: 0 },
-          { name: "둘러보기", color: TRAFFIC_COLORS.visits, count: a.viewer, pct: Math.round((100 - member) * 10) / 10, offset: member },
+          { name: "로그인", color: TRAFFIC_COLORS.member, count: a.member, pct: member, offset: 0 },
+          { name: "비로그인", color: TRAFFIC_COLORS.viewer, count: a.viewer, pct: Math.round((100 - member) * 10) / 10, offset: member },
         ].filter((p) => p.count);
       });
 
@@ -931,7 +939,7 @@
             if (d3.geoDistance(m.at, center) > Math.PI / 2 - 0.05) continue; // 뒤편
             const [x, y] = proj(m.at);
             ctx.beginPath(); ctx.arc(x, y, 3 + 9 * Math.sqrt(m.c.count / max), 0, Math.PI * 2);
-            ctx.fillStyle = TRAFFIC_COLORS.visits; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = "#043945"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
           }
           ctx.beginPath(); path({ type: "Sphere" }); ctx.strokeStyle = "#d1d5db"; ctx.lineWidth = 1; ctx.stroke();
         };
@@ -3684,6 +3692,7 @@
         trafficLoading,
         loadTrafficStats,
         trafficMax,
+        rankShade,
         TRAFFIC_COLORS,
         appOpenParts,
         trafficCountries,

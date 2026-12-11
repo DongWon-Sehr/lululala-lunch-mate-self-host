@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addRestaurant, addUser, startApp } from './helpers.js';
-import { summarizeTraffic, trafficRange } from '../src/services/traffic.js';
+import { classifySource, summarizeTraffic, trafficRange } from '../src/services/traffic.js';
 
 const CF = { CLOUDFLARE_API_TOKEN: 'tok', CLOUDFLARE_ACCOUNT_ID: 'acc', CF_ANALYTICS_SITE_TAG: 'site' };
 const row = (count, dims, visits = count) => ({ count, sum: { visits }, dimensions: dims });
@@ -21,12 +21,11 @@ test('summarizeTraffic: menus grouped by path, restaurant details counted per id
       row(1, { requestPath: '/login' }),
       row(1, { requestPath: '/weird' }),
     ],
-    referers: [row(9, { refererHost: 'kakao.com' }), row(1, { refererHost: '' }), row(1, { refererHost: 'lunch.example.com' })],
     devices: [row(12, { deviceType: 'mobile' })],
     countries: [row(20, { countryName: 'KR' })],
   };
   const now = new Date('2026-12-11T03:30:00Z'); // 12/11 12:30 KST
-  const s = summarizeTraffic(acc, { a1: '김밥집' }, 2, now, 'lunch.example.com');
+  const s = summarizeTraffic(acc, { a1: '김밥집' }, 2, now);
   assert.equal(s.pageViews, 20);
   assert.equal(s.visits, 8);
   // KST days: 12/10 gets 23시(14Z) = 5, 12/11 gets 01시(16Z) = 15; 12/09 is outside the bars
@@ -35,9 +34,10 @@ test('summarizeTraffic: menus grouped by path, restaurant details counted per id
   assert.equal(day.length, 24);
   assert.deepEqual([day[0].label, day[23].label], ['13시', '12시']);
   assert.equal(day.find((b) => b.key === '2026-12-11T01').pageViews, 15);
-  assert.deepEqual(s.menus.map((m) => [m.name, m.count]), [['식당 상세', 9], ['식당 리스트', 6], ['오늘 뭐먹지?', 2], ['관리자 설정', 1], ['로그인 화면', 1], ['기타', 1]]);
+  assert.deepEqual(s.menus.map((m) => [m.name, m.count]), [['식당 상세', 9], ['식당 리스트', 6], ['오늘 뭐먹지?', 2], ['관리자 설정', 1], ['기타', 1]]);
+  assert.deepEqual(s.menus.map((m) => m.uri).slice(0, 4), ['/restaurants/<id>', '/restaurants', '/wheel', '/admin/*']);
+  assert.ok(s.menus.at(-1).uri.startsWith('/')); // 기타는 실제 주소
   assert.deepEqual(s.restaurants, [{ id: 'a1', name: '김밥집', count: 6 }, { id: 'b2', name: '(삭제된 식당)', count: 3 }]);
-  assert.deepEqual(s.referers, [{ name: 'kakao.com', count: 9 }, { name: '직접·앱 내 이동', count: 1 }, { name: '사이트 내 이동', count: 1 }]);
   assert.equal(summarizeTraffic(undefined, {}, 1).pageViews, 0); // empty account
 
   // ranges: 1 day = last 24h; 7 days = from KST midnight 6 days ago
@@ -79,6 +79,7 @@ test('apiAdminGetTrafficStats: ADMIN 이상, "not configured" without settings, 
   const { variables } = JSON.parse(calls[0].init.body);
   assert.equal(variables.a, 'acc');
   assert.equal(variables.f.siteTag, 'site');
+  assert.equal(variables.f.bot, 0); // Cloudflare 가 봇으로 본 조회는 뺀다
   const span = new Date(variables.f.datetime_lt) - new Date(variables.f.datetime_geq);
   assert.ok(span > 29 * 86400000 && span <= 30 * 86400000, String(span)); // 30 KST days up to now
   assert.equal(res.data.series.length, 30);
@@ -118,4 +119,45 @@ test('app opens: each browser counts once per KST day (llm_seen cookie) as membe
   assert.deepEqual([res.data.appOpens.member, res.data.appOpens.viewer], [2, 1]);
   assert.equal(res.data.appOpens.daily.length, 7);
   assert.equal(res.data.appOpens.daily.at(-1).member, 2);
+});
+
+test('classifySource: in-app browsers by User-Agent, search/sites by Referer host, no Referer = direct, bots skipped', () => {
+  const PC = 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/131 Safari/537.36';
+  const self = 'lululala-lunchmate.pages.dev';
+  assert.equal(classifySource('Mozilla/5.0 (iPhone) Mobile/15E148 KAKAOTALK 10.8.0', '', self), 'kakao');
+  assert.equal(classifySource('Mozilla/5.0 (iPhone) Mobile/15E148 Instagram 300.0', 'https://l.instagram.com/', self), 'instagram');
+  assert.equal(classifySource(PC, 'https://www.google.co.kr/', self), 'google');
+  assert.equal(classifySource(PC, 'https://m.search.naver.com/search', self), 'naver');
+  assert.equal(classifySource(PC, 'https://app.slack.com/client', self), 'slack');
+  assert.equal(classifySource(PC, 'https://www.example.org/post/1', self), 'example.org'); // 그 밖의 사이트는 호스트만
+  assert.equal(classifySource(PC, '', self), 'direct');
+  assert.equal(classifySource(PC, `https://${self}/restaurants`, self), 'direct'); // 우리 사이트 안 이동
+  assert.equal(classifySource('facebookexternalhit/1.1; kakaotalk-scrap/1.0', '', self), null); // 카톡 링크 미리보기 봇
+  assert.equal(classifySource('Slackbot-LinkExpanding 1.0', '', self), null);
+  assert.equal(classifySource('', '', self), null);
+});
+
+test('app sources: first page of the day (login or app) counts once per browser (llm_src); labels and totals in stats', async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  addUser(app.db, { email: 'admin@example.com', role: 'ADMIN' });
+  const adm = (await app.login('admin@example.com')).session;
+  const open = (path, ua, referer = '', cookie = '') => app.fetch(path, { headers: { 'user-agent': ua, ...(referer ? { referer } : {}), cookie } });
+  const KAKAO = 'Mozilla/5.0 (iPhone) Mobile/15E148 KAKAOTALK 10.8.0';
+  const PC = 'Mozilla/5.0 (Macintosh) Chrome/131 Safari/537.36';
+  const first = await open('/login', KAKAO);
+  const src = app.cookieOf(first, 'llm_src');
+  assert.match(src, /^llm_src=\d{4}-\d{2}-\d{2}$/);
+  assert.equal(app.cookieOf(await open('/login', KAKAO, '', src), 'llm_src'), undefined); // 같은 날 다시: 안 셈
+  await open('/login', KAKAO); // 다른 카톡 브라우저
+  await open('/restaurants', PC, 'https://www.google.com/', adm); // 로그인 사용자가 앱 화면으로 바로
+  await open('/restaurants', PC, '', `${adm}; llm_src=2000-01-01`); // 어제 쿠키: 셈(직접)
+  await open('/login', 'kakaotalk-scrap/1.0'); // 미리보기 봇: 안 셈
+  await open('/restaurants', PC); // 로그인 안 함 → 302, 안 셈(리디렉트된 /login 에서 셈)
+  const res = await (await app.rpc('apiAdminGetTrafficStats', [7], adm)).json();
+  assert.deepEqual(res.data.appSources, [
+    { name: '카카오톡', count: 2 },
+    { name: '직접 방문(주소 입력·즐겨찾기)', count: 1 }, // 같은 수는 출처 키 순(direct < google)
+    { name: '구글 검색', count: 1 },
+  ]);
 });

@@ -5,7 +5,7 @@ import { createAdapters } from './auth/oauth.js';
 import { assertSameOrigin, currentUser, handleAuth, sendHtml } from './auth/routes.js';
 import { hasRole } from './auth/session.js';
 import { parseCookies } from './auth/cookies.js';
-import { SEEN_COOKIE, countAppOpen } from './services/traffic.js';
+import { SEEN_COOKIE, countAppOpen, countAppSource } from './services/traffic.js';
 import { adminOnly, handlers, viewerAllowed } from './services/index.js';
 
 const MAX_BODY = 100 * 1024;
@@ -97,6 +97,13 @@ async function handleRpc(app, request, name) {
   return json(200, result);
 }
 
+async function withSource(app, request, response) {
+  const { appOrigin } = app.env;
+  const cookie = await countAppSource(app.db, request, { secure: appOrigin.startsWith('https://'), selfHost: new URL(appOrigin).hostname });
+  if (cookie) response.headers.append('Set-Cookie', cookie);
+  return response;
+}
+
 async function route(app, request, url) {
   const { db, pages } = app;
   if (request.method === 'GET' && url.pathname === '/healthz') {
@@ -105,7 +112,8 @@ async function route(app, request, url) {
   }
   if (request.method === 'GET' && url.pathname === '/favicon.ico') return app.assets.fetch(new URL('/assets/favicon-32.png', url));
   const auth = await handleAuth(app, request, url);
-  if (auth) return auth;
+  // 유입 출처는 첫 화면에서 센다: 처음 오는 사람은 /restaurants → /login 으로 오고, 리디렉트를 거쳐도 Referer 는 그대로다
+  if (auth) return request.method === 'GET' && url.pathname === '/login' && auth.status === 200 ? withSource(app, request, auth) : auth;
   const rpc = request.method === 'POST' && url.pathname.match(/^\/api\/rpc\/([\w]+)$/);
   if (rpc) return handleRpc(app, request, rpc[1]);
   const avatar = request.method === 'GET' && url.pathname.match(/^\/avatar\/([^/]+)\.svg$/);
@@ -124,7 +132,7 @@ async function route(app, request, url) {
     if (user.viewer && !detail && !VIEWER_PATHS.includes(url.pathname)) return new Response(null, { status: 302, headers: { Location: '/restaurants' } });
     if (!pages.indexHtml) return sendError(pages, request, url.pathname, 503);
     const seen = await countAppOpen(db, user, parseCookies(request.headers.get('cookie'))[SEEN_COOKIE], { secure: app.env.appOrigin.startsWith('https://') });
-    return sendHtml(200, pages.indexHtml, seen ? { 'Set-Cookie': seen } : {});
+    return withSource(app, request, sendHtml(200, pages.indexHtml, seen ? { 'Set-Cookie': seen } : {}));
   }
   return sendError(pages, request, url.pathname, 404);
 }
