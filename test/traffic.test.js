@@ -69,8 +69,13 @@ test('apiAdminGetTrafficStats: ADMIN 이상, "not configured" without settings, 
   assert.equal((await (await app.rpc('apiAdminGetTrafficStats', [7], adm)).json()).success, true); // ADMIN 도 볼 수 있음
   calls.length = 0;
 
+  await app.get('/restaurants', mem); // 서버가 센 오늘 첫 화면 1번
   const res = await (await app.rpc('apiAdminGetTrafficStats', [30], sup)).json();
   assert.equal(res.success, true);
+  assert.equal(res.data.visits, 1); // 상단 방문은 Cloudflare(2)가 아니라 서버 집계
+  assert.equal(res.data.series.at(-1).visits, 1);
+  const hourly = (await (await app.rpc('apiAdminGetTrafficStats', [1], sup)).json()).data;
+  assert.deepEqual([hourly.visits, hourly.series.length, hourly.series.at(-1).visits], [1, 24, 1]); // 1일: 시간대 칸(app_open_hours)
   assert.equal(res.data.days, 30);
   assert.deepEqual(res.data.restaurants, [{ id: rest, name: '김밥집', count: 3 }]);
   assert.equal(calls[0].url, 'https://api.cloudflare.com/client/v4/graphql');

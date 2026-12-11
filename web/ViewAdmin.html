@@ -404,7 +404,7 @@
             <div class="text-2xl font-bold text-gray-800">{{ trafficStats.pageViews.toLocaleString() }}</div>
           </div>
           <div class="bg-gray-50 rounded-xl p-4">
-            <div class="text-xs font-bold text-gray-500 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm" :style="{ background: TRAFFIC_COLORS.visits }"></span>방문(세션)</div>
+            <div class="text-xs font-bold text-gray-500 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm" :style="{ background: TRAFFIC_COLORS.visits }"></span>방문(브라우저)</div>
             <div class="text-2xl font-bold text-gray-800">{{ trafficStats.visits.toLocaleString() }}</div>
           </div>
           <div class="bg-gray-50 rounded-xl p-4 col-span-2 md:col-span-1">
@@ -424,8 +424,8 @@
           </div>
           <div class="flex items-end gap-[3px] h-40 border-b border-gray-200">
             <div v-for="b in trafficStats.series" :key="b.key" class="group relative flex-1 h-full flex items-end justify-center gap-[2px]" :title="b.label + ' · 조회 ' + b.pageViews + ' · 방문 ' + b.visits">
-              <div class="w-1/2 max-w-[14px] rounded-t" :style="{ background: TRAFFIC_COLORS.views, height: (b.pageViews / trafficMax(trafficStats.series, 'pageViews') * 100) + '%' }"></div>
-              <div class="w-1/2 max-w-[14px] rounded-t" :style="{ background: TRAFFIC_COLORS.visits, height: (b.visits / trafficMax(trafficStats.series, 'pageViews') * 100) + '%' }"></div>
+              <div class="w-1/2 max-w-[14px] rounded-t" :style="{ background: TRAFFIC_COLORS.views, height: (b.pageViews / Math.max(trafficMax(trafficStats.series, 'pageViews'), trafficMax(trafficStats.series, 'visits')) * 100) + '%' }"></div>
+              <div class="w-1/2 max-w-[14px] rounded-t" :style="{ background: TRAFFIC_COLORS.visits, height: (b.visits / Math.max(trafficMax(trafficStats.series, 'pageViews'), trafficMax(trafficStats.series, 'visits')) * 100) + '%' }"></div>
               <span v-if="b.pageViews" class="absolute -top-5 text-[10px] text-gray-600 font-bold hidden group-hover:block whitespace-nowrap bg-white px-1 rounded shadow">{{ b.pageViews }}</span>
             </div>
           </div>
