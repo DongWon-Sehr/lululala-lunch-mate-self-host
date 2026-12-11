@@ -1,4 +1,4 @@
-import { serializeCookie } from '../auth/cookies.js';
+import { parseCookies, serializeCookie } from '../auth/cookies.js';
 import { todayKst } from '../auth/session.js';
 import { fail, ok } from './util.js';
 
@@ -13,10 +13,11 @@ const MENU_LABELS = {
   '/lunch-mate': '누구랑 먹지?',
   '/hall-of-fame': '명예의 전당',
   '/mypage': '마이페이지',
-  '/login': '로그인 화면',
 };
 const menuOf = (path) =>
   MENU_LABELS[path] || (RESTAURANT_DETAIL.test(path) ? '식당 상세' : path.startsWith('/admin') ? '관리자 설정' : '기타');
+// 묶인 줄의 주소 표기(화면에서 메뉴명 아래). 기타는 실제 주소 몇 개
+const MENU_URIS = { ...Object.fromEntries(Object.entries(MENU_LABELS).map(([uri, label]) => [label, uri])), '식당 상세': '/restaurants/<id>', '관리자 설정': '/admin/*' };
 
 const LIMITS = { total: 1, hourly: 1000, paths: 1000, countries: 100 };
 const group = (field, dims) =>
@@ -28,7 +29,6 @@ const QUERY = `query ($a: string!, $f: AccountRumPageloadEventsAdaptiveGroupsFil
     ${group('total')}
     ${group('hourly', 'datetimeHour')}
     ${group('paths', 'requestPath')}
-    ${group('referers', 'refererHost')}
     ${group('devices', 'deviceType')}
     ${group('countries', 'countryName')}
   } }
@@ -66,15 +66,18 @@ function buckets(rows, days, now) {
 }
 
 /** Pure: GraphQL account node + restaurant names → the screen's numbers. */
-export function summarizeTraffic(acc, names, days, now = new Date(), selfHost = '') {
+export function summarizeTraffic(acc, names, days, now = new Date()) {
   const rows = (k) => acc?.[k] || [];
   const top = (k, dim, empty = '(알 수 없음)') => rows(k).map((r) => ({ name: r.dimensions[dim] || empty, count: r.count }));
   const menus = {};
+  const otherPaths = new Set();
   const restaurants = {};
   for (const r of rows('paths')) {
     const path = r.dimensions.requestPath || '';
+    if (path === '/login') continue; // 로그인 화면은 메뉴가 아니다(메뉴별 조회에서 뺌)
     const label = menuOf(path);
     menus[label] = (menus[label] || 0) + r.count;
+    if (label === '기타') otherPaths.add(path || '(알 수 없음)');
     const id = path.match(RESTAURANT_DETAIL)?.[1];
     if (id) restaurants[id] = (restaurants[id] || 0) + r.count;
   }
@@ -85,13 +88,13 @@ export function summarizeTraffic(acc, names, days, now = new Date(), selfHost = 
     pageViews: rows('total')[0]?.count || 0,
     visits: rows('total')[0]?.sum?.visits || 0,
     series: buckets(rows('hourly'), days, now),
-    menus: Object.entries(menus).map(([name, count]) => ({ name, count })).sort(byCount),
+    menus: Object.entries(menus)
+      .map(([name, count]) => ({ name, uri: MENU_URIS[name] || [...otherPaths].slice(0, 3).join(', ') + (otherPaths.size > 3 ? ' …' : ''), count }))
+      .sort(byCount),
     restaurants: Object.entries(restaurants)
       .map(([id, count]) => ({ id, name: names[id] || '(삭제된 식당)', count }))
       .sort(byCount)
       .slice(0, 10),
-    // 카톡 인앱 브라우저 등은 유입 주소를 안 보냄. 우리 주소면 로그인 → 목록 같은 사이트 안 이동
-    referers: top('referers', 'refererHost', '직접·앱 내 이동').map((r) => (selfHost && r.name === selfHost ? { ...r, name: '사이트 내 이동' } : r)),
     devices: top('devices', 'deviceType'),
     countries: top('countries', 'countryName'), // ISO 3166-1 alpha-2 (KR); the screen turns it into a name·flag·globe
   };
@@ -129,11 +132,55 @@ export async function appOpenStats(db, days, now = new Date()) {
   return { member: daily.reduce((n, d) => n + d.member, 0), viewer: daily.reduce((n, d) => n + d.viewer, 0), daily };
 }
 
+export const SOURCE_COOKIE = 'llm_src';
+// 링크 미리보기·검색 봇(카톡 미리보기 kakaotalk-scrap, Slackbot, facebookexternalhit 등)은 사람 방문이 아니다
+const BOT_UA = /bot|crawl|spider|scrap|preview|facebookexternalhit|headless|curl|wget/i;
+// 앱 안 브라우저는 Referer 를 안 보내는 일이 많아 User-Agent 로 먼저 본다
+const UA_SOURCES = [[/KAKAOTALK/i, 'kakao'], [/Instagram/, 'instagram'], [/FBAN|FBAV|FB_IAB/, 'facebook'], [/Slack/, 'slack'], [/\bLine\//, 'line'], [/NAVER\(inapp|whale.*NAVER/i, 'naver'], [/DaumApps/, 'daum']];
+const HOST_SOURCES = [[/(^|\.)google\./, 'google'], [/(^|\.)naver\.(com|me)$/, 'naver'], [/(^|\.)daum\.net$/, 'daum'], [/(^|\.)bing\.com$/, 'bing'], [/(^|\.)kakao\.com$/, 'kakao'], [/(^|\.)instagram\.com$/, 'instagram'], [/(^|\.)(facebook\.com|fb\.me)$/, 'facebook'], [/(^|\.)slack\.com$/, 'slack'], [/^(t\.co|(.*\.)?(x|twitter)\.com)$/, 'x']];
+export const SOURCE_LABELS = { kakao: '카카오톡', instagram: '인스타그램', facebook: '페이스북', slack: '슬랙', line: '라인', naver: '네이버', daum: '다음', google: '구글 검색', bing: 'Bing 검색', x: 'X(트위터)', direct: '직접 방문(주소 입력·즐겨찾기)' };
+
+/** Referer·User-Agent → 출처 키(SOURCE_LABELS 의 키, 그 밖의 사이트는 호스트). 봇이면 null. */
+export function classifySource(ua = '', referer = '', selfHost = '') {
+  if (!ua || BOT_UA.test(ua)) return null;
+  for (const [re, key] of UA_SOURCES) if (re.test(ua)) return key;
+  let host = '';
+  try { host = new URL(referer).hostname.toLowerCase(); } catch { /* 없거나 잘못된 Referer = 직접 */ }
+  if (!host || host === selfHost) return 'direct';
+  for (const [re, key] of HOST_SOURCES) if (re.test(host)) return key;
+  return host.replace(/^www\./, '').slice(0, 64);
+}
+
+/** 로그인·앱 화면을 내줄 때: 이 브라우저가 오늘 처음이면 출처를 한 번 센다. Returns Set-Cookie 또는 null. 기록 실패는 화면을 막지 않는다. */
+export async function countAppSource(db, request, { secure, selfHost }, now = new Date()) {
+  const today = todayKst(now);
+  if (parseCookies(request.headers.get('cookie'))[SOURCE_COOKIE] === today) return null;
+  const source = classifySource(request.headers.get('user-agent') || '', request.headers.get('referer') || '', selfHost);
+  if (!source) return null;
+  try {
+    await db
+      .prepare('INSERT INTO app_sources (date, source, count) VALUES (?, ?, 1) ON CONFLICT (date, source) DO UPDATE SET count = count + 1')
+      .bind(today, source)
+      .run();
+  } catch (err) {
+    console.error(`[app_sources] ${err}`);
+  }
+  return serializeCookie(SOURCE_COOKIE, today, { httpOnly: true, secure, sameSite: 'Lax', path: '/', maxAge: 2 * 86400 });
+}
+
+/** 기간(KST 날짜, 1일이면 오늘)의 출처별 합계, 많은 순. */
+export async function appSourceStats(db, days, now = new Date()) {
+  const from = todayKst(new Date(now.getTime() - (days - 1) * 86400000));
+  const rows = (await db.prepare('SELECT source, SUM(count) AS count FROM app_sources WHERE date >= ? AND date <= ? GROUP BY source ORDER BY count DESC, source').bind(from, todayKst(now)).all()).results;
+  return rows.map((r) => ({ name: SOURCE_LABELS[r.source] || r.source, count: r.count }));
+}
+
 export async function apiAdminGetTrafficStats({ db, env }, days = 7) {
   const n = TRAFFIC_DAYS.includes(Number(days)) ? Number(days) : 7;
   const appOpens = await appOpenStats(db, n);
+  const appSources = await appSourceStats(db, n);
   const { token, accountId, siteTag } = env.cfAnalytics || {};
-  if (!token || !accountId || !siteTag) return ok({ configured: false, appOpens });
+  if (!token || !accountId || !siteTag) return ok({ configured: false, appOpens, appSources });
   const { from, to } = trafficRange(n);
   let body;
   try {
@@ -142,7 +189,8 @@ export async function apiAdminGetTrafficStats({ db, env }, days = 7) {
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({
         query: QUERY,
-        variables: { a: accountId, f: { siteTag, datetime_geq: from.toISOString(), datetime_lt: to.toISOString() } },
+        // bot: 0 = Cloudflare 가 봇으로 표시한 조회(헤드리스 브라우저 등) 제외
+        variables: { a: accountId, f: { siteTag, bot: 0, datetime_geq: from.toISOString(), datetime_lt: to.toISOString() } },
       }),
       signal: AbortSignal.timeout(10000),
     });
@@ -163,5 +211,5 @@ export async function apiAdminGetTrafficStats({ db, env }, days = 7) {
     const found = await db.prepare(`SELECT id, name FROM restaurant WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
     for (const r of found.results) names[r.id] = r.name;
   }
-  return ok({ ...summarizeTraffic(acc, names, n, to, new URL(env.appOrigin).host), appOpens });
+  return ok({ ...summarizeTraffic(acc, names, n, to), appOpens, appSources });
 }
