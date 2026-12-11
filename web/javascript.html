@@ -2663,6 +2663,10 @@
           autoLocate(restaurants.value.filter((r) => r.lat == null));
         }
       };
+      const openUnmapped = (id) => {
+        openModal(id);
+        if (canEditMap.value) openMapForm();
+      };
       const setListView = (view) => {
         listView.value = view;
         hideTooltip();
@@ -3800,6 +3804,7 @@
         mappedRestaurants,
         unmappedRestaurants,
         setListView,
+        openUnmapped,
         setAdminUserStatus,
         isAdminLoading,
         USER_FORM_TITLES,

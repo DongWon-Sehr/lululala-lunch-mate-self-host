@@ -693,7 +693,19 @@
   <!-- 지도 보기: 위 필터·검색 결과를 핀으로. 핀에 올리면 리스트와 같은 툴팁, 누르면 식당 상세 -->
   <div v-else class="bg-white rounded-lg shadow flex flex-col">
     <div class="p-3 border-b bg-gray-50 rounded-t-lg flex flex-wrap items-center gap-2 text-xs text-gray-500">
-      <span>지도에 <strong class="text-orange-600">{{ mappedRestaurants.length }}</strong>곳<template v-if="unmappedRestaurants.length"> · 위치 없음 {{ unmappedRestaurants.length }}곳(식당 상세의 [위치 정보 수정하기]로 등록)</template></span>
+      <span>지도에 <strong class="text-orange-600">{{ mappedRestaurants.length }}</strong>곳</span>
+      <!-- 위치 없는 식당: 올리면(모바일은 누르면) 목록, 이름을 누르면 식당 상세 + 위치 정보 수정 창(둘러보기는 상세만) -->
+      <div v-if="unmappedRestaurants.length" class="group relative">
+        <button type="button" class="underline decoration-dotted underline-offset-2 hover:text-orange-600 focus:text-orange-600">· 위치 없음 {{ unmappedRestaurants.length }}곳</button>
+        <div class="hidden group-hover:block group-focus-within:block absolute left-0 top-full z-30 pt-1">
+          <div class="w-64 max-h-64 overflow-y-auto bg-white border rounded-lg shadow-lg p-2">
+            <p v-if="canEditMap" class="text-[11px] text-gray-400 px-1 pb-1">누르면 지도 퍼가기 주소를 바로 넣을 수 있어요</p>
+            <button v-for="r in unmappedRestaurants" :key="r.id" type="button" @click="openUnmapped(r.id)" class="w-full text-left px-2 py-1 rounded text-gray-700 hover:bg-orange-50 flex items-center gap-1">
+              <i class="ph ph-map-pin text-gray-400" aria-hidden="true"></i>{{ r.name }}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="relative h-[60vh] min-h-[360px]">
       <div id="restaurantMap" class="absolute inset-0 rounded-b-lg overflow-hidden"></div>
