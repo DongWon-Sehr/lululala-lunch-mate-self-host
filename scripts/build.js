@@ -27,7 +27,7 @@ export function buildPages(webDir) {
   const read = (f) => (existsSync(join(webDir, f)) ? readFileSync(join(webDir, f), 'utf8') : null);
   return {
     indexHtml: assembleIndex(webDir),
-    loginHtml: read('login.html'),
+    loginHtml: read('login.html')?.replace(/<\?!=\s*APP_VERSION\s*\?>/g, APP_VERSION),
     pendingHtml: read('pending.html'),
     privacyHtml: read('privacy.html'),
     errorHtml: read('error.html'),
