@@ -270,7 +270,7 @@ test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, li
   const id = addRestaurant(app.db, { name: '김밥집', created_by: 'member@example.com' });
   const start = await app.get('/auth/viewer');
   assert.equal(start.status, 302);
-  assert.equal(start.headers.get('location'), '/');
+  assert.equal(start.headers.get('location'), '/restaurants');
   const v = app.cookieOf(start, 'llm_viewer');
   assert.equal(v, 'llm_viewer=1');
   const call = async (name, ...args) => (await app.rpc(name, args, v)).json();
@@ -321,16 +321,17 @@ test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, li
   assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM review').get().n, 0);
 
   const page = (path) => app.fetch(path, { headers: { cookie: v, accept: 'text/html' } });
-  assert.equal((await page('/')).status, 200);
+  assert.equal((await page('/restaurants')).status, 200);
+  assert.equal((await page(`/restaurants/${id}`)).status, 200); // 식당 상세 주소
   assert.equal((await page('/wheel')).status, 200);
   assert.equal((await page('/hall-of-fame')).status, 200);
   assert.equal((await page('/lunch-mate')).status, 200); // 직접 입력한 이름만(명단 RPC 는 위에서 거부)
   for (const p of ['/mypage', '/admin']) {
     const r = await page(p);
-    assert.deepEqual([r.status, r.headers.get('location')], [302, '/'], p);
+    assert.deepEqual([r.status, r.headers.get('location')], [302, '/restaurants'], p);
   }
   assert.equal((await app.get('/avatar/abc.svg', v)).status, 401);
-  assert.equal((await app.get('/', 'llm_viewer=0')).status, 302); // 값이 1 이 아니면 둘러보기 아님
+  assert.equal((await app.get('/restaurants', 'llm_viewer=0')).headers.get('location'), '/login'); // 값이 1 이 아니면 둘러보기 아님
 
   const out = await app.fetch('/auth/logout', { method: 'POST', headers: { cookie: v, origin: app.env.appOrigin } });
   assert.equal(out.headers.get('location'), '/login');

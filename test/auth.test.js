@@ -36,7 +36,7 @@ test('seeded user is approved at first login; session works', async (t) => {
   t.after(app.close);
   addUser(app.db, { email: 'member@example.com' });
   const { res, session } = await app.login('Member@Example.com');
-  assert.equal(res.headers.get('location'), '/');
+  assert.equal(res.headers.get('location'), '/restaurants');
   assert.ok(session);
   assert.match(res.headers.getSetCookie().join('\n'), /llm_session=[^;]+; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Lax/);
   const user = app.db.prepare(`SELECT provider, last_login_at FROM users WHERE email = 'member@example.com'`).get();
@@ -120,7 +120,7 @@ test('logout: form post revokes session and redirects to /login', async (t) => {
   assert.equal(res.status, 302);
   assert.equal(res.headers.get('location'), '/login');
   assert.match(res.headers.getSetCookie().join(), /llm_session=; Max-Age=0/);
-  assert.equal((await app.get('/', session)).headers.get('location'), '/login');
+  assert.equal((await app.get('/restaurants', session)).headers.get('location'), '/login');
 });
 
 test('no development login: only Google on the login page, /auth/fake and its callback are 404', async (t) => {

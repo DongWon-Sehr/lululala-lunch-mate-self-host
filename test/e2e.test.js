@@ -13,12 +13,14 @@ test('E2E: unauthenticated → /login, Google login (test adapter) → assembled
   t.after(app.close);
   addUser(app.db, { email: 'member@example.com' });
   assert.equal((await app.get('/healthz')).status, 200);
-  const anon = await app.get('/');
+  assert.equal((await app.get('/')).headers.get('location'), '/restaurants'); // 메인 → 식당 리스트 주소
+  const anon = await app.get('/restaurants');
   assert.equal(anon.status, 302);
   assert.equal(anon.headers.get('location'), '/login');
 
   const { session } = await app.login('member@example.com');
-  const page = await app.get('/', session);
+  assert.equal((await app.get('/', session)).headers.get('location'), '/restaurants');
+  const page = await app.get('/restaurants', session);
   assert.equal(page.status, 200);
   assert.equal(page.headers.get('x-frame-options'), 'DENY');
   assert.equal(page.headers.get('content-security-policy'), "frame-ancestors 'none'");
@@ -44,8 +46,8 @@ test('menu paths: index with a session, /login without; unknown paths 404; same 
   t.after(app.close);
   addUser(app.db, { email: 'member@example.com' });
   const { session } = await app.login('member@example.com');
-  const index = await (await app.get('/', session)).text();
-  for (const path of VIEW_PATHS) {
+  const index = await (await app.get('/restaurants', session)).text();
+  for (const path of [...VIEW_PATHS, '/restaurants/048ff3a4-246e-437b-9e5d-18275c311112']) {
     const res = await app.get(path, session);
     assert.equal(res.status, 200, path);
     assert.equal(await res.text(), index, path);
@@ -53,6 +55,8 @@ test('menu paths: index with a session, /login without; unknown paths 404; same 
   }
   assert.equal((await app.get('/nope', session)).status, 404);
   assert.equal((await app.get('/wheel/', session)).status, 404);
+  assert.equal((await app.get('/restaurants/a/b', session)).status, 404);
+  assert.equal((await app.get('/restaurants/', session)).status, 404);
   assert.equal((await app.get('/admin/nope', session)).status, 404);
 
   const js = readFileSync(new URL('../web/javascript.html', import.meta.url), 'utf8');
@@ -85,9 +89,9 @@ test('missing web/index.html → GET / is 503 but the app still serves RPC', asy
   t.after(app.close);
   addUser(app.db, { email: 'member@example.com' });
   const { session } = await app.login('member@example.com');
-  assert.equal((await app.get('/', session)).status, 503);
+  assert.equal((await app.get('/restaurants', session)).status, 503);
   // No error.html in this web dir either → short text even for a page request.
-  const page = await app.fetch(`/`, { headers: { cookie: session, accept: 'text/html' } });
+  const page = await app.fetch(`/restaurants`, { headers: { cookie: session, accept: 'text/html' } });
   assert.deepEqual([page.status, await page.text()], [503, 'Service Unavailable']);
   assert.equal((await app.rpc('apiGetCurrentUser', [], session)).status, 200);
 });

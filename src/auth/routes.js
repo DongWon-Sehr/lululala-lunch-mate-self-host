@@ -108,7 +108,7 @@ export async function handleAuth(app, request, url) {
 
   if (get && path === '/login') return sendHtml(200, keepBlocks(pages.loginHtml, ['google'], Object.keys(adapters)).replaceAll('{{origin}}', env.appOrigin));
   if (get && path === '/privacy') return sendHtml(200, pages.privacyHtml);
-  if (get && path === '/auth/viewer') return redirect('/', [serializeCookie(VIEWER_COOKIE, '1', { ...cookieAttrs, maxAge: VIEWER_MAX_AGE })]);
+  if (get && path === '/auth/viewer') return redirect('/restaurants', [serializeCookie(VIEWER_COOKIE, '1', { ...cookieAttrs, maxAge: VIEWER_MAX_AGE })]);
   if (get && path === '/pending') {
     const reason = PENDING_REASONS.includes(url.searchParams.get('reason')) ? url.searchParams.get('reason') : 'pending';
     return sendHtml(200, keepBlocks(pages.pendingHtml, PENDING_REASONS, [reason]));
@@ -153,7 +153,7 @@ export async function handleAuth(app, request, url) {
       ip: clientIp(request),
       userAgent: request.headers.get('user-agent'),
     });
-    return redirect('/', [
+    return redirect('/restaurants', [
       clearState,
       serializeCookie(SESSION_COOKIE, rawToken, { ...cookieAttrs, maxAge: maxAgeSec }),
       serializeCookie(VIEWER_COOKIE, '', { ...cookieAttrs, maxAge: 0 }),

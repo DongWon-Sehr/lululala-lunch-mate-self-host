@@ -10,9 +10,11 @@ const MAX_BODY = 100 * 1024;
 const STATUS_TEXT = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large', 500: 'Internal Server Error', 503: 'Service Unavailable' };
 
 /** Menu paths served as the SPA (web/javascript.html VIEW_PATHS must list the same; checked in test/e2e.test.js). */
-export const VIEW_PATHS = ['/', '/wheel', '/lunch-mate', '/hall-of-fame', '/mypage', '/admin', '/admin/org', '/admin/excluded'];
-/** 둘러보기가 열 수 있는 메뉴. 다른 메뉴 주소는 / 로 보낸다. */
-const VIEWER_PATHS = ['/', '/wheel', '/lunch-mate', '/hall-of-fame'];
+export const VIEW_PATHS = ['/restaurants', '/wheel', '/lunch-mate', '/hall-of-fame', '/mypage', '/admin', '/admin/org', '/admin/excluded'];
+/** 둘러보기가 열 수 있는 메뉴. 다른 메뉴 주소는 식당 리스트로 보낸다. */
+const VIEWER_PATHS = ['/restaurants', '/wheel', '/lunch-mate', '/hall-of-fame'];
+/** 식당 상세 모달 주소(web/javascript.html restaurantIdFromPath 와 같은 꼴). 누구나 열 수 있는 메뉴와 같이 다룬다. */
+export const RESTAURANT_PATH = /^\/restaurants\/[\w-]{1,64}$/;
 
 /** Error page wording by status (web/error.html). Fixed strings only: no request data or exception text reaches the page. */
 const ERROR_TEXT = {
@@ -111,10 +113,13 @@ async function route(app, request, url) {
     if (!AVATAR_KEY_RE.test(avatar[1])) return text(404, 'Not Found', { 'Content-Type': 'text/plain' });
     return new Response(avatarSvg(avatar[1]), { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'private, max-age=31536000, immutable' } });
   }
-  if (request.method === 'GET' && VIEW_PATHS.includes(url.pathname)) {
+  // 메인은 식당 리스트 주소로(트래픽 경로를 메뉴별로 보이게)
+  if (request.method === 'GET' && url.pathname === '/') return new Response(null, { status: 302, headers: { Location: '/restaurants' } });
+  const detail = RESTAURANT_PATH.test(url.pathname);
+  if (request.method === 'GET' && (detail || VIEW_PATHS.includes(url.pathname))) {
     const user = await currentUser(app, request);
     if (!user) return new Response(null, { status: 302, headers: { Location: '/login' } });
-    if (user.viewer && !VIEWER_PATHS.includes(url.pathname)) return new Response(null, { status: 302, headers: { Location: '/' } });
+    if (user.viewer && !detail && !VIEWER_PATHS.includes(url.pathname)) return new Response(null, { status: 302, headers: { Location: '/restaurants' } });
     if (!pages.indexHtml) return sendError(pages, request, url.pathname, 503);
     return sendHtml(200, pages.indexHtml);
   }

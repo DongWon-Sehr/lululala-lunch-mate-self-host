@@ -63,7 +63,7 @@ test('unexpected exception → 500 page without exception text; text when error.
   const prepare = app.db.prepare;
   app.db.prepare = () => { throw new Error('SECRET-DETAIL at /srv/app'); };
   try {
-    const r = await page(await app.fetch(`/`, { headers: { ...HTML, cookie: session } }));
+    const r = await page(await app.fetch(`/restaurants`, { headers: { ...HTML, cookie: session } }));
     assert.equal(r.status, 500);
     assert.match(r.body, /<h1>일시적인 오류가 발생했습니다<\/h1>/);
     assert.doesNotMatch(r.body, /SECRET|\/srv|at /);
