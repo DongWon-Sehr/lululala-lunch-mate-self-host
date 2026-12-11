@@ -786,6 +786,7 @@
 
       // 방문 통계(Cloudflare Web Analytics): 탭을 열 때·기간을 바꿀 때 불러온다
       const trafficDays = ref(7);
+      const trafficRestaurantsOpen = ref(false); // 많이 본 식당: 5개 넘으면 접어 둠
       const trafficStats = ref(null); // { configured, pageViews, visits, daily, menus, restaurants, devices, countries, appOpens, appSources }
       const trafficError = ref("");
       const trafficLoading = ref(false);
@@ -3687,6 +3688,7 @@
         adminTab,
         ADMIN_TABS,
         trafficDays,
+        trafficRestaurantsOpen,
         trafficStats,
         trafficError,
         trafficLoading,

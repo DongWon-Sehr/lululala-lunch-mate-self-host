@@ -34,9 +34,8 @@ test('summarizeTraffic: menus grouped by path, restaurant details counted per id
   assert.equal(day.length, 24);
   assert.deepEqual([day[0].label, day[23].label], ['13시', '12시']);
   assert.equal(day.find((b) => b.key === '2026-12-11T01').pageViews, 15);
-  assert.deepEqual(s.menus.map((m) => [m.name, m.count]), [['식당 상세', 9], ['식당 리스트', 6], ['오늘 뭐먹지?', 2], ['관리자 설정', 1], ['기타', 1]]);
-  assert.deepEqual(s.menus.map((m) => m.uri).slice(0, 4), ['/restaurants/<id>', '/restaurants', '/wheel', '/admin/*']);
-  assert.ok(s.menus.at(-1).uri.startsWith('/')); // 기타는 실제 주소
+  assert.deepEqual(s.menus.map((m) => [m.name, m.count]), [['식당 상세', 9], ['식당 리스트', 6], ['오늘 뭐먹지?', 2]]); // 로그인·관리자·그 밖의 주소는 뺌
+  assert.deepEqual(s.menus.map((m) => m.uri).slice(0, 3), ['/restaurants/<id>', '/restaurants', '/wheel']);
   assert.deepEqual(s.restaurants, [{ id: 'a1', name: '김밥집', count: 6 }, { id: 'b2', name: '(삭제된 식당)', count: 3 }]);
   assert.equal(summarizeTraffic(undefined, {}, 1).pageViews, 0); // empty account
 
