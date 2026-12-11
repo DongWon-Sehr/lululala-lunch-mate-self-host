@@ -70,7 +70,7 @@ ADMIN 이상이 헤더 프로필 왼쪽의 톱니바퀴 아이콘(관리자 설�
 
 - PR: `.github/workflows/ci.yml` — `npm test` → `npm run build` → `npm run smoke`.
 - `main` 머지(push): `.github/workflows/deploy.yml` — CI → Pages 프로젝트 확인(없으면 생성) → D1 확인(없으면 생성, `wrangler.toml` 의 ID 와 대조) → `d1 migrations apply --remote` → Pages 시크릿 일괄 설정 → `pages deploy dist --branch=main` → `/healthz` 확인. 머지가 곧 운영 배포다.
-- GitHub environment `prod`: 시크릿 `CLOUDFLARE_API_TOKEN`(Account › Cloudflare Pages › Edit, Account › D1 › Edit)·`CLOUDFLARE_ACCOUNT_ID`·`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`APP_SECRET`·`SUPER_ADMIN_EMAILS`, 변수 `CF_PAGES_PROJECT`·`APP_ORIGIN`. 배포마다 GitHub 쪽 값으로 Cloudflare 시크릿을 덮어쓴다. `NODE_ENV=production` 은 `wrangler.toml` `[vars]`.
+- GitHub environment `prod`: 시크릿 `CLOUDFLARE_API_TOKEN`(Account › Cloudflare Pages › Edit, Account › D1 › Edit, 방문 통계용 Account › Account Analytics › Read — 배포가 이 토큰·계정 id 를 Pages 시크릿으로도 넘겨 서버가 통계를 읽는다)·`CLOUDFLARE_ACCOUNT_ID`·`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`APP_SECRET`·`SUPER_ADMIN_EMAILS`, 변수 `CF_PAGES_PROJECT`·`APP_ORIGIN`. 배포마다 GitHub 쪽 값으로 Cloudflare 시크릿을 덮어쓴다. `NODE_ENV=production` 은 `wrangler.toml` `[vars]`.
 - 무료 범위: Functions 요청 10만/일, D1 읽기 500만 행·쓰기 10만 행/일(한국 시간 09:00 초기화), 요청당 CPU 10 ms. 사용량은 대시보드에서 주 1회 본다(design-v3 12.1).
 
 ### 첫 배포
@@ -112,6 +112,7 @@ npx wrangler d1 export lululala-lunchmate --remote --output data/backups/manual-
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. `npm run build` 가 읽어 화면 헤더에 `v<version>` 으로 넣으므로, 값을 올리고 배포하면 화면에 반영된다.
 
+- v3.8.0: 관리자 설정 → 방문 통계(관리자 이상): Cloudflare Web Analytics 를 서버가 불러와 기간(24시간·7일·30일)별 조회·방문, 시간대·일별 막대, 국가별 회전 지구본(CDN 실패 시 목록만)·국기 목록, 메뉴별·식당별 TOP 10, 유입 경로, 기기 도넛. 설정은 `.env.example` 의 방문 통계 항목.
 - v3.7.1: 방문 통계 — Cloudflare Web Analytics 비컨(쿠키 없음, 메뉴·식당 상세 주소별 조회는 Cloudflare 대시보드 Web Analytics), 개인정보 처리방침에 방문 통계 항목.
 - v3.7.0: 메뉴·상세 주소 — 메인 `/` 는 식당 리스트 `/restaurants` 로 보내고, 식당 상세 모달을 열면 주소가 `/restaurants/<id>`(뒤로 가기로 닫힘, 그 주소로 바로 들어오면 모달이 열림). 메뉴·식당별 방문을 주소로 볼 수 있게.
 - v3.6.2: 둘러보기 안내 문구 정리(로그인 화면 메뉴 안내 삭제, 프로필 팝업은 로그인하면 할 수 있는 것만), 로그인 화면 소개 문구를 두 문단으로, 미리보기 설명에서 "로그인 없이 둘러보기도 OK 👀" 삭제(카톡에서 잘려 보임).

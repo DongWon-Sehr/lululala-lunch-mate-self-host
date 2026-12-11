@@ -6,6 +6,8 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 NODE_ENV = "production" # 로컬은 .env(자동 로드) 가 development 로 덮는다
+# 방문 통계(관리자 설정 → 방문 통계): Cloudflare Web Analytics 사이트 태그(공개 값). 토큰·계정 id 는 시크릿(배포가 동기화)
+CF_ANALYTICS_SITE_TAG = "317c588e5c894cc495a997edcfd4854b"
 
 [[d1_databases]]
 binding = "DB"

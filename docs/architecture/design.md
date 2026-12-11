@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.36  
-**최근작성일:** 2026.12.11 14:28:38  
+**버전:** Draft 0.37  
+**최근작성일:** 2026.12.11 15:02:08  
 **관련 문서:** [design-v3-cloudflare.md](./design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -328,6 +328,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 22. 명예의 전당 식당 상세(v3.5.0, `ViewHallOfFame.html`): 맛집 랭킹·논란의 맛집·요즘 핫플 줄을 누르면 식당 상세를 읽기 전용 모달(`openReadOnlyModal`: 리뷰 작성·찜·수정 없음)로 연다. 로그인 사용자·둘러보기 모두 같다. 추억의 맛집은 사라진(비활성) 식당이라 식당 목록에 없어 누를 수 없다.
 23. 누구랑 먹지? 결과 이미지(v3.6.1): 화면 폭이 `CAPTURE_WIDTH`(1024, 화면이 3열이 되는 lg) 보다 좁으면 결과·헤더를 복제해 화면 밖 1024px 상자에 놓고(결과 격자 `data-capture-grid` 는 3열 고정, 헤더는 모바일 배치라 로고만 남김) 그 복제본을 snapdom 으로 찍는다. 모바일에서도 PC 처럼 가로로 나오고 화면은 바뀌지 않는다. 편성 기준 버튼 "개수 기준" → "조 개수 기준".
 24. 방문 통계(v3.7.1): `web/index.html`·`web/login.html` 의 `</body>` 앞에 Cloudflare Web Analytics 비컨(`static.cloudflareinsights.com/beacon.min.js`, `data-cf-beacon` 토큰은 공개 값이라 코드에 둠). 쿠키 없음. SPA 의 `pushState`(메뉴 주소·식당 상세 `/restaurants/<id>`)도 페이지 조회로 세므로 메뉴·식당별 방문은 Cloudflare 대시보드 Web Analytics 에서 본다(Pages 요청 통계는 서버에 온 요청만 셈). CSP 는 `frame-ancestors` 만이라 스크립트 허용 변경 없음. 개인정보 처리방침 5항에 "방문 통계" 추가.
+25. 관리자 설정 → 방문 통계(v3.8.0, `/admin/traffic`, ADMIN 이상 — 서버 `adminOnly`, 다른 관리자 탭과 같음): `apiAdminGetTrafficStats(days ∈ 1·7·30)`(`src/services/traffic.js`)가 Cloudflare GraphQL Analytics API(`rumPageloadEventsAdaptiveGroups`, 계정 `CLOUDFLARE_ACCOUNT_ID`, 필터 `siteTag`=`CF_ANALYTICS_SITE_TAG`·기간)를 서버에서 부른다(토큰 `CLOUDFLARE_API_TOKEN` 은 브라우저로 안 감, 10초 제한). 셋 중 하나라도 없으면 `{configured:false}` → 화면에 연결 설정 안내. 응답을 `summarizeTraffic`(순수 함수, `test/traffic.test.js`)이 합계(페이지 조회·방문), 막대 그래프용 KST 구간(`datetimeHour` 를 24시간이면 시간별 24칸, 7·30일이면 일별로 묶고 빈 칸 0 — 7·30일 조회 범위는 `trafficRange` 가 KST 자정부터), 메뉴별(경로 → 메뉴 이름, 식당 상세는 한 줄), 식당 상세 TOP 10(id → DB 식당 이름, 없으면 "(삭제된 식당)", 누르면 읽기 전용 모달), 유입 경로(빈 값 "직접·앱 내 이동", 우리 주소 "사이트 내 이동")·기기·국가(ISO alpha-2, 최대 100) 로 만든다. 화면 색은 색각 이상에도 구분되는 범주 3색(`TRAFFIC_COLORS`: 조회 파랑 `#257de0`·방문 주황 `#f47230`·세 번째 청록 `#00b894`, dataviz 검증 통과)과 지구본의 파랑 한 색 진하기. 요약 카드 3개(조회·방문·방문당 조회), 조회·방문 막대, 국가는 `Intl.DisplayNames` 한글 이름·국기 이모지·비율 막대 목록과 회전 지구본(d3 `geoOrthographic` 캔버스, world-atlas 110m, alpha-2 → ISO 숫자 표 `ISO_NUMERIC`, 방문 많을수록 진한 주황·점 크기, 드래그로 돌리기·올리면 국가·수, `prefers-reduced-motion` 이면 자동 회전 없음, 탭을 떠나면 멈춤). 지구본 파일(d3·topojson-client·world-atlas, jsdelivr)은 탭을 열 때만 받고 하나라도 실패(8초)하면 `globeState` "failed" → 지구본을 빼고 목록만("지도를 불러오지 못해 목록으로 보여드려요"). 기기는 SVG 도넛, 메뉴·식당·유입은 가로 막대. Cloudflare 오류는 그 메시지를 보여 준다(권한·조회 한도 확인용). 운영 토큰·계정 id 는 배포의 "Sync Pages secrets" 가 GitHub Secrets `CLOUDFLARE_API_TOKEN`(배포 토큰에 Account Analytics Read 추가)·`CLOUDFLARE_ACCOUNT_ID` 를 Pages 시크릿으로 넘기고, 사이트 태그는 `wrangler.toml` [vars](`317c588e…`, 공개 값).
 
 ### 5.1 UI 규칙
 

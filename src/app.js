@@ -10,7 +10,7 @@ const MAX_BODY = 100 * 1024;
 const STATUS_TEXT = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large', 500: 'Internal Server Error', 503: 'Service Unavailable' };
 
 /** Menu paths served as the SPA (web/javascript.html VIEW_PATHS must list the same; checked in test/e2e.test.js). */
-export const VIEW_PATHS = ['/restaurants', '/wheel', '/lunch-mate', '/hall-of-fame', '/mypage', '/admin', '/admin/org', '/admin/excluded'];
+export const VIEW_PATHS = ['/restaurants', '/wheel', '/lunch-mate', '/hall-of-fame', '/mypage', '/admin', '/admin/org', '/admin/excluded', '/admin/traffic'];
 /** 둘러보기가 열 수 있는 메뉴. 다른 메뉴 주소는 식당 리스트로 보낸다. */
 const VIEWER_PATHS = ['/restaurants', '/wheel', '/lunch-mate', '/hall-of-fame'];
 /** 식당 상세 모달 주소(web/javascript.html restaurantIdFromPath 와 같은 꼴). 누구나 열 수 있는 메뉴와 같이 다룬다. */

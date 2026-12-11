@@ -262,7 +262,7 @@
       // Menu ↔ URL path. src/app.js VIEW_PATHS serves the same paths (test/e2e.test.js keeps them in sync).
       const VIEW_PATHS = { list: "/restaurants", wheel: "/wheel", lunchmate: "/lunch-mate", halloffame: "/hall-of-fame", mypage: "/mypage", admin: "/admin" };
       // Admin settings tabs; "/admin" is the users tab. src/app.js VIEW_PATHS lists these too.
-      const ADMIN_TAB_PATHS = { users: "/admin", org: "/admin/org", excluded: "/admin/excluded" };
+      const ADMIN_TAB_PATHS = { users: "/admin", org: "/admin/org", excluded: "/admin/excluded", traffic: "/admin/traffic" };
       const adminTabFromPath = (path) => Object.keys(ADMIN_TAB_PATHS).find((k) => ADMIN_TAB_PATHS[k] === path) || "users";
       // Restaurant detail modal ↔ /restaurants/<id> (src/app.js RESTAURANT_PATH), over the list or whichever menu opened it
       const restaurantIdFromPath = (path) => path.match(/^\/restaurants\/([\w-]{1,64})$/)?.[1] || null;
@@ -771,7 +771,7 @@
         { label: '삭제', icon: 'ph-trash', danger: true, onSelect: () => deleteDepartment(dept) },
       ];
       // Admin settings tabs: arrow keys move between tabs (role="tablist").
-      const ADMIN_TABS = [['users', '사용자 관리'], ['org', '부서·팀 관리'], ['excluded', '기본 제외 인원']];
+      const ADMIN_TABS = [['users', '사용자 관리'], ['org', '부서·팀 관리'], ['excluded', '기본 제외 인원'], ['traffic', '방문 통계']];
       const onAdminTabKeydown = (e) => {
         if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
         const keys = ADMIN_TABS.map(([k]) => k);
@@ -782,6 +782,190 @@
       // Loaded when the admin screen opens, not with My Page
       watch([currentTab, () => currentUser.value.isAdmin], ([tab, isAdmin]) => {
         if (tab === 'admin' && isAdmin) loadAdminData();
+      });
+
+      // 방문 통계(Cloudflare Web Analytics): 탭을 열 때·기간을 바꿀 때 불러온다
+      const trafficDays = ref(7);
+      const trafficStats = ref(null); // { configured, pageViews, visits, daily, menus, restaurants, referers, devices, countries }
+      const trafficError = ref("");
+      const trafficLoading = ref(false);
+      const loadTrafficStats = async () => {
+        trafficLoading.value = true;
+        trafficError.value = "";
+        const res = await runAdmin('apiAdminGetTrafficStats', trafficDays.value);
+        if (res && res.success) trafficStats.value = res.data;
+        else trafficError.value = failMessage(res);
+        trafficLoading.value = false;
+      };
+      watch([currentTab, adminTab, trafficDays, () => currentUser.value.isAdmin], ([tab, sub, , isAdmin]) => {
+        if (tab === 'admin' && sub === 'traffic' && isAdmin) loadTrafficStats();
+      });
+      const trafficMax = (rows, key = 'count') => Math.max(1, ...(rows || []).map((r) => r[key]));
+      const regionNames = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ko"], { type: "region" }) : null;
+      const countryName = (code) => { try { return regionNames?.of(code) || code; } catch { return code; } };
+      const flagOf = (code) => (/^[A-Z]{2}$/.test(code) ? String.fromCodePoint(...[...code].map((c) => 127397 + c.charCodeAt(0))) : "🏳️");
+      const trafficCountries = computed(() => {
+        const rows = trafficStats.value?.countries || [];
+        const total = rows.reduce((n, r) => n + r.count, 0) || 1;
+        return rows.map((r) => ({ code: r.name, name: countryName(r.name), flag: flagOf(r.name), count: r.count, pct: Math.round((r.count / total) * 1000) / 10 }));
+      });
+      // 차트 색: 색각 이상에도 구분되는 범주 3색(dataviz 검증: 파랑·주황·청록), 지구본 칠하기는 파랑 한 색의 진하기
+      const TRAFFIC_COLORS = { views: "#257de0", visits: "#f47230", third: "#00b894", seqLight: [204, 227, 253], seqDark: [23, 87, 172] };
+      const DEVICE_LABELS = { desktop: ["PC", TRAFFIC_COLORS.views], mobile: ["모바일", TRAFFIC_COLORS.visits], tablet: ["태블릿", TRAFFIC_COLORS.third] };
+      const trafficDevices = computed(() => {
+        const rows = trafficStats.value?.devices || [];
+        const total = rows.reduce((n, r) => n + r.count, 0) || 1;
+        let offset = 0;
+        return rows.map((r) => {
+          const [name, color] = DEVICE_LABELS[r.name] || [r.name, "#d1d5db"];
+          const pct = Math.round((r.count / total) * 1000) / 10;
+          const seg = { name, color, count: r.count, pct, offset };
+          offset += pct;
+          return seg;
+        });
+      });
+
+      // 국가별 회전 지구본: d3(지도 투영)·topojson·world-atlas 를 CDN 에서 이 탭을 열 때만 받는다.
+      // 하나라도 실패(8초 제한)하면 globeState "failed" → 지구본 자리를 빼고 국가 목록만 보인다.
+      const GLOBE_LIBS = [
+        "https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js",
+        "https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js",
+      ];
+      const GLOBE_MAP_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json";
+      // Cloudflare countryName = ISO alpha-2, world-atlas id = ISO numeric (world-atlas 에 있는 나라만)
+      const ISO_NUMERIC = Object.fromEntries(
+        "AF004 AL008 DZ012 AO024 AQ010 AR032 AM051 AU036 AT040 AZ031 BS044 BD050 BY112 BE056 BZ084 BJ204 BT064 BO068 BA070 BW072 BR076 BN096 BG100 BF854 BI108 KH116 CM120 CA124 CF140 TD148 CL152 CN156 CO170 CG178 CD180 CR188 CI384 HR191 CU192 CY196 CZ203 DK208 DJ262 DO214 EC218 EG818 SV222 GQ226 ER232 EE233 SZ748 ET231 FK238 FJ242 FI246 FR250 TF260 GA266 GM270 GE268 DE276 GH288 GR300 GL304 GT320 GN324 GW624 GY328 HT332 HN340 HU348 IS352 IN356 ID360 IR364 IQ368 IE372 IL376 IT380 JM388 JP392 JO400 KZ398 KE404 KP408 KR410 KW414 KG417 LA418 LV428 LB422 LS426 LR430 LY434 LT440 LU442 MG450 MW454 MY458 ML466 MR478 MX484 MD498 MN496 ME499 MA504 MZ508 MM104 NA516 NP524 NL528 NC540 NZ554 NI558 NE562 NG566 MK807 NO578 OM512 PK586 PS275 PA591 PG598 PY600 PE604 PH608 PL616 PT620 PR630 QA634 RO642 RU643 RW646 SA682 SN686 RS688 SL694 SK703 SI705 SB090 SO706 ZA710 SS728 ES724 LK144 SD729 SR740 SE752 CH756 SY760 TW158 TJ762 TZ834 TH764 TL626 TG768 TT780 TN788 TR792 TM795 UG800 UA804 AE784 GB826 US840 UY858 UZ860 VU548 VE862 VN704 EH732 YE887 ZM894 ZW716".split(" ").map((s) => [s.slice(0, 2), s.slice(2)])
+      );
+      const globeState = ref("idle"); // idle | loading | ready | failed
+      const globeHover = ref(null); // { name, count, x, y }
+      let globeFeatures = null;
+      let globeStop = null;
+      const loadScriptOnce = (src) =>
+        new Promise((resolve, reject) => {
+          if (document.querySelector(`script[data-globe-src="${src}"]`)?.dataset.loaded) return resolve();
+          const el = document.createElement("script");
+          el.src = src;
+          el.dataset.globeSrc = src;
+          const timer = setTimeout(() => reject(new Error("timeout")), 8000);
+          el.onload = () => { clearTimeout(timer); el.dataset.loaded = "1"; resolve(); };
+          el.onerror = () => { clearTimeout(timer); el.remove(); reject(new Error("load failed")); };
+          document.head.appendChild(el);
+        });
+      const loadGlobeData = async () => {
+        if (globeFeatures) return globeFeatures;
+        for (const src of GLOBE_LIBS) await loadScriptOnce(src);
+        const res = await fetch(GLOBE_MAP_URL, { signal: AbortSignal.timeout(8000) });
+        if (!res.ok) throw new Error(`map ${res.status}`);
+        const topo = await res.json();
+        globeFeatures = window.topojson.feature(topo, topo.objects.countries).features;
+        return globeFeatures;
+      };
+      const stopGlobe = () => {
+        globeStop?.();
+        globeStop = null;
+        globeHover.value = null;
+      };
+      const startGlobe = async () => {
+        stopGlobe();
+        if (globeState.value === "failed") return;
+        globeState.value = globeFeatures ? "ready" : "loading";
+        let features;
+        try {
+          features = await loadGlobeData();
+        } catch (e) {
+          console.warn("[globe] CDN 로드 실패, 국가 목록만 표시:", e.message);
+          globeState.value = "failed";
+          return;
+        }
+        globeState.value = "ready";
+        await nextTick();
+        const canvas = document.getElementById("trafficGlobe");
+        if (!canvas || !canvas.clientWidth || !(currentTab.value === "admin" && adminTab.value === "traffic")) return;
+        const d3 = window.d3;
+        const size = canvas.clientWidth;
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = canvas.height = Math.round(size * dpr);
+        const ctx = canvas.getContext("2d");
+        ctx.scale(dpr, dpr);
+        const proj = d3.geoOrthographic().scale(size / 2 - 6).translate([size / 2, size / 2]).clipAngle(90).precision(0.5);
+        const path = d3.geoPath(proj, ctx);
+        const graticule = d3.geoGraticule10();
+        const counts = {};
+        for (const c of trafficCountries.value) if (ISO_NUMERIC[c.code]) counts[ISO_NUMERIC[c.code]] = c;
+        const max = Math.max(1, ...Object.values(counts).map((c) => c.count));
+        const marks = features.filter((f) => counts[f.id]).map((f) => ({ f, at: d3.geoCentroid(f), c: counts[f.id] }));
+        const rot = [-127, -22]; // 한국이 보이게 시작
+        const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        let drag = null;
+        let hoverId = null;
+        let raf = 0;
+        const draw = () => {
+          proj.rotate(rot);
+          ctx.clearRect(0, 0, size, size);
+          ctx.beginPath(); path({ type: "Sphere" }); ctx.fillStyle = "#f8fafc"; ctx.fill();
+          ctx.beginPath(); path(graticule); ctx.strokeStyle = "#eef2f6"; ctx.lineWidth = 0.6; ctx.stroke();
+          for (const f of features) {
+            const c = counts[f.id];
+            ctx.beginPath(); path(f);
+            if (c) {
+              const t = Math.sqrt(c.count / max); // 파랑 연함(적음) → 진함(많음)
+              const [r, g, b] = TRAFFIC_COLORS.seqLight.map((v, i) => Math.round(v + (TRAFFIC_COLORS.seqDark[i] - v) * t));
+              ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+            } else ctx.fillStyle = "#e5e7eb";
+            ctx.fill();
+            ctx.strokeStyle = f.id === hoverId ? "#111827" : "#ffffff"; ctx.lineWidth = f.id === hoverId ? 1.5 : 0.5; ctx.stroke();
+          }
+          const center = [-rot[0], -rot[1]];
+          for (const m of marks) {
+            if (d3.geoDistance(m.at, center) > Math.PI / 2 - 0.05) continue; // 뒤편
+            const [x, y] = proj(m.at);
+            ctx.beginPath(); ctx.arc(x, y, 3 + 9 * Math.sqrt(m.c.count / max), 0, Math.PI * 2);
+            ctx.fillStyle = TRAFFIC_COLORS.visits; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+          }
+          ctx.beginPath(); path({ type: "Sphere" }); ctx.strokeStyle = "#d1d5db"; ctx.lineWidth = 1; ctx.stroke();
+        };
+        const tick = () => {
+          if (!drag && !hoverId && !reduceMotion) rot[0] = (rot[0] + 0.12) % 360;
+          draw();
+          raf = requestAnimationFrame(tick);
+        };
+        const pos = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+        const onDown = (e) => { drag = pos(e); canvas.setPointerCapture(e.pointerId); };
+        const onMove = (e) => {
+          const p = pos(e);
+          if (drag) {
+            rot[0] += (p[0] - drag[0]) * 0.4;
+            rot[1] = Math.max(-80, Math.min(80, rot[1] - (p[1] - drag[1]) * 0.4));
+            drag = p;
+            return;
+          }
+          const geo = proj.invert(p);
+          const hit = geo && d3.geoDistance(geo, [-rot[0], -rot[1]]) < Math.PI / 2 ? features.find((f) => d3.geoContains(f, geo)) : null;
+          hoverId = hit?.id || null;
+          const c = hit && counts[hit.id];
+          globeHover.value = hit ? { name: c ? c.name : hit.properties?.name || "", count: c ? c.count : 0, x: p[0], y: p[1] } : null;
+        };
+        const onUp = () => { drag = null; };
+        const onLeave = () => { hoverId = null; globeHover.value = null; };
+        canvas.addEventListener("pointerdown", onDown);
+        canvas.addEventListener("pointermove", onMove);
+        canvas.addEventListener("pointerup", onUp);
+        canvas.addEventListener("pointercancel", onUp);
+        canvas.addEventListener("pointerleave", onLeave);
+        tick();
+        globeStop = () => {
+          cancelAnimationFrame(raf);
+          canvas.removeEventListener("pointerdown", onDown);
+          canvas.removeEventListener("pointermove", onMove);
+          canvas.removeEventListener("pointerup", onUp);
+          canvas.removeEventListener("pointercancel", onUp);
+          canvas.removeEventListener("pointerleave", onLeave);
+        };
+      };
+      // 통계가 바뀌면 다시 그리고, 탭을 떠나면 애니메이션을 멈춘다
+      watch([trafficStats, currentTab, adminTab], () => {
+        if (currentTab.value === "admin" && adminTab.value === "traffic" && trafficStats.value?.configured) startGlobe();
+        else stopGlobe();
       });
 
       const userForm = ref({ visible: false });
@@ -3483,6 +3667,17 @@
         deptMenu,
         adminTab,
         ADMIN_TABS,
+        trafficDays,
+        trafficStats,
+        trafficError,
+        trafficLoading,
+        loadTrafficStats,
+        trafficMax,
+        TRAFFIC_COLORS,
+        trafficCountries,
+        trafficDevices,
+        globeState,
+        globeHover,
         onAdminTabKeydown,
         todayKst,
         guestExpiryClass,
