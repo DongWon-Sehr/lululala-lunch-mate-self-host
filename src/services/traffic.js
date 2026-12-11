@@ -108,10 +108,14 @@ export async function countAppOpen(db, user, seen, { secure }, now = new Date())
   const today = todayKst(now);
   if (seen === today) return null;
   try {
-    await db
-      .prepare('INSERT INTO app_opens (date, kind, count) VALUES (?, ?, 1) ON CONFLICT (date, kind) DO UPDATE SET count = count + 1')
-      .bind(today, user.viewer ? 'viewer' : 'member')
-      .run();
+    await db.batch([
+      db
+        .prepare('INSERT INTO app_opens (date, kind, count) VALUES (?, ?, 1) ON CONFLICT (date, kind) DO UPDATE SET count = count + 1')
+        .bind(today, user.viewer ? 'viewer' : 'member'),
+      db
+        .prepare('INSERT INTO app_open_hours (hour, count) VALUES (?, 1) ON CONFLICT (hour) DO UPDATE SET count = count + 1')
+        .bind(kst(now.getTime()).slice(0, 13)),
+    ]);
   } catch (err) {
     console.error(`[app_opens] ${err}`);
   }
@@ -208,5 +212,17 @@ export async function apiAdminGetTrafficStats({ db, env }, days = 7) {
     const found = await db.prepare(`SELECT id, name FROM restaurant WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
     for (const r of found.results) names[r.id] = r.name;
   }
-  return ok({ ...summarizeTraffic(acc, names, n, to), appOpens, appSources });
+  return ok({ ...(await withServerVisits(db, summarizeTraffic(acc, names, n, to), appOpens)), appOpens, appSources });
+}
+
+/**
+ * 상단 방문 = 서버 집계(하루 방문 브라우저 수, 아래 로그인/비로그인 합과 같음).
+ * Cloudflare 방문은 측정 스크립트가 막히면(차단기·앱 안 브라우저) 빠져서 쓰지 않는다. 1일 보기 막대는 app_open_hours.
+ */
+async function withServerVisits(db, stats, appOpens) {
+  const counts =
+    stats.days === 1
+      ? Object.fromEntries((await db.prepare('SELECT hour, count FROM app_open_hours WHERE hour >= ?').bind(stats.series[0].key).all()).results.map((r) => [r.hour, r.count]))
+      : Object.fromEntries(appOpens.daily.map((d) => [d.key, d.member + d.viewer]));
+  return { ...stats, visits: appOpens.member + appOpens.viewer, series: stats.series.map((b) => ({ ...b, visits: counts[b.key] || 0 })) };
 }
