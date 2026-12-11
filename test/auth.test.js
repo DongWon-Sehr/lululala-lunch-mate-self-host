@@ -127,8 +127,8 @@ test('no development login: only Google on the login page, /auth/fake and its ca
   const app = await startApp();
   t.after(app.close);
   const html = await (await app.get('/login')).text();
-  assert.match(html, /href="\/auth\/google"/);
-  assert.doesNotMatch(html, /fake|개발용 로그인|<form|<input/i);
+  assert.match(html, /formaction="\/auth\/google"/);
+  assert.doesNotMatch(html, /fake|개발용 로그인|<input/i); // 폼은 로그인·둘러보기 POST 하나뿐, 입력칸 없음
   assert.equal((await app.get('/auth/fake?email=member%40example.com')).status, 404);
   assert.equal((await app.get('/auth/callback/fake?code=member%40example.com&state=x')).status, 404);
 });
@@ -138,7 +138,7 @@ test('login page with Google: "간편 로그인" label, icon + "Google" button w
   t.after(app.close);
   const html = await (await app.get('/login')).text();
   assert.match(html, /간편 로그인/);
-  assert.match(html, /<a class="btn btn-google" href="\/auth\/google" aria-label="Google 계정으로 로그인">\s*<svg[^>]*aria-hidden="true"[\s\S]*?<\/svg>\s*Google\s*<\/a>/);
+  assert.match(html, /<button type="submit" formaction="\/auth\/google" class="btn btn-google" aria-label="Google 계정으로 로그인">\s*<svg[^>]*aria-hidden="true"[\s\S]*?<\/svg>\s*Google\s*<\/button>/);
   assert.doesNotMatch(html, /멤버 로그인|회사 Google 계정 사용/);
 });
 
@@ -160,4 +160,46 @@ test('purgeExpiredSessions (also run on login) deletes expired and revoked sessi
   assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 1);
   assert.ok(await loadUserBySessionToken(db, valid.rawToken, now));
   assert.equal(await loadUserBySessionToken(db, stale.rawToken, now), null);
+});
+
+test('Turnstile on: login page carries the widget; entry POST needs a token Cloudflare accepts; GET and cross-site POST refused', async (t) => {
+  const app = await startApp({ envOverrides: { TURNSTILE_SITE_KEY: 'site-key-1', TURNSTILE_SECRET_KEY: 'secret-1' } });
+  t.after(app.close);
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), secret: init.body.get('secret'), response: init.body.get('response') });
+    return Response.json({ success: init.body.get('response') === 'good' });
+  };
+  t.after(() => (globalThis.fetch = realFetch));
+
+  const page = await (await app.get('/login')).text();
+  assert.match(page, /data-sitekey="site-key-1"/);
+  assert.match(page, /challenges\.cloudflare\.com\/turnstile/);
+  assert.equal((await app.get('/auth/viewer')).headers.get('location'), '/login'); // 옛 GET 링크
+  assert.equal((await app.get('/auth/google')).headers.get('location'), '/login');
+
+  for (const path of ['/auth/viewer', '/auth/google']) {
+    const none = await app.submit(path);
+    assert.equal(none.headers.get('location'), '/login?check=failed', path);
+    assert.equal(app.cookieOf(none, 'llm_viewer'), undefined);
+    assert.equal((await app.submit(path, 'bad')).headers.get('location'), '/login?check=failed', path);
+  }
+  const ok = await app.submit('/auth/viewer', 'good');
+  assert.equal(ok.headers.get('location'), '/restaurants');
+  assert.ok(app.cookieOf(ok, 'llm_viewer'));
+  assert.match((await app.submit('/auth/google', 'good')).headers.get('location'), /^https:\/\//); // Google 로 보냄(테스트 어댑터 주소)
+  assert.ok(calls.every((c) => c.url.includes('turnstile/v0/siteverify') && c.secret === 'secret-1'));
+
+  const cross = await app.fetch('/auth/viewer', { method: 'POST', headers: { origin: 'https://evil.example' }, body: new FormData() });
+  assert.equal(cross.status, 403);
+});
+
+test('Turnstile off (no keys): no widget on the login page, entry POST works without a token', async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  const page = await (await app.get('/login')).text();
+  assert.doesNotMatch(page, /cf-turnstile|turnstile\/v0/);
+  assert.match(page, /formaction="\/auth\/viewer"/);
+  assert.equal((await app.submit('/auth/viewer')).headers.get('location'), '/restaurants');
 });

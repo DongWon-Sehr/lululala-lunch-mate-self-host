@@ -36,10 +36,10 @@ done
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/assets/favicon.svg")" = 200 ] || fail "/assets/favicon.svg"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/login")" = 200 ] || fail "/login"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "origin: $BASE" "$BASE/api/rpc/apiGetCurrentUser")" = 401 ] || fail "세션 없는 RPC 401"
-curl -s "$BASE/login" | grep -q 'href="/auth/google"' || fail "/login Google 버튼"
+curl -s "$BASE/login" | grep -q 'formaction="/auth/google"' || fail "/login Google 버튼"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/auth/fake?email=smoke%40example.com")" = 404 ] || fail "/auth/fake 404"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/auth/callback/fake?code=x&state=y")" = 404 ] || fail "/auth/callback/fake 404"
-curl -s -c "$JAR" -o /dev/null -w '%{redirect_url}' "$BASE/auth/google" | grep -q '^https://accounts.google.com/' || fail "/auth/google → Google"
+curl -s -c "$JAR" -o /dev/null -w '%{redirect_url}' -X POST -H "origin: $BASE" "$BASE/auth/google" | grep -q '^https://accounts.google.com/' || fail "/auth/google → Google"
 grep -q llm_oauth_state "$JAR" || fail "OAuth state 쿠키 없음"
 curl -s -b "llm_session=$TOKEN" -H "origin: $BASE" -H 'content-type: application/json' -d '{"args":[]}' "$BASE/api/rpc/apiGetCurrentUser" \
   | grep -q '"success":true,"data":{"email":"smoke@example.com"' || fail "apiGetCurrentUser"

@@ -70,11 +70,17 @@ export async function startApp({ envOverrides = {}, adapters = { google: testGoo
   /** fetch-like entry: path relative to ORIGIN, goes straight to the Pages handler (no HTTP server). */
   const fetchApp = (path, init = {}) => handle(new Request(ORIGIN + path, init), bindings);
   const get = (path, cookie = '') => fetchApp(path, { headers: { cookie } });
+  /** 로그인 화면 폼 제출(로그인·둘러보기 시작): same-origin POST, 봇 확인 토큰은 token 으로 */
+  const submit = (path, token = '', cookie = '') => {
+    const body = new FormData();
+    if (token) body.append('cf-turnstile-response', token);
+    return fetchApp(path, { method: 'POST', headers: { origin: ORIGIN, cookie }, body });
+  };
   const cookieOf = (res, name) => res.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => c.startsWith(`${name}=`) && c.length > name.length + 1);
 
   /** The OAuth start: { stateCookie, callbackPath(code) } as Google would send the browser back. */
   async function beginLogin() {
-    const start = await get('/auth/google');
+    const start = await submit('/auth/google');
     const state = new URL(start.headers.get('location')).searchParams.get('state');
     return { stateCookie: cookieOf(start, 'llm_oauth_state'), callbackPath: (code) => `/auth/callback/google?${new URLSearchParams({ code, state })}` };
   }
@@ -93,5 +99,5 @@ export async function startApp({ envOverrides = {}, adapters = { google: testGoo
       body: JSON.stringify({ args }),
     });
 
-  return { db, d1: bindings.DB, env, fetch: fetchApp, get, beginLogin, login, rpc, cookieOf, close: () => {} };
+  return { db, d1: bindings.DB, env, fetch: fetchApp, get, submit, beginLogin, login, rpc, cookieOf, close: () => {} };
 }

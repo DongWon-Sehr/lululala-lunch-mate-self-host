@@ -104,7 +104,7 @@ test('app opens: each browser counts once per KST day (llm_seen cookie) as membe
   t.after(app.close);
   addUser(app.db, { email: 'admin@example.com', role: 'ADMIN' });
   const adm = (await app.login('admin@example.com')).session;
-  const viewer = app.cookieOf(await app.get('/auth/viewer'), 'llm_viewer');
+  const viewer = app.cookieOf(await app.submit('/auth/viewer'), 'llm_viewer');
   const first = await app.get('/restaurants', adm);
   const seen = app.cookieOf(first, 'llm_seen');
   assert.match(seen, /^llm_seen=\d{4}-\d{2}-\d{2}$/);
