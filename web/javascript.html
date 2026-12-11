@@ -1004,6 +1004,8 @@
       const activeFilterCount = computed(() =>
         [filters.value.categories.length, filters.value.tags.length, filters.value.minRate > 0, filters.value.maxPrice > 0,
          showLikeFilter.value, showMyReviewsFilter.value, showPendingReviewsFilter.value].filter(Boolean).length);
+      // 검색어·필터가 바뀌면 1쪽으로. 안 그러면 뒤쪽 쪽에서 검색할 때 결과가 1쪽에 있어 빈 목록으로 보인다
+      watch([searchQuery, filters, showLikeFilter, showMyReviewsFilter, showPendingReviewsFilter], () => (currentPage.value = 1), { deep: true });
       const paginatedRestaurants = computed(() => {
         const start = (currentPage.value - 1) * pageSize.value;
         const end = start + pageSize.value;
@@ -2276,7 +2278,6 @@
         const idx = filters.value[type].indexOf(value);
         if (idx === -1) filters.value[type].push(value);
         else filters.value[type].splice(idx, 1);
-        currentPage.value = 1;
       };
 
       const getFormattedMenuString = (menus) => {
