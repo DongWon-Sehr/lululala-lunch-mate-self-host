@@ -2502,13 +2502,7 @@
           wheelResultOpen.value = true;
           nextTick(() => document.getElementById("wheelResultFirst")?.focus());
         };
-        // 최종 위치는 한 바퀴 안에서 균등 무작위
-        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-          setRot(start + Math.random() * 2 * Math.PI);
-          finish();
-          openResult();
-          return;
-        }
+        // 최종 위치는 한 바퀴 안에서 균등 무작위. 동작 줄이기여도 회전한다(돌아가는 모습이 기능의 핵심, 레거시와 같음)
         const target = start + (5 + Math.floor(Math.random() * 2)) * 2 * Math.PI + Math.random() * 2 * Math.PI;
         const rock = wheelRockBack(target, n);
         const rockMs = rock === target ? 0 : WHEEL_ROCK_MS;
