@@ -106,7 +106,7 @@ export async function handleAuth(app, request, url) {
   const secure = env.appOrigin.startsWith('https://');
   const cookieAttrs = { httpOnly: true, secure, sameSite: 'Lax', path: '/' };
 
-  if (get && path === '/login') return sendHtml(200, keepBlocks(pages.loginHtml, ['google'], Object.keys(adapters)));
+  if (get && path === '/login') return sendHtml(200, keepBlocks(pages.loginHtml, ['google'], Object.keys(adapters)).replaceAll('{{origin}}', env.appOrigin));
   if (get && path === '/privacy') return sendHtml(200, pages.privacyHtml);
   if (get && path === '/auth/viewer') return redirect('/', [serializeCookie(VIEWER_COOKIE, '1', { ...cookieAttrs, maxAge: VIEWER_MAX_AGE })]);
   if (get && path === '/pending') {

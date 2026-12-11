@@ -105,7 +105,7 @@ test('assets: build copies web/assets to dist with _routes.json/_headers; /favic
   const root = mkdtempSync(join(tmpdir(), 'llm-build-'));
   cpSync(fileURLToPath(new URL('../web/', import.meta.url)), join(root, 'web'), { recursive: true });
   build(root);
-  assert.deepEqual(readdirSync(join(root, 'dist/assets')).sort(), ['apple-touch-icon.png', 'favicon-32.png', 'favicon.svg']);
+  assert.deepEqual(readdirSync(join(root, 'dist/assets')).sort(), ['apple-touch-icon.png', 'favicon-32.png', 'favicon.svg', 'og.png']);
   // Static /assets/* never reach the Function (no session, no per-request cost); everything else does.
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'dist/_routes.json'), 'utf8')), { version: 1, include: ['/*'], exclude: ['/assets/*'] });
   assert.match(readFileSync(join(root, 'dist/_headers'), 'utf8'), /^\/assets\/\*\n {2}Cache-Control: public, max-age=\d{6,}\n {2}X-Content-Type-Options: nosniff\n$/);
@@ -128,4 +128,20 @@ test('common security headers on every Function response (Caddy used to add them
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
   }
+});
+
+test('login page link preview: og tags with absolute APP_ORIGIN URLs, og image exists', async (t) => {
+  const { mkdtempSync, copyFileSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'llm-og-'));
+  for (const f of ['login.html', 'pending.html']) copyFileSync(fileURLToPath(new URL(`../web/${f}`, import.meta.url)), join(dir, f));
+  const app = await startApp({ webDir: dir });
+  t.after(app.close);
+  const html = await (await app.get('/login')).text();
+  assert.doesNotMatch(html, /\{\{origin\}\}/);
+  assert.match(html, /<title>룰루랄라 뉴슐랭 가이드<\/title>/);
+  assert.ok(html.includes(`<meta property="og:image" content="${app.env.appOrigin}/assets/og.png" />`));
+  assert.ok(html.includes(`<meta property="og:url" content="${app.env.appOrigin}/" />`));
+  assert.ok(existsSync(fileURLToPath(new URL('../web/assets/og.png', import.meta.url))));
 });
