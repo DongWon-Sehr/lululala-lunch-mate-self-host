@@ -181,6 +181,10 @@
   .list-leave-active {
     transition: all 0.3s ease;
   }
+  /* 사라지는 줄(오른쪽으로 밀림)이 연달아 누른 클릭을 받아 상세 모달을 열지 않게 */
+  .list-leave-active {
+    pointer-events: none;
+  }
   .list-enter-from,
   .list-leave-to {
     opacity: 0;

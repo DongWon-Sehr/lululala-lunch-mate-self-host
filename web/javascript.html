@@ -83,6 +83,16 @@
     }
     return { deg, vel };
   };
+  // 후보 검색어(앞 # 무시, 공백 무시)가 들어간 태그와 그 태그(또는 같은 이름 카테고리) 식당 수. 많은 순, 최대 5개.
+  const wheelTagMatches = (restaurants, search) => {
+    const term = search.replace(/[\s#]/g, "").toLowerCase();
+    if (!term) return [];
+    const tags = new Set(restaurants.flatMap((r) => r.tags || []).filter((t) => t.replace(/\s/g, "").toLowerCase().includes(term)));
+    return [...tags]
+      .map((tag) => ({ tag, count: restaurants.filter((r) => r.category === tag || (r.tags || []).includes(tag)).length }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+      .slice(0, 5);
+  };
   // #/wheel
 
   // #admin-sort: 관리자 전체 사용자 표의 열 정렬 (pure; test/admin-sort.test.js loads this block).
@@ -1004,14 +1014,17 @@
       const activeFilterCount = computed(() =>
         [filters.value.categories.length, filters.value.tags.length, filters.value.minRate > 0, filters.value.maxPrice > 0,
          showLikeFilter.value, showMyReviewsFilter.value, showPendingReviewsFilter.value].filter(Boolean).length);
+      // 검색어·필터가 바뀌면 1쪽으로. 안 그러면 뒤쪽 쪽에서 검색할 때 결과가 1쪽에 있어 빈 목록으로 보인다
+      watch([searchQuery, filters, showLikeFilter, showMyReviewsFilter, showPendingReviewsFilter], () => (currentPage.value = 1), { deep: true });
       const paginatedRestaurants = computed(() => {
         const start = (currentPage.value - 1) * pageSize.value;
         const end = start + pageSize.value;
         return filteredRestaurants.value.slice(start, end);
       });
+      const wheelTagCandidates = computed(() => wheelTagMatches(restaurants.value, wheelSearch.value));
       const filteredWheelCandidates = computed(() => {
-        if (!wheelSearch.value) return [];
-        const term = wheelSearch.value.replace(/\s/g, "").toLowerCase();
+        const term = wheelSearch.value.replace(/[\s#]/g, "").toLowerCase();
+        if (!term) return [];
         return restaurants.value.filter((r) =>
           r.name.replace(/\s/g, "").toLowerCase().includes(term)
         );
@@ -2276,7 +2289,6 @@
         const idx = filters.value[type].indexOf(value);
         if (idx === -1) filters.value[type].push(value);
         else filters.value[type].splice(idx, 1);
-        currentPage.value = 1;
       };
 
       const getFormattedMenuString = (menus) => {
@@ -2317,25 +2329,18 @@
         pageSizeDropdownOpen.value = !pageSizeDropdownOpen.value;
       };
 
+      // 카테고리 이름 또는 태그(#배달·#밖밥 등)가 같은 식당을 후보에 넣는다
       const addCategoryToWheel = (val) => {
-        let toAdd = [];
-        if (val === "밖밥파") {
-          toAdd = restaurants.value.filter((rest) => {
-            const isDelivery =
-              (rest.category && rest.category === "배달") ||
-              (rest.tags && rest.tags.some((t) => t.includes("배달")));
-            return !isDelivery;
-          });
-        } else {
-          toAdd = restaurants.value.filter(
-            (r) => r.category === val || (r.tags && r.tags.includes(val))
-          );
-        }
-        toAdd.forEach((t) => addToWheel(t));
+        restaurants.value
+          .filter((r) => r.category === val || (r.tags && r.tags.includes(val)))
+          .forEach((t) => addToWheel(t));
+        wheelSearch.value = "";
       };
       const addAllToWheel = () =>
         restaurants.value.forEach((t) => addToWheel(t));
+      // 도는 동안 후보를 바꾸지 않는다(다 비우면 당첨 없이 결과 상태만 열려 [돌리기!] 가 사라졌다)
       const addToWheel = (item) => {
+        if (isSpinning.value) return;
         if (!wheelItems.value.find((w) => w.id === item.id)) {
           wheelItems.value.push(item);
           wheelSearch.value = "";
@@ -2343,10 +2348,12 @@
         }
       };
       const removeFromWheel = (index) => {
+        if (isSpinning.value) return;
         wheelItems.value.splice(index, 1);
         drawWheel();
       };
       const clearWheel = () => {
+        if (isSpinning.value) return;
         wheelItems.value = [];
         drawWheel();
       };
@@ -3223,6 +3230,7 @@
         addAllToWheel,
         clearWheel,
         filteredWheelCandidates,
+        wheelTagCandidates,
         resetWheel,
         isWheelListExpanded,
         tooltipVisible,
