@@ -825,6 +825,17 @@
         });
       });
 
+      const appOpenParts = computed(() => {
+        const a = trafficStats.value?.appOpens;
+        if (!a) return [];
+        const total = a.member + a.viewer || 1;
+        const member = Math.round((a.member / total) * 1000) / 10;
+        return [
+          { name: "로그인", color: TRAFFIC_COLORS.views, count: a.member, pct: member, offset: 0 },
+          { name: "둘러보기", color: TRAFFIC_COLORS.visits, count: a.viewer, pct: Math.round((100 - member) * 10) / 10, offset: member },
+        ].filter((p) => p.count);
+      });
+
       // 국가별 회전 지구본: d3(지도 투영)·topojson·world-atlas 를 CDN 에서 이 탭을 열 때만 받는다.
       // 하나라도 실패(8초 제한)하면 globeState "failed" → 지구본 자리를 빼고 국가 목록만 보인다.
       const GLOBE_LIBS = [
@@ -3674,6 +3685,7 @@
         loadTrafficStats,
         trafficMax,
         TRAFFIC_COLORS,
+        appOpenParts,
         trafficCountries,
         trafficDevices,
         globeState,
