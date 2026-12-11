@@ -112,6 +112,7 @@ npx wrangler d1 export lululala-lunchmate --remote --output data/backups/manual-
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. `npm run build` 가 읽어 화면 헤더에 `v<version>` 으로 넣으므로, 값을 올리고 배포하면 화면에 반영된다.
 
+- v3.7.1: 방문 통계 — Cloudflare Web Analytics 비컨(쿠키 없음, 메뉴·식당 상세 주소별 조회는 Cloudflare 대시보드 Web Analytics), 개인정보 처리방침에 방문 통계 항목.
 - v3.7.0: 메뉴·상세 주소 — 메인 `/` 는 식당 리스트 `/restaurants` 로 보내고, 식당 상세 모달을 열면 주소가 `/restaurants/<id>`(뒤로 가기로 닫힘, 그 주소로 바로 들어오면 모달이 열림). 메뉴·식당별 방문을 주소로 볼 수 있게.
 - v3.6.2: 둘러보기 안내 문구 정리(로그인 화면 메뉴 안내 삭제, 프로필 팝업은 로그인하면 할 수 있는 것만), 로그인 화면 소개 문구를 두 문단으로, 미리보기 설명에서 "로그인 없이 둘러보기도 OK 👀" 삭제(카톡에서 잘려 보임).
 - v3.6.1: 누구랑 먹지? 모바일에서 결과 이미지를 복사해도 PC 처럼 가로(3열)로, 편성 기준 버튼 "조 개수 기준".

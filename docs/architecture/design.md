@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.35  
-**최근작성일:** 2026.12.11 14:16:17  
+**버전:** Draft 0.36  
+**최근작성일:** 2026.12.11 14:28:38  
 **관련 문서:** [design-v3-cloudflare.md](./design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -327,6 +327,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 21. 기타 화면 조정(v3.1.0): 관리자 설정 본문 폭 `max-w-5xl` → `max-w-7xl`(좌우 여백 `px-4`), 기본 제외 인원 설명 "'누구랑 먹지?' 메뉴에서 조 편성 시 …", 누구랑 먹지? "참여 인원 선택" 줄은 md 미만에서 안내 문구가 제목 위로(`flex-col-reverse`, md 이상은 한 줄 오른쪽), 식당 수정 화면 메뉴명 입력 `min-w-0`(모바일 가로 넘침 수정).
 22. 명예의 전당 식당 상세(v3.5.0, `ViewHallOfFame.html`): 맛집 랭킹·논란의 맛집·요즘 핫플 줄을 누르면 식당 상세를 읽기 전용 모달(`openReadOnlyModal`: 리뷰 작성·찜·수정 없음)로 연다. 로그인 사용자·둘러보기 모두 같다. 추억의 맛집은 사라진(비활성) 식당이라 식당 목록에 없어 누를 수 없다.
 23. 누구랑 먹지? 결과 이미지(v3.6.1): 화면 폭이 `CAPTURE_WIDTH`(1024, 화면이 3열이 되는 lg) 보다 좁으면 결과·헤더를 복제해 화면 밖 1024px 상자에 놓고(결과 격자 `data-capture-grid` 는 3열 고정, 헤더는 모바일 배치라 로고만 남김) 그 복제본을 snapdom 으로 찍는다. 모바일에서도 PC 처럼 가로로 나오고 화면은 바뀌지 않는다. 편성 기준 버튼 "개수 기준" → "조 개수 기준".
+24. 방문 통계(v3.7.1): `web/index.html`·`web/login.html` 의 `</body>` 앞에 Cloudflare Web Analytics 비컨(`static.cloudflareinsights.com/beacon.min.js`, `data-cf-beacon` 토큰은 공개 값이라 코드에 둠). 쿠키 없음. SPA 의 `pushState`(메뉴 주소·식당 상세 `/restaurants/<id>`)도 페이지 조회로 세므로 메뉴·식당별 방문은 Cloudflare 대시보드 Web Analytics 에서 본다(Pages 요청 통계는 서버에 온 요청만 셈). CSP 는 `frame-ancestors` 만이라 스크립트 허용 변경 없음. 개인정보 처리방침 5항에 "방문 통계" 추가.
 
 ### 5.1 UI 규칙
 
