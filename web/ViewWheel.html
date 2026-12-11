@@ -245,11 +245,14 @@
             class="bg-white p-2 rounded shadow-sm mb-2 flex justify-between items-center text-sm group hover:bg-orange-50 transition cursor-pointer"
           >
             <span class="truncate">{{ item.name }}</span>
+            <!-- 여러 개를 연달아 지울 때 줄을 눌러 상세가 뜨지 않게, 오른쪽 끝을 줄 높이만큼 넓게 -->
             <button
+              type="button"
               @click.stop="removeFromWheel(index)"
-              class="text-gray-300 hover:text-red-500"
+              :aria-label="`${item.name} 후보에서 빼기`"
+              class="-my-2 -mr-2 ml-2 px-4 self-stretch flex items-center shrink-0 rounded-r text-gray-300 hover:text-red-500 hover:bg-red-50"
             >
-              <i class="ph ph-x"></i>
+              <i class="ph ph-x" aria-hidden="true"></i>
             </button>
           </div>
         </transition-group>
