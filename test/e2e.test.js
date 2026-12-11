@@ -141,7 +141,7 @@ test('login page link preview: og tags with absolute APP_ORIGIN URLs, og image e
   const html = await (await app.get('/login')).text();
   assert.doesNotMatch(html, /\{\{origin\}\}/);
   assert.match(html, /<title>룰루랄라 뉴슐랭 가이드<\/title>/);
-  assert.ok(html.includes(`<meta property="og:image" content="${app.env.appOrigin}/assets/og.png" />`));
+  assert.match(html, new RegExp(`<meta property="og:image" content="${app.env.appOrigin}/assets/og\\.png\\?v=\\d+\\.\\d+\\.\\d+" />`));
   assert.ok(html.includes(`<meta property="og:url" content="${app.env.appOrigin}/" />`));
   assert.ok(existsSync(fileURLToPath(new URL('../web/assets/og.png', import.meta.url))));
 });
