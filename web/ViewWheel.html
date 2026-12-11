@@ -138,6 +138,8 @@
       v-show="isWheelListExpanded || windowWidth >= 768"
       class="flex flex-col flex-1 transition-all duration-300"
     >
+      <!-- 도는 동안 후보를 바꾸면 당첨이 비거나 어긋나므로(목록을 다 비우면 [돌리기!] 가 사라졌다) 추가·검색을 막는다 -->
+      <fieldset :disabled="isSpinning" class="min-w-0 transition-opacity" :class="{ 'opacity-50': isSpinning }">
       <div class="mb-4">
         <p class="text-xs text-gray-500 mb-1">빠른 추가</p>
         <div class="flex flex-wrap gap-2 mb-2">
@@ -236,6 +238,7 @@
           </div>
         </div>
       </div>
+      </fieldset>
 
       <div class="text-right text-xs text-gray-500 mb-2 mt-1">
         총 <strong class="text-orange-600">{{ wheelItems.length }}</strong>개의
@@ -263,8 +266,9 @@
             <button
               type="button"
               @click.stop="removeFromWheel(index)"
+              :disabled="isSpinning"
               :aria-label="`${item.name} 후보에서 빼기`"
-              class="-my-2 -mr-2 ml-2 px-4 self-stretch flex items-center shrink-0 rounded-r text-gray-300 hover:text-red-500 hover:bg-red-50"
+              class="-my-2 -mr-2 ml-2 px-4 self-stretch flex items-center shrink-0 rounded-r text-gray-300 hover:text-red-500 hover:bg-red-50 disabled:opacity-30 disabled:pointer-events-none"
             >
               <i class="ph ph-x" aria-hidden="true"></i>
             </button>

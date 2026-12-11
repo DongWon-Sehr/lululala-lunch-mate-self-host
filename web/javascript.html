@@ -2338,7 +2338,9 @@
       };
       const addAllToWheel = () =>
         restaurants.value.forEach((t) => addToWheel(t));
+      // 도는 동안 후보를 바꾸지 않는다(다 비우면 당첨 없이 결과 상태만 열려 [돌리기!] 가 사라졌다)
       const addToWheel = (item) => {
+        if (isSpinning.value) return;
         if (!wheelItems.value.find((w) => w.id === item.id)) {
           wheelItems.value.push(item);
           wheelSearch.value = "";
@@ -2346,10 +2348,12 @@
         }
       };
       const removeFromWheel = (index) => {
+        if (isSpinning.value) return;
         wheelItems.value.splice(index, 1);
         drawWheel();
       };
       const clearWheel = () => {
+        if (isSpinning.value) return;
         wheelItems.value = [];
         drawWheel();
       };
