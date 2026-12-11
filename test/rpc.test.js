@@ -324,7 +324,8 @@ test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, li
   assert.equal((await page('/')).status, 200);
   assert.equal((await page('/wheel')).status, 200);
   assert.equal((await page('/hall-of-fame')).status, 200);
-  for (const p of ['/lunch-mate', '/mypage', '/admin']) {
+  assert.equal((await page('/lunch-mate')).status, 200); // 직접 입력한 이름만(명단 RPC 는 위에서 거부)
+  for (const p of ['/mypage', '/admin']) {
     const r = await page(p);
     assert.deepEqual([r.status, r.headers.get('location')], [302, '/'], p);
   }

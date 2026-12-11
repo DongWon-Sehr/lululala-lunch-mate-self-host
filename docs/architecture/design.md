@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.31  
-**최근작성일:** 2026.12.11 12:48:59  
+**버전:** Draft 0.33  
+**최근작성일:** 2026.12.11 13:00:51  
 **관련 문서:** [design-v3-cloudflare.md](./design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -204,7 +204,7 @@ wangbijib 와 같은 이름을 쓰되 필요한 단계만 둔다.
 - `SUPER_ADMIN`: `SUPER_ADMIN_EMAILS`(쉼표 구분)는 부여만 한다. 기동 시와 로그인 시 목록의 `PENDING`·`APPROVED` 사용자를 `APPROVED`·`SUPER_ADMIN` 으로 올린다(`REJECTED`·`DISABLED` 는 그대로). 목록에 없는 SUPER_ADMIN(앱에서 부여한 경우)은 건드리지 않는다. 앱에서는 SUPER_ADMIN 이 SUPER_ADMIN 을 부여·강등할 수 있다.
 - 게스트 종료일 `expires_on`(YYYY-MM-DD, KST): 그날 23:59:59 KST 까지 이용 가능. "오늘" 은 프로세스 TZ 와 무관하게 UTC+9 로 계산한다(`todayKst`). 지난 GUEST 는 세션 조회·로그인에서 승인되지 않은 것으로 취급하고(`/pending?reason=expired`), 로그인·세션 연장 때의 정리(8.3)가 `DISABLED` 로 바꾸며 세션을 폐기한다. NULL 은 만료 없음(시드 게스트).
 
-- 로그인 없이 둘러보기(v3.3.0): `GET /auth/viewer` → `llm_viewer=1`(HttpOnly·Lax, 30일) → 302 `/`. `currentUser` 는 세션 사용자가 없고 이 쿠키가 있으면 `VIEWER`(`{ id: null, email: '', role: 'VIEWER', viewer: true }`, `src/auth/routes.js`)를 돌려준다. RPC 는 `viewerAllowed`(`src/services/index.js`) 밖이면 200 + success:false, 화면은 `/`·`/wheel`·`/hall-of-fame`(v3.4.0) 만(나머지 메뉴 주소는 302 `/`), `/avatar/*` 는 401. `apiGetRestaurants` 는 둘러보기에 `created_by` 를 null 로. `apiGetHallOfFame` 은 둘러보기에 사람을 가린다(`maskHallOfFameUsers`: `email` → `anon-N`, `name` → 요청마다 섞은 "형용사 동물" 별명(16×24 조합, 서로 다름), `avatar` 동물 이모지, 부서·사진·게스트/탈퇴 없음, 숫자·순위 그대로). 화면은 사진 대신 `user.avatar` 를 보이고, 머리에 "둘러보기에서는 이름과 사진을 가리고 랜덤 별명으로 보여드려요". 로그인 성공·로그아웃은 이 쿠키를 지운다. 화면: `apiGetCurrentUser.role === 'VIEWER'` 면 `isViewer` — 헤더에 "읽기 전용" 배지·눈 아이콘, 누구랑 먹지? 탭 흐리게·`disabled`(명예의 전당은 v3.4.0 부터 열림), 프로필 팝업은 등급·리뷰/찜 수·마이페이지 없이 "둘러보는 중" 안내와 [로그인하기](로그아웃 폼 → `/login`), 식당 상세는 기존 읽기 전용 모달(`openReadOnlyModal`: 리뷰 작성·찜·수정·위치 수정 없음), 식당 추가 버튼은 기존대로 이메일이 없으면 숨김, 찜 누르면 "로그인이 필요합니다.". 로그인 화면에 공개 서비스 소개 문구와 [로그인 없이 둘러보기 👀]. 링크 미리보기(v3.3.1): 링크는 `/login` 으로 넘어가므로 `login.html` 에 `<title>룰루랄라 뉴슐랭 가이드</title>`·description·Open Graph(`og:title`·`og:description`·`og:url`·`og:image` 1200×630 `web/assets/og.png`, 아이콘·앱 이름·소개 문구만 — v3.4.0 에서 방사형 원판 무늬 제거)·`twitter:card`. 카톡은 이미지가 절대 주소여야 해서 `{{origin}}` 을 서버가 `APP_ORIGIN` 으로 채운다(`handleAuth` `/login`). 카톡은 이미지를 주소로 캐시하므로 이미지 주소에 `?v=<앱 버전>` 을 붙인다(빌드가 `login.html` 의 `APP_VERSION` 을 채움, v3.4.1). 카톡·슬랙은 미리보기를 캐시하므로 바꾼 뒤에는 카카오 공유 디버거로 초기화한다(README).
+- 로그인 없이 둘러보기(v3.3.0): `GET /auth/viewer` → `llm_viewer=1`(HttpOnly·Lax, 30일) → 302 `/`. `currentUser` 는 세션 사용자가 없고 이 쿠키가 있으면 `VIEWER`(`{ id: null, email: '', role: 'VIEWER', viewer: true }`, `src/auth/routes.js`)를 돌려준다. RPC 는 `viewerAllowed`(`src/services/index.js`) 밖이면 200 + success:false, 화면은 `/`·`/wheel`·`/lunch-mate`(v3.6.0)·`/hall-of-fame`(v3.4.0) 만(나머지 메뉴 주소는 302 `/`), `/avatar/*` 는 401. `apiGetRestaurants` 는 둘러보기에 `created_by` 를 null 로. `apiGetHallOfFame` 은 둘러보기에 사람을 가린다(`maskHallOfFameUsers`: `email` → `anon-N`, `name` → 요청마다 섞은 "형용사 동물" 별명(16×24 조합, 서로 다름), `avatar` 동물 이모지, 부서·사진·게스트/탈퇴 없음, 숫자·순위 그대로). 화면은 사진 대신 `user.avatar` 를 보이고, 머리에 "둘러보기에서는 이름과 사진을 가리고 랜덤 별명으로 보여드려요". 로그인 성공·로그아웃은 이 쿠키를 지운다. 화면: `apiGetCurrentUser.role === 'VIEWER'` 면 `isViewer` — 헤더에 "읽기 전용" 배지·눈 아이콘, 누구랑 먹지? 는 v3.6.0 부터 열림(`apiGetAllUsers`·`apiGetExcludedEmails` 는 여전히 거부라 명단이 비고, `usersByDepartment` 가 빈 "참가자" 묶음 하나(`VIEWER_GROUP`)를 만들어 직접 입력만, 섞기 옵션·전체 선택·명단 칩 숨김 → 기본 랜덤. 전에는 탭 흐리게·`disabled`. 명예의 전당은 v3.4.0 부터 열림). "현재 참여 인원" 은 직접 추가한 사람도 센다(전에는 분모만), 프로필 팝업은 등급·리뷰/찜 수·마이페이지 없이 "둘러보는 중" 안내와 [로그인하기](로그아웃 폼 → `/login`), 식당 상세는 기존 읽기 전용 모달(`openReadOnlyModal`: 리뷰 작성·찜·수정·위치 수정 없음), 식당 추가 버튼은 기존대로 이메일이 없으면 숨김, 찜 누르면 "로그인이 필요합니다.". 로그인 화면에 공개 서비스 소개 문구와 [로그인 없이 둘러보기 👀]. 링크 미리보기(v3.3.1): 링크는 `/login` 으로 넘어가므로 `login.html` 에 `<title>룰루랄라 뉴슐랭 가이드</title>`·description·Open Graph(`og:title`·`og:description`·`og:url`·`og:image` 1200×630 `web/assets/og.png`, 아이콘·앱 이름·소개 문구만 — v3.4.0 에서 방사형 원판 무늬 제거)·`twitter:card`. 카톡은 이미지가 절대 주소여야 해서 `{{origin}}` 을 서버가 `APP_ORIGIN` 으로 채운다(`handleAuth` `/login`). 카톡은 이미지를 주소로 캐시하므로 이미지 주소에 `?v=<앱 버전>` 을 붙인다(빌드가 `login.html` 의 `APP_VERSION` 을 채움, v3.4.1). 카톡·슬랙은 미리보기를 캐시하므로 바꾼 뒤에는 카카오 공유 디버거로 초기화한다(README).
 
 ### 4.3 로그인 흐름
 
@@ -326,6 +326,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 20. 헤더 메뉴 탭(v3.1.0, `web/LayoutHeader.html` `#gnbTabs`): md 미만은 한 줄 고정(탭 `shrink-0`·`whitespace-nowrap`, 간격 `space-x-1`)에 넘치면 가로 스크롤(`overflow-x-auto`, 스크롤바는 `stylesheet.html` `.no-scrollbar` 로 숨김, 터치 스와이프). 정렬은 `justify-content: safe center` — 들어가면 가운데, 넘치면 왼쪽부터(첫 탭이 잘리지 않음). 활성 탭은 `aria-current="page"` 이고 진입·탭 전환 때 `scrollIntoView({inline:'nearest'})` 로 보이게 한다. 오른쪽 페이드는 없음(끝 탭 글자가 잘려 보이는 것으로 충분). md 이상은 전과 같음
 21. 기타 화면 조정(v3.1.0): 관리자 설정 본문 폭 `max-w-5xl` → `max-w-7xl`(좌우 여백 `px-4`), 기본 제외 인원 설명 "'누구랑 먹지?' 메뉴에서 조 편성 시 …", 누구랑 먹지? "참여 인원 선택" 줄은 md 미만에서 안내 문구가 제목 위로(`flex-col-reverse`, md 이상은 한 줄 오른쪽), 식당 수정 화면 메뉴명 입력 `min-w-0`(모바일 가로 넘침 수정).
 22. 명예의 전당 식당 상세(v3.5.0, `ViewHallOfFame.html`): 맛집 랭킹·논란의 맛집·요즘 핫플 줄을 누르면 식당 상세를 읽기 전용 모달(`openReadOnlyModal`: 리뷰 작성·찜·수정 없음)로 연다. 로그인 사용자·둘러보기 모두 같다. 추억의 맛집은 사라진(비활성) 식당이라 식당 목록에 없어 누를 수 없다.
+23. 누구랑 먹지? 결과 이미지(v3.6.1): 화면 폭이 `CAPTURE_WIDTH`(1024, 화면이 3열이 되는 lg) 보다 좁으면 결과·헤더를 복제해 화면 밖 1024px 상자에 놓고(결과 격자 `data-capture-grid` 는 3열 고정, 헤더는 모바일 배치라 로고만 남김) 그 복제본을 snapdom 으로 찍는다. 모바일에서도 PC 처럼 가로로 나오고 화면은 바뀌지 않는다. 편성 기준 버튼 "개수 기준" → "조 개수 기준".
 
 ### 5.1 UI 규칙
 

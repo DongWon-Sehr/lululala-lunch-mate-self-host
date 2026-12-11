@@ -1092,6 +1092,8 @@
           groups[deptName].users.push(u);
         });
 
+        // Viewers get no staff list: one group for names they type in.
+        if (isViewer.value) groups[VIEWER_GROUP] = { users: [], custom: [] };
         Object.keys(customUsersMap.value).forEach(dept => {
            if (!groups[dept]) groups[dept] = { users: [], custom: [] };
            groups[dept].custom = customUsersMap.value[dept];
@@ -1154,7 +1156,8 @@
       const canEditRestaurant = computed(() => !!currentUser.value.email);
       // 로그인 없이 둘러보기(읽기 전용): 식당 리스트·오늘 뭐먹지? 만, 쓰기는 서버도 막는다(src/services/index.js viewerAllowed)
       const isViewer = computed(() => !!currentUser.value.isViewer);
-      const VIEWER_TABS = ["list", "wheel", "halloffame"];
+      const VIEWER_TABS = ["list", "wheel", "lunchmate", "halloffame"];
+      const VIEWER_GROUP = "참가자";
 
       const userReviewCount = computed(() => {
         if (!currentUser.value.email || allReviews.value.length === 0) return 0;
@@ -2978,6 +2981,7 @@
         nextTick(() => precomputeTeamResultBlob());
       };
 
+      const CAPTURE_WIDTH = 1024; // lg: where the page itself shows 3 team columns
       const buildTeamResultBlob = async () => {
         const target = document.getElementById("lunchMateResult");
         if (!target) return null;
@@ -3021,8 +3025,29 @@
             })
           );
 
+          // Narrow screens stack the teams in one long column: capture copies laid out
+          // like the PC page (CAPTURE_WIDTH wide, 3 columns) in an off-screen box instead
+          const snapEls = [...captureEls];
+          if (window.innerWidth < CAPTURE_WIDTH) {
+            const box = document.createElement("div");
+            box.style.cssText = `position:fixed;left:-${CAPTURE_WIDTH * 2}px;top:0;width:${CAPTURE_WIDTH}px`;
+            captureEls.forEach((el, i) => {
+              const copy = el.cloneNode(true);
+              copy.removeAttribute("id");
+              copy.style.position = "static";
+              if (el !== headerEl) copy.style.padding = "0 16px";
+              // The header stays in its mobile layout at this width: keep only the logo
+              else [...(copy.querySelector(".flex")?.children || [])].slice(1).forEach((c) => c.remove());
+              copy.querySelectorAll("[data-capture-grid]").forEach((g) => (g.style.gridTemplateColumns = "repeat(3, minmax(0, 1fr))"));
+              box.appendChild(copy);
+              snapEls[i] = copy;
+            });
+            document.body.appendChild(box);
+            capturePhotoRestores.push(() => box.remove());
+          }
+
           const canvases = await Promise.all(
-            captureEls.map(async (el) => {
+            snapEls.map(async (el) => {
               const snap = await snapdom(el, {
                 backgroundColor: "#f9fafb",
                 scale: 2,

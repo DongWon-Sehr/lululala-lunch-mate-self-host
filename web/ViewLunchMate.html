@@ -33,7 +33,7 @@
             </button>
             <button @click="lunchMateConfig.mode = 'count'"
               :class="['flex-1 py-2 text-xs font-bold rounded-lg transition-all', lunchMateConfig.mode === 'count' ? 'bg-white text-orange-600 shadow-sm' : 'text-gray-500']">
-              개수 기준
+              조 개수 기준
             </button>
           </div>
           <div class="flex items-center gap-3">
@@ -43,8 +43,8 @@
           </div>
         </div>
 
-        <!-- Shuffle options -->
-        <div class="space-y-3">
+        <!-- Shuffle options (viewers: random only — dev mix needs the org flags of the staff list) -->
+        <div v-if="!isViewer" class="space-y-3">
           <label class="text-sm font-bold text-gray-700 flex items-center gap-1">
             <i class="ph ph-sliders"></i> 섞기 옵션
           </label>
@@ -64,7 +64,7 @@
         
         <div class="bg-gray-50 p-3 rounded-xl border border-gray-100">
            <div class="text-xs text-gray-500 font-bold mb-1">현재 참여 인원</div>
-           <div class="text-2xl font-bold text-orange-600">{{ selectedUsers.length }} <span class="text-sm font-medium text-gray-400">/ {{ allUsers.length + Object.values(customUsersMap).reduce((acc, curr) => acc + curr.length, 0) }}</span></div>
+           <div class="text-2xl font-bold text-orange-600">{{ selectedUsers.length + Object.values(customUsersMap).flat().length }} <span class="text-sm font-medium text-gray-400">/ {{ allUsers.length + Object.values(customUsersMap).flat().length }}</span></div>
         </div>
       </div>
 
@@ -80,12 +80,12 @@
         <!-- Mobile: hint stacks above the title (column-reverse); md+: one row, hint on the right -->
         <label class="text-sm font-bold text-gray-700 flex flex-col-reverse items-start gap-3 md:flex-row md:items-center md:justify-between md:gap-0">
           <span class="flex items-center gap-1"><i class="ph ph-user-check"></i> 참여 인원 선택
-            <button @click="toggleAllUsers" class="flex items-center text-lg leading-none ml-1 transition-colors"
+            <button v-if="!isViewer" @click="toggleAllUsers" class="flex items-center text-lg leading-none ml-1 transition-colors"
               :title="allSelectState === 'all' ? '전체 해제' : '전체 선택'">
               <i :class="checkStateIcon(allSelectState)"></i>
             </button>
           </span>
-          <span class="text-xs text-gray-400 font-normal">부서별로 인원을 선택하거나 직접 추가할 수 있습니다.</span>
+          <span class="text-xs text-gray-400 font-normal">{{ isViewer ? '이름을 입력하고 Enter 로 참가자를 추가하세요.' : '부서별로 인원을 선택하거나 직접 추가할 수 있습니다.' }}</span>
         </label>
         
         <div class="flex-1 overflow-y-auto pr-2 space-y-4 custom-scrollbar border rounded-xl p-4 bg-gray-50">
@@ -106,7 +106,7 @@
             
             <div class="p-3">
               <!-- Directory user list -->
-              <div class="flex flex-wrap gap-2 mb-3">
+              <div v-if="!isViewer" class="flex flex-wrap gap-2 mb-3">
                 <button v-for="user in group.users" :key="user.email"
                   @click="toggleUserSelection(user)"
                   :class="['px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-2', 
@@ -123,7 +123,7 @@
               </div>
 
               <!-- Custom user list -->
-              <div v-if="group.custom.length > 0" class="flex flex-wrap gap-2 mb-3 pt-3 border-t border-dashed border-gray-100">
+              <div v-if="group.custom.length > 0" :class="['flex flex-wrap gap-2 mb-3', isViewer ? '' : 'pt-3 border-t border-dashed border-gray-100']">
                  <div v-for="(name, idx) in group.custom" :key="idx" class="bg-purple-50 text-purple-700 border border-purple-100 px-2 py-1 rounded-lg text-xs flex items-center gap-1 shadow-sm">
                    <i class="ph-bold ph-user-plus text-[10px]"></i> {{ name }}
                    <button @click="removeCustomUser(deptName, idx)" class="hover:text-purple-900 ml-1"><i class="ph-bold ph-x"></i></button>
@@ -176,7 +176,7 @@
       </button>
     </div>
     
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div data-capture-grid class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
       <div v-for="(team, idx) in displayTeams" :key="idx" 
         class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-md transition-shadow">
         <div class="bg-gradient-to-r from-orange-50 to-white px-4 py-3 border-b border-orange-100 flex justify-between items-center">
