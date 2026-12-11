@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.32  
-**최근작성일:** 2026.12.11 12:56:14  
+**버전:** Draft 0.33  
+**최근작성일:** 2026.12.11 13:00:51  
 **관련 문서:** [design-v3-cloudflare.md](./design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -326,6 +326,7 @@ POST /auth/logout (Origin 검사) → 세션 revoked_at 기록, 쿠키 삭제 �
 20. 헤더 메뉴 탭(v3.1.0, `web/LayoutHeader.html` `#gnbTabs`): md 미만은 한 줄 고정(탭 `shrink-0`·`whitespace-nowrap`, 간격 `space-x-1`)에 넘치면 가로 스크롤(`overflow-x-auto`, 스크롤바는 `stylesheet.html` `.no-scrollbar` 로 숨김, 터치 스와이프). 정렬은 `justify-content: safe center` — 들어가면 가운데, 넘치면 왼쪽부터(첫 탭이 잘리지 않음). 활성 탭은 `aria-current="page"` 이고 진입·탭 전환 때 `scrollIntoView({inline:'nearest'})` 로 보이게 한다. 오른쪽 페이드는 없음(끝 탭 글자가 잘려 보이는 것으로 충분). md 이상은 전과 같음
 21. 기타 화면 조정(v3.1.0): 관리자 설정 본문 폭 `max-w-5xl` → `max-w-7xl`(좌우 여백 `px-4`), 기본 제외 인원 설명 "'누구랑 먹지?' 메뉴에서 조 편성 시 …", 누구랑 먹지? "참여 인원 선택" 줄은 md 미만에서 안내 문구가 제목 위로(`flex-col-reverse`, md 이상은 한 줄 오른쪽), 식당 수정 화면 메뉴명 입력 `min-w-0`(모바일 가로 넘침 수정).
 22. 명예의 전당 식당 상세(v3.5.0, `ViewHallOfFame.html`): 맛집 랭킹·논란의 맛집·요즘 핫플 줄을 누르면 식당 상세를 읽기 전용 모달(`openReadOnlyModal`: 리뷰 작성·찜·수정 없음)로 연다. 로그인 사용자·둘러보기 모두 같다. 추억의 맛집은 사라진(비활성) 식당이라 식당 목록에 없어 누를 수 없다.
+23. 누구랑 먹지? 결과 이미지(v3.6.1): 화면 폭이 `CAPTURE_WIDTH`(1024, 화면이 3열이 되는 lg) 보다 좁으면 결과·헤더를 복제해 화면 밖 1024px 상자에 놓고(결과 격자 `data-capture-grid` 는 3열 고정, 헤더는 모바일 배치라 로고만 남김) 그 복제본을 snapdom 으로 찍는다. 모바일에서도 PC 처럼 가로로 나오고 화면은 바뀌지 않는다. 편성 기준 버튼 "개수 기준" → "조 개수 기준".
 
 ### 5.1 UI 규칙
 

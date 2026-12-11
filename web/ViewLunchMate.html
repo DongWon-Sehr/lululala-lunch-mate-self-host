@@ -33,7 +33,7 @@
             </button>
             <button @click="lunchMateConfig.mode = 'count'"
               :class="['flex-1 py-2 text-xs font-bold rounded-lg transition-all', lunchMateConfig.mode === 'count' ? 'bg-white text-orange-600 shadow-sm' : 'text-gray-500']">
-              개수 기준
+              조 개수 기준
             </button>
           </div>
           <div class="flex items-center gap-3">
@@ -176,7 +176,7 @@
       </button>
     </div>
     
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div data-capture-grid class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
       <div v-for="(team, idx) in displayTeams" :key="idx" 
         class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-md transition-shadow">
         <div class="bg-gradient-to-r from-orange-50 to-white px-4 py-3 border-b border-orange-100 flex justify-between items-center">
