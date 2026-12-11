@@ -83,6 +83,16 @@
     }
     return { deg, vel };
   };
+  // 후보 검색어(앞 # 무시, 공백 무시)가 들어간 태그와 그 태그(또는 같은 이름 카테고리) 식당 수. 많은 순, 최대 5개.
+  const wheelTagMatches = (restaurants, search) => {
+    const term = search.replace(/[\s#]/g, "").toLowerCase();
+    if (!term) return [];
+    const tags = new Set(restaurants.flatMap((r) => r.tags || []).filter((t) => t.replace(/\s/g, "").toLowerCase().includes(term)));
+    return [...tags]
+      .map((tag) => ({ tag, count: restaurants.filter((r) => r.category === tag || (r.tags || []).includes(tag)).length }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+      .slice(0, 5);
+  };
   // #/wheel
 
   // #admin-sort: 관리자 전체 사용자 표의 열 정렬 (pure; test/admin-sort.test.js loads this block).
@@ -1011,9 +1021,10 @@
         const end = start + pageSize.value;
         return filteredRestaurants.value.slice(start, end);
       });
+      const wheelTagCandidates = computed(() => wheelTagMatches(restaurants.value, wheelSearch.value));
       const filteredWheelCandidates = computed(() => {
-        if (!wheelSearch.value) return [];
-        const term = wheelSearch.value.replace(/\s/g, "").toLowerCase();
+        const term = wheelSearch.value.replace(/[\s#]/g, "").toLowerCase();
+        if (!term) return [];
         return restaurants.value.filter((r) =>
           r.name.replace(/\s/g, "").toLowerCase().includes(term)
         );
@@ -2319,10 +2330,12 @@
       };
 
       // 카테고리 이름 또는 태그(#배달·#밖밥 등)가 같은 식당을 후보에 넣는다
-      const addCategoryToWheel = (val) =>
+      const addCategoryToWheel = (val) => {
         restaurants.value
           .filter((r) => r.category === val || (r.tags && r.tags.includes(val)))
           .forEach((t) => addToWheel(t));
+        wheelSearch.value = "";
+      };
       const addAllToWheel = () =>
         restaurants.value.forEach((t) => addToWheel(t));
       const addToWheel = (item) => {
@@ -3213,6 +3226,7 @@
         addAllToWheel,
         clearWheel,
         filteredWheelCandidates,
+        wheelTagCandidates,
         resetWheel,
         isWheelListExpanded,
         tooltipVisible,

@@ -204,13 +204,27 @@
         <input
           type="text"
           v-model="wheelSearch"
-          placeholder="매장 이름 검색..."
+          placeholder="매장 이름·태그 검색..."
+          aria-label="매장 이름·태그 검색"
           class="w-full border rounded px-3 py-2 text-sm focus:outline-none focus:border-orange-500"
         />
         <div
-          v-if="wheelSearch && filteredWheelCandidates.length > 0"
-          class="absolute w-full bg-white border rounded shadow-lg mt-1 max-h-40 overflow-y-auto z-20"
+          v-if="wheelTagCandidates.length > 0 || filteredWheelCandidates.length > 0"
+          class="absolute w-full bg-white border rounded shadow-lg mt-1 max-h-60 overflow-y-auto z-20"
         >
+          <template v-if="wheelTagCandidates.length > 0">
+            <div class="px-3 pt-2 pb-1 text-[11px] font-bold text-gray-400">태그</div>
+            <div
+              v-for="t in wheelTagCandidates"
+              :key="'tag-' + t.tag"
+              @click="addCategoryToWheel(t.tag)"
+              class="px-3 py-2 text-sm hover:bg-orange-50 cursor-pointer flex justify-between items-center"
+            >
+              <span class="font-medium text-orange-600">#{{ t.tag }}</span>
+              <span class="text-xs text-gray-400">{{ t.count }}곳 전체 추가</span>
+            </div>
+            <div v-if="filteredWheelCandidates.length > 0" class="px-3 pt-2 pb-1 text-[11px] font-bold text-gray-400 border-t">매장</div>
+          </template>
           <div
             v-for="item in filteredWheelCandidates"
             :key="item.id"

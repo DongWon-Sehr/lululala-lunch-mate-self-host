@@ -75,3 +75,20 @@ test('wheelPinStep: fast = held back with small chatter, slow = big swings, then
   for (const [a, b] of [[0.3, 1.5], [3, 4.5]]) assert.ok(Math.abs(stats(hi, a, b).mean - stats(run, a, b).mean) < 3);
   for (const [, d] of [...run, ...hi]) assert.ok(d <= 30 && d >= -12);
 });
+
+test('wheelTagMatches: tags containing the term (# and spaces ignored), counted with same-name category, most first, max 5', () => {
+  const { wheelTagMatches } = vm.runInNewContext(block + '; ({ wheelTagMatches })');
+  const rs = [
+    { category: '양식', tags: ['배달', '버거'] },
+    { category: '양식', tags: ['버거', '패스트푸드'] },
+    { category: '한식', tags: ['밖밥'] },
+    { category: '버거', tags: [] },
+    { category: '일식' },
+  ];
+  assert.deepEqual(JSON.parse(JSON.stringify(wheelTagMatches(rs, '# 버 거'))), [{ tag: '버거', count: 3 }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(wheelTagMatches(rs, '밥'))), [{ tag: '밖밥', count: 1 }]);
+  assert.equal(wheelTagMatches(rs, ' # ').length, 0);
+  assert.equal(wheelTagMatches(rs, '없음').length, 0);
+  const many = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map((t) => ({ tags: [t] }));
+  assert.equal(wheelTagMatches(many, 'a').length, 5);
+});
