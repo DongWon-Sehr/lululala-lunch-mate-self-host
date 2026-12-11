@@ -268,11 +268,11 @@ test('review author email goes out only to the author (admins included); edit/de
 test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, list/wheel pages only; login and logout clear it', async (t) => {
   const { app, s } = await setup(t);
   const id = addRestaurant(app.db, { name: '김밥집', created_by: 'member@example.com' });
-  const start = await app.get('/auth/viewer');
+  const start = await app.submit('/auth/viewer');
   assert.equal(start.status, 302);
   assert.equal(start.headers.get('location'), '/restaurants');
   const v = app.cookieOf(start, 'llm_viewer');
-  assert.equal(v, 'llm_viewer=1');
+  assert.match(v, /^llm_viewer=\d+\.[\w-]+$/); // 만료.서명
   const call = async (name, ...args) => (await app.rpc(name, args, v)).json();
 
   const me = await call('apiGetCurrentUser');
@@ -331,7 +331,10 @@ test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, li
     assert.deepEqual([r.status, r.headers.get('location')], [302, '/restaurants'], p);
   }
   assert.equal((await app.get('/avatar/abc.svg', v)).status, 401);
-  assert.equal((await app.get('/restaurants', 'llm_viewer=0')).headers.get('location'), '/login'); // 값이 1 이 아니면 둘러보기 아님
+  assert.equal((await app.get('/restaurants', 'llm_viewer=0')).headers.get('location'), '/login');
+  assert.equal((await app.get('/restaurants', 'llm_viewer=1')).headers.get('location'), '/login'); // 예전 서명 없는 값·손으로 만든 쿠키는 안 통함
+  const [exp, sig] = v.split('=')[1].split('.');
+  assert.equal((await app.get('/restaurants', `llm_viewer=${Number(exp) + 1}.${sig}`)).headers.get('location'), '/login'); // 만료를 늘린 위조
 
   const out = await app.fetch('/auth/logout', { method: 'POST', headers: { cookie: v, origin: app.env.appOrigin } });
   assert.equal(out.headers.get('location'), '/login');

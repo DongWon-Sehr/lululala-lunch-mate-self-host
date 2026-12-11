@@ -76,12 +76,15 @@ jobs:
           # 방문 통계(apiAdminGetTrafficStats): 배포 토큰에 Account Analytics Read 를 더해 같이 쓴다
           CF_ANALYTICS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ANALYTICS_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # 로그인 화면 봇 확인(Turnstile) 비밀 키. 비어 있으면 봇 확인이 꺼진다(사이트 키는 wrangler.toml)
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
         run: |
           file="$RUNNER_TEMP/pages-secrets.json"
           trap 'rm -f "$file"' EXIT
           jq -n '{APP_ORIGIN: env.APP_ORIGIN, APP_SECRET: env.APP_SECRET, SUPER_ADMIN_EMAILS: env.SUPER_ADMIN_EMAILS,
                   GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET,
-                  CLOUDFLARE_API_TOKEN: env.CF_ANALYTICS_TOKEN, CLOUDFLARE_ACCOUNT_ID: env.CF_ANALYTICS_ACCOUNT_ID}' > "$file"
+                  CLOUDFLARE_API_TOKEN: env.CF_ANALYTICS_TOKEN, CLOUDFLARE_ACCOUNT_ID: env.CF_ANALYTICS_ACCOUNT_ID,
+                  TURNSTILE_SECRET_KEY: env.TURNSTILE_SECRET_KEY}' > "$file"
           npx wrangler pages secret bulk "$file" --project-name "$CF_PAGES_PROJECT"
 
       - name: Deploy to Cloudflare Pages

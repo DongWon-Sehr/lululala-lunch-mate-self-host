@@ -1,13 +1,46 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { safeGooglePhoto } from '../avatar.js';
 import { parseCookies, serializeCookie } from './cookies.js';
 import { issueOAuthState, verifyOAuthState } from './oauth-state.js';
 import { applySuperAdmins, createSession, isExpiredGuest, loadUserBySessionToken, revokeSession } from './session.js';
 
 export const SESSION_COOKIE = 'llm_session';
-// 로그인 없이 둘러보기(읽기 전용). 비밀이 아니다: 주는 권한이 공개해도 되는 읽기뿐이라 서명하지 않는다.
+// 로그인 없이 둘러보기(읽기 전용). 값 = "<만료 epoch초>.<HMAC>": 봇 확인(Turnstile)을 거친 서버만 발급하므로 손으로 만든 쿠키는 통하지 않는다.
 export const VIEWER_COOKIE = 'llm_viewer';
 const VIEWER_MAX_AGE = 30 * 24 * 60 * 60;
+const viewerSig = (exp, secret) => createHmac('sha256', secret).update(`viewer:${exp}`).digest('base64url');
+export const issueViewerCookieValue = (nowMs, secret) => {
+  const exp = Math.floor(nowMs / 1000) + VIEWER_MAX_AGE;
+  return `${exp}.${viewerSig(exp, secret)}`;
+};
+export function isValidViewerCookie(value, nowMs, secret) {
+  const [expStr, sig, extra] = String(value || '').split('.');
+  const exp = Number(expStr);
+  if (extra !== undefined || !sig || !Number.isInteger(exp) || exp * 1000 < nowMs) return false;
+  const a = Buffer.from(sig);
+  const b = Buffer.from(viewerSig(exp, secret));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const TURNSTILE_VERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+/** 로그인 화면의 봇 확인 토큰을 Cloudflare 에 확인한다. Turnstile 이 꺼져 있으면(키 없음) 통과. 확인 실패·오류는 막는다. */
+export async function verifyTurnstile(env, token, ip) {
+  const { siteKey, secretKey } = env.turnstile;
+  if (!siteKey || !secretKey) return true;
+  if (!token) return false;
+  try {
+    const body = new FormData();
+    body.append('secret', secretKey);
+    body.append('response', token);
+    if (ip) body.append('remoteip', ip);
+    const out = await (await fetch(TURNSTILE_VERIFY, { method: 'POST', body })).json();
+    if (!out.success) console.log(`[turnstile] 실패 ${JSON.stringify(out['error-codes'] || [])}`);
+    return out.success === true;
+  } catch (err) {
+    console.error(`[turnstile] ${err}`);
+    return false;
+  }
+}
 /** 둘러보기 사용자. users 행이 없고 role 은 어떤 등급보다 낮다(hasRole 은 늘 false). */
 export const VIEWER = Object.freeze({ id: null, session_id: null, email: '', name: '', role: 'VIEWER', viewer: true });
 const STATE_COOKIE = 'llm_oauth_state';
@@ -38,7 +71,10 @@ export const clientIp = (request) => request.headers.get('cf-connecting-ip') || 
 /** 세션 사용자, 없으면 둘러보기 쿠키가 있을 때 VIEWER, 둘 다 없으면 null. */
 export async function currentUser(app, request) {
   const cookies = parseCookies(request.headers.get('cookie'));
-  return (await loadUserBySessionToken(app.db, cookies[SESSION_COOKIE])) || (cookies[VIEWER_COOKIE] === '1' ? VIEWER : null);
+  return (
+    (await loadUserBySessionToken(app.db, cookies[SESSION_COOKIE])) ||
+    (isValidViewerCookie(cookies[VIEWER_COOKIE], Date.now(), app.env.appSecret) ? VIEWER : null)
+  );
 }
 
 const redirect = (location, cookies = []) => {
@@ -106,17 +142,34 @@ export async function handleAuth(app, request, url) {
   const secure = env.appOrigin.startsWith('https://');
   const cookieAttrs = { httpOnly: true, secure, sameSite: 'Lax', path: '/' };
 
-  if (get && path === '/login') return sendHtml(200, keepBlocks(pages.loginHtml, ['google'], Object.keys(adapters)).replaceAll('{{origin}}', env.appOrigin));
+  const turnstileOn = Boolean(env.turnstile.siteKey && env.turnstile.secretKey);
+  if (get && path === '/login') {
+    const blocks = [...Object.keys(adapters), ...(turnstileOn ? ['turnstile'] : [])];
+    const html = keepBlocks(pages.loginHtml, ['google', 'turnstile'], blocks);
+    return sendHtml(200, html.replaceAll('{{origin}}', env.appOrigin).replaceAll('{{turnstileSiteKey}}', env.turnstile.siteKey));
+  }
   if (get && path === '/privacy') return sendHtml(200, pages.privacyHtml);
-  if (get && path === '/auth/viewer') return redirect('/restaurants', [serializeCookie(VIEWER_COOKIE, '1', { ...cookieAttrs, maxAge: VIEWER_MAX_AGE })]);
+
+  // 로그인·둘러보기 시작은 로그인 화면 폼의 POST 로만(봇 확인 토큰 cf-turnstile-response 를 함께 받는다). 옛 GET 링크는 로그인 화면으로
+  const entry = path === '/auth/viewer' || path === '/auth/google' ? path.slice(6) : null;
+  if (entry && get) return redirect('/login');
+  if (entry && request.method === 'POST') {
+    if (!assertSameOrigin(request, env.appOrigin)) {
+      return new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    const form = await request.formData().catch(() => null);
+    if (!(await verifyTurnstile(env, form?.get('cf-turnstile-response'), clientIp(request)))) return redirect('/login?check=failed');
+    if (entry === 'viewer') {
+      return redirect('/restaurants', [serializeCookie(VIEWER_COOKIE, issueViewerCookieValue(Date.now(), env.appSecret), { ...cookieAttrs, maxAge: VIEWER_MAX_AGE })]);
+    }
+  }
   if (get && path === '/pending') {
     const reason = PENDING_REASONS.includes(url.searchParams.get('reason')) ? url.searchParams.get('reason') : 'pending';
     return sendHtml(200, keepBlocks(pages.pendingHtml, PENDING_REASONS, [reason]));
   }
 
-  const start = get && path.match(/^\/auth\/(google)$/);
-  if (start) {
-    const provider = start[1];
+  if (entry === 'google' && request.method === 'POST') {
+    const provider = 'google';
     if (!adapters[provider]) return null;
     const { state, maxAgeSec } = issueOAuthState(provider, Date.now(), env.appSecret);
     const redirectUri = `${env.appOrigin}/auth/callback/${provider}`;

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 로컬 개발·시딩·배포·복구 절차  
-**버전:** Draft 0.1  
-**최근작성일:** 2026.12.11 15:14:25  
+**버전:** Draft 0.2  
+**최근작성일:** 2026.12.11 15:39:35  
 **관련 문서:** [README](../../README.md) · [design.md](../architecture/design.md) · [design-v3-cloudflare.md](../architecture/design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [CHANGELOG.md](../CHANGELOG.md)
 
 ## 1. 로컬 개발
@@ -60,7 +60,7 @@ ADMIN 이상이 헤더 프로필 왼쪽의 톱니바퀴 아이콘(관리자 설�
 
 - PR: `.github/workflows/ci.yml` — `npm test` → `npm run build` → `npm run smoke`.
 - `main` 머지(push): `.github/workflows/deploy.yml` — CI → Pages 프로젝트 확인(없으면 생성) → D1 확인(없으면 생성, `wrangler.toml` 의 ID 와 대조) → `d1 migrations apply --remote` → Pages 시크릿 일괄 설정 → `pages deploy dist --branch=main` → `/healthz` 확인. 머지가 곧 운영 배포다.
-- GitHub environment `prod`: 시크릿 `CLOUDFLARE_API_TOKEN`(Account › Cloudflare Pages › Edit, Account › D1 › Edit, 방문 통계용 Account › Account Analytics › Read — 배포가 이 토큰·계정 id 를 Pages 시크릿으로도 넘겨 서버가 통계를 읽는다)·`CLOUDFLARE_ACCOUNT_ID`·`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`APP_SECRET`·`SUPER_ADMIN_EMAILS`, 변수 `CF_PAGES_PROJECT`·`APP_ORIGIN`. 배포마다 GitHub 쪽 값으로 Cloudflare 시크릿을 덮어쓴다. `NODE_ENV=production` 은 `wrangler.toml` `[vars]`.
+- GitHub environment `prod`: 시크릿 `CLOUDFLARE_API_TOKEN`(Account › Cloudflare Pages › Edit, Account › D1 › Edit, 방문 통계용 Account › Account Analytics › Read — 배포가 이 토큰·계정 id 를 Pages 시크릿으로도 넘겨 서버가 통계를 읽는다)·`CLOUDFLARE_ACCOUNT_ID`·`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`APP_SECRET`·`SUPER_ADMIN_EMAILS`·`TURNSTILE_SECRET_KEY`(로그인 화면 봇 확인 비밀 키, 비우면 봇 확인 꺼짐), 변수 `CF_PAGES_PROJECT`·`APP_ORIGIN`. Turnstile 사이트 키(공개 값)는 `wrangler.toml` `[vars]` `TURNSTILE_SITE_KEY`, 위젯은 Cloudflare 대시보드 › Turnstile 에서 운영 호스트 하나·Managed 로 만든다(로컬은 `.env.example` 의 Cloudflare 공식 테스트 키, 항상 통과). 배포마다 GitHub 쪽 값으로 Cloudflare 시크릿을 덮어쓴다. `NODE_ENV=production` 은 `wrangler.toml` `[vars]`.
 - 무료 범위: Functions 요청 10만/일, D1 읽기 500만 행·쓰기 10만 행/일(한국 시간 09:00 초기화), 요청당 CPU 10 ms. 사용량은 대시보드에서 주 1회 본다(design-v3 12.1).
 
 ### 첫 배포

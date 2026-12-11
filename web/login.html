@@ -37,6 +37,11 @@
       .btn-viewer { color: #4b5563; font-size: .9rem; background: #f9fafb; }
       .btn-viewer:hover { background: #f3f4f6; }
       .btn-viewer:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }
+      button.btn { font-family: inherit; }
+      .btn:disabled { opacity: .5; cursor: wait; }
+      .check { display: flex; justify-content: center; min-height: 0; }
+      .check-msg { margin: .25rem 0 0; font-size: .8rem; color: #6b7280; text-align: center; }
+      .check-msg.error { color: #dc2626; }
       .hint { display: block; word-break: keep-all; font-size: .8rem; color: #6b7280; margin-top: .25rem; text-align: center; }
     </style>
   </head>
@@ -49,10 +54,12 @@
         로그인은 뉴아이디 임직원 전용이에요.<br />
         구경만 하실 분은 로그인 없이 슥 둘러보세요 👀
       </p>
+      <!-- 로그인·둘러보기는 POST(봇 확인 토큰을 함께 보냄, src/auth/routes.js). 버튼마다 formaction 으로 갈 곳을 고른다 -->
+      <form method="post" id="entry">
       <!--google-->
       <div class="row">
         <p class="social-label">간편 로그인</p>
-        <a class="btn btn-google" href="/auth/google" aria-label="Google 계정으로 로그인">
+        <button type="submit" formaction="/auth/google" class="btn btn-google" aria-label="Google 계정으로 로그인">
           <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false">
             <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
             <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
@@ -60,12 +67,36 @@
             <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
           </svg>
           Google
-        </a>
+        </button>
       </div>
       <!--/google-->
       <div class="row">
-        <a class="btn btn-viewer" href="/auth/viewer">로그인 없이 둘러보기 👀</a>
+        <button type="submit" formaction="/auth/viewer" class="btn btn-viewer">로그인 없이 둘러보기 👀</button>
       </div>
+      <!--turnstile-->
+      <!-- Cloudflare Turnstile(봇 확인): 보통은 보이지 않고 자동 통과, 확인이 필요할 때만 체크박스가 나온다. 통과 전에는 버튼을 막는다 -->
+      <div class="check"><div class="cf-turnstile" data-sitekey="{{turnstileSiteKey}}" data-appearance="interaction-only" data-language="ko"
+        data-callback="onCheckOk" data-expired-callback="onCheckWait" data-error-callback="onCheckError"></div></div>
+      <p class="check-msg" id="check-msg" role="status">사람인지 확인하는 중이에요…</p>
+      <script>
+        (function () {
+          var buttons = document.querySelectorAll('#entry button');
+          var msg = document.getElementById('check-msg');
+          var set = function (ok, text, error) {
+            buttons.forEach(function (b) { b.disabled = !ok; });
+            msg.textContent = text;
+            msg.className = 'check-msg' + (error ? ' error' : '');
+          };
+          set(false, '사람인지 확인하는 중이에요…');
+          var failed = /[?&]check=failed/.test(location.search); // 서버가 토큰을 거절하고 돌려보낸 경우
+          window.onCheckOk = function () { set(true, failed ? '확인에 실패했었어요. 다시 눌러 주세요.' : ''); };
+          window.onCheckWait = function () { set(false, '확인이 만료돼 다시 확인하는 중이에요…'); };
+          window.onCheckError = function () { set(false, '확인에 실패했어요. 새로고침하거나 다른 브라우저로 열어 주세요.', true); };
+        })();
+      </script>
+      <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+      <!--/turnstile-->
+      </form>
       <a class="hint" href="/privacy">개인정보 처리방침</a>
     </main>
     <!-- Cloudflare Web Analytics: 쿠키 없는 방문 통계(SPA 주소 변경도 페이지 조회로 셈). 토큰은 공개 값 -->
