@@ -12,7 +12,7 @@ const STATUS_TEXT = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden',
 /** Menu paths served as the SPA (web/javascript.html VIEW_PATHS must list the same; checked in test/e2e.test.js). */
 export const VIEW_PATHS = ['/', '/wheel', '/lunch-mate', '/hall-of-fame', '/mypage', '/admin', '/admin/org', '/admin/excluded'];
 /** 둘러보기가 열 수 있는 메뉴. 다른 메뉴 주소는 / 로 보낸다. */
-const VIEWER_PATHS = ['/', '/wheel'];
+const VIEWER_PATHS = ['/', '/wheel', '/hall-of-fame'];
 
 /** Error page wording by status (web/error.html). Fixed strings only: no request data or exception text reaches the page. */
 const ERROR_TEXT = {
