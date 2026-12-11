@@ -9,6 +9,21 @@ export function embedPosition(url) {
   return m && isPosition(Number(m[2]), Number(m[1])) ? { lat: Number(m[2]), lng: Number(m[1]) } : null;
 }
 
+/**
+ * 좌표 없는 짧은 퍼가기 주소(`!1m5!3m3…`, 장소 id·이름만)는 Google 퍼가기 페이지를 받아 첫 카메라 `[[[고도, 경도, 위도]` 를 읽는다.
+ * url 은 parseMapEmbed 를 통과한 www.google.com/maps/embed 주소만. 실패(형식 변경·차단·5초 초과)는 null.
+ */
+export async function fetchEmbedPosition(url) {
+  try {
+    const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0', 'accept-language': 'ko' }, signal: AbortSignal.timeout(5000) });
+    const m = res.ok && (await res.text()).match(/\[\[\[[\d.]+,(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)\]/);
+    return m && isPosition(Number(m[2]), Number(m[1])) ? { lat: Number(m[2]), lng: Number(m[1]) } : null;
+  } catch (err) {
+    console.error(`[map-embed] ${err}`);
+    return null;
+  }
+}
+
 /** 지도 보기 핀으로 받을 좌표: 숫자이고 대략 한국 안(위도 33~39, 경도 124~132). */
 export const isPosition = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && lat >= 33 && lat <= 39 && lng >= 124 && lng <= 132;
 

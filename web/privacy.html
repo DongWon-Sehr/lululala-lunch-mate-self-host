@@ -58,7 +58,7 @@
         <li><strong>화면 구성 요소(CDN):</strong> 로그인 후 화면은 cdn.tailwindcss.com(스타일), unpkg.com(Vue, Phosphor Icons), cdn.jsdelivr.net(snapdom, 결과 이미지 저장. 관리자의 방문 통계 화면은 d3·topojson·world-atlas 세계 지도도), fonts.googleapis.com·fonts.gstatic.com(글꼴)에서 파일을 불러옵니다. 로그인·안내·이 처리방침 화면도 같은 곳(fonts.googleapis.com·fonts.gstatic.com)에서 글꼴을 불러옵니다. 이때 브라우저가 각 제공자에게 IP 주소와 브라우저 정보를 보냅니다. 서비스가 이들에게 계정 정보를 보내지는 않습니다.</li>
         <li><strong>방문 통계:</strong> 어떤 화면이 얼마나 쓰이는지 보려고 Cloudflare Web Analytics(static.cloudflareinsights.com)를 씁니다. 쿠키를 쓰지 않고 개인을 식별하지 않으며, 방문한 화면 주소·유입 경로·브라우저와 기기 종류·국가 같은 집계용 정보만 Cloudflare 로 보냅니다.</li>
         <li><strong>봇 확인:</strong> 로그인·둘러보기 전에 자동 프로그램(봇)을 막으려고 Cloudflare Turnstile(challenges.cloudflare.com)을 씁니다. 확인을 위해 브라우저·기기 정보와 접속 정보가 Cloudflare 로 전송되며, 이 확인에는 Cloudflare 의 개인정보 처리방침이 적용됩니다.</li>
-        <li><strong>카카오맵:</strong> 식당 리스트의 지도 보기는 카카오맵(dapi.kakao.com, 지도 이미지는 daumcdn.net)으로 식당 위치를 보여 주고, 위치 자동 찾기는 식당 이름으로 카카오 장소 검색을 씁니다. 지도를 열 때 브라우저가 카카오에 IP 주소와 브라우저 정보를 보내며, 서비스가 카카오에 계정 정보를 보내지는 않습니다. 이 지도에는 카카오의 개인정보 처리방침이 적용됩니다.</li>
+        <li><strong>카카오맵:</strong> 식당 리스트의 지도 보기는 카카오맵(dapi.kakao.com, 지도 이미지는 daumcdn.net)으로 식당 위치를 보여 주고, 식당의 핀 위치는 식당 이름으로 카카오 장소 검색을 해서 찾습니다. 지도를 열 때 브라우저가 카카오에 IP 주소와 브라우저 정보를 보내며, 서비스가 카카오에 계정 정보를 보내지는 않습니다. 이 지도에는 카카오의 개인정보 처리방침이 적용됩니다.</li>
         <li><strong>Google 지도:</strong> 식당 상세 화면은 식당 위치를 Google 지도(maps.google.com, www.google.com) 임베드로 보여 줍니다. 사용자가 위치 정보로 저장하는 것은 Google 지도의 지도 퍼가기 주소뿐입니다. 이 지도에는 해당 제공자의 개인정보 처리방침이 적용됩니다.</li>
       </ul>
 

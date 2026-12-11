@@ -95,3 +95,26 @@ test('apiUpdateRestaurantPosition: 지도 핀 위치 저장(로그인 사용자)
   await rpc('apiUpdateRestaurantMap', id, EMBED); // 새 퍼가기 주소에 좌표가 있으면 핀도 그리로
   assert.deepEqual([(await pos()).lat, (await pos()).lng], [37.5, 127]);
 });
+
+test('apiUpdateRestaurantMap: 좌표 없는 짧은 퍼가기 주소는 Google 퍼가기 페이지의 첫 카메라 [[[고도, 경도, 위도]] 로 핀을 잡고, 못 읽으면 핀 없음', async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  addUser(app.db, { email: 'member@example.com' });
+  const { session } = await app.login('member@example.com');
+  const id = addRestaurant(app.db, { name: '칼국수' });
+  const SHORT = 'https://www.google.com/maps/embed?pb=!1m5!3m3!1m2!1s0x357ca3000f7ebe07%3A0xe87c1ef6b0e80023!2z7Jqw!5e0';
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  t.after(() => (globalThis.fetch = realFetch));
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return new Response('x,null,[[[3164.97,127.0238338,37.5084177],[0,0,0],null,13.1],null,0');
+  };
+  const saved = await (await app.rpc('apiUpdateRestaurantMap', [id, SHORT], session)).json();
+  assert.deepEqual([saved.data.lat, saved.data.lng, calls], [37.5084177, 127.0238338, [SHORT]]);
+
+  const other = addRestaurant(app.db, { name: '다른집' });
+  globalThis.fetch = async () => new Response('<html>consent</html>'); // 형식이 바뀌거나 막히면
+  const missed = await (await app.rpc('apiUpdateRestaurantMap', [other, SHORT], session)).json();
+  assert.deepEqual([missed.success, missed.data.mapUrl, missed.data.lat], [true, SHORT, null]); // 주소는 저장, 핀만 없음
+});
