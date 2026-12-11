@@ -41,9 +41,10 @@ test('RPC body over 100KB → 413', async (t) => {
 test('apiGetCurrentUser / isAdmin for ADMIN and MEMBER', async (t) => {
   const { call } = await setup(t);
   const me = (await call('member', 'apiGetCurrentUser')).data;
-  assert.deepEqual(me, { email: 'member@example.com', profileUrl: me.profileUrl, isAdmin: false, role: 'MEMBER', name: me.name, department: 'Not Assigned', dept: null, team: null });
+  assert.deepEqual(me, { email: 'member@example.com', profileUrl: me.profileUrl, isAdmin: false, role: 'MEMBER', name: me.name, department: 'Not Assigned', dept: null, team: null, rosterHidden: true }); // 부서 없음 → 명단 못 봄
   assert.match(me.profileUrl, /^\/avatar\/[\w-]+\.svg$/);
-  assert.equal((await call('admin', 'apiGetCurrentUser')).data.isAdmin, true);
+  const adm = (await call('admin', 'apiGetCurrentUser')).data;
+  assert.deepEqual([adm.isAdmin, adm.rosterHidden], [true, false]); // 관리자는 부서가 없어도 명단을 본다
 });
 
 test('MEMBER is refused all admin RPCs (HTTP 200, success:false)', async (t) => {
@@ -103,7 +104,8 @@ test('admin: excluded save', async (t) => {
   const { call } = await setup(t);
   const ex = await call('admin', 'apiSaveExcludedEmails', ['B@example.com', 'a@example.com', 'b@example.com']);
   assert.deepEqual(ex.data, ['b@example.com', 'a@example.com']);
-  assert.deepEqual((await call('member', 'apiGetExcludedEmails')).data, ['b@example.com', 'a@example.com']);
+  assert.deepEqual((await call('admin', 'apiGetExcludedEmails')).data, ['b@example.com', 'a@example.com']);
+  assert.deepEqual((await call('member', 'apiGetExcludedEmails')).data, []); // 부서 없는 멤버는 명단·제외 인원을 못 봄
 });
 
 test('restaurant + menu overwrite: reuse, soft delete, insert, created_by kept, average price', async (t) => {
@@ -193,7 +195,7 @@ test('hall of fame: score order and restaurant stats', async (t) => {
   }
   await call('other', 'apiToggleLike', a);
   await call('other', 'apiUpdateRestaurant', { id: b, name: 'B', category: '한식', menus: [{ name: 'm', price: 1000 }] });
-  const hof = (await call('member', 'apiGetHallOfFame')).data;
+  const hof = (await call('admin', 'apiGetHallOfFame')).data; // 부서 없는 멤버는 가려서 받으므로 관리자로 본다
   // member: 1 restaurant*10 + 2 reviews*5 = 20; other: 10 + 1 menu*1 + 0.5; admin: 10 (email tiebreak not needed)
   assert.deepEqual(hof.users.map((u) => [u.email, u.score]), [['member@example.com', 20], ['other@example.com', 11.5], ['admin@example.com', 10]]);
   assert.equal(hof.users.some((u) => u.email === 'system'), false);
@@ -341,4 +343,21 @@ test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, li
   assert.ok(out.headers.getSetCookie().some((c) => c.startsWith('llm_viewer=;') && /Max-Age=0/i.test(c)));
   const { res } = await app.login('member@example.com');
   assert.ok(res.headers.getSetCookie().some((c) => c.startsWith('llm_viewer=;') && /Max-Age=0/i.test(c)));
+});
+
+test('부서 없는 로그인 사용자: 누구랑 먹지? 명단·기본 제외 인원은 빈 목록, 명예의 전당은 둘러보기처럼 가림. 부서가 생기면 다 보인다', async (t) => {
+  const { app, call } = await setup(t);
+  addRestaurant(app.db, { created_by: 'other@example.com' });
+  await call('admin', 'apiSaveExcludedEmails', ['other@example.com']);
+  assert.deepEqual((await call('member', 'apiGetAllUsers')).data, []);
+  assert.deepEqual((await call('member', 'apiGetExcludedEmails')).data, []);
+  const masked = (await call('member', 'apiGetHallOfFame')).data.users;
+  assert.ok(masked.length > 0 && masked.every((u) => /^anon-/.test(u.email) && u.avatar)); // 이메일 대신 anon-N, 동물 이모지
+
+  app.db.prepare(`INSERT INTO departments (id, name, sort_order) VALUES (1, '본부', 1)`).run();
+  app.db.prepare(`UPDATE users SET department_id = 1 WHERE email IN ('member@example.com', 'other@example.com')`).run();
+  assert.equal((await call('member', 'apiGetCurrentUser')).data.rosterHidden, false);
+  assert.deepEqual((await call('member', 'apiGetAllUsers')).data.map((u) => u.email).sort(), ['member@example.com', 'other@example.com']); // 명단도 부서 있는 사람만
+  assert.deepEqual((await call('member', 'apiGetExcludedEmails')).data, ['other@example.com']);
+  assert.ok((await call('member', 'apiGetHallOfFame')).data.users.some((u) => u.email === 'other@example.com'));
 });

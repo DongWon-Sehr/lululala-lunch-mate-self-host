@@ -1,5 +1,5 @@
 import { photoUrlOf } from '../avatar.js';
-import { ORG_COLUMNS, ORG_JOIN, joinDept } from './org.js';
+import { ORG_COLUMNS, ORG_JOIN, isRosterHidden, joinDept } from './org.js';
 import { ok } from './util.js';
 
 // Bayesian shrinkage constant: ratings converge to the global mean under this many reviews
@@ -143,7 +143,7 @@ export async function apiGetHallOfFame({ db, user }) {
     .sort((a, b) => b.recentReviewCount - a.recentReviewCount)
     .slice(0, 3);
 
-  // 둘러보기: 이름 없는(알 수 없는) 기여자는 로그인 화면처럼 빼고 가린다
-  const shown = user.viewer ? maskHallOfFameUsers(users.filter((u) => u.name)) : users;
+  // 둘러보기·부서 없는 사용자: 이름 없는(알 수 없는) 기여자는 빼고 가린다
+  const shown = isRosterHidden(user) ? maskHallOfFameUsers(users.filter((u) => u.name)) : users;
   return ok({ users: shown, globalMeanRate: globalMean, topRated, controversial, memories, trending }, null);
 }

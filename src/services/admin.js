@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { photoUrlOf } from '../avatar.js';
 import { nowIso } from '../db.js';
 import { hasRole, isDateString, revokeAllUserSessions, todayKst } from '../auth/session.js';
-import { ORG_COLUMNS, ORG_JOIN, joinDept, orgWrites, resolveOrg } from './org.js';
+import { ORG_COLUMNS, ORG_JOIN, isRosterHidden, joinDept, orgWrites, resolveOrg } from './org.js';
 import { EMAIL_RE, fail, normEmail, ok } from './util.js';
 
 const STATUSES = ['APPROVED', 'REJECTED', 'DISABLED'];
@@ -77,7 +77,7 @@ const getUser = (db, id) => db.prepare(`SELECT u.*, ${ORG_COLUMNS} FROM users u 
 
 const excludedEmails = async (db) => (await db.prepare('SELECT email FROM excluded ORDER BY rowid').all()).results.map((r) => r.email);
 
-export const apiGetExcludedEmails = async ({ db }) => ok(await excludedEmails(db), '조회 완료');
+export const apiGetExcludedEmails = async ({ db, user }) => ok(isRosterHidden(user) ? [] : await excludedEmails(db), '조회 완료');
 
 export async function apiSaveExcludedEmails({ db }, emails) {
   const { list, error } = normalizeEmails(emails);

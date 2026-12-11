@@ -38,7 +38,7 @@ test('E2E: unauthenticated → /login, Google login (test adapter) → assembled
 
   const res = await (await app.rpc('apiGetCurrentUser', [], session)).json();
   assert.match(res.data.profileUrl, /^\/avatar\/[\w-]+\.svg$/);
-  assert.deepEqual(res, { success: true, data: { email: 'member@example.com', profileUrl: res.data.profileUrl, isAdmin: false, role: 'MEMBER', name: 'member@example.com', department: 'Not Assigned', dept: null, team: null }, message: 'Success' });
+  assert.deepEqual(res, { success: true, data: { email: 'member@example.com', profileUrl: res.data.profileUrl, isAdmin: false, role: 'MEMBER', name: 'member@example.com', department: 'Not Assigned', dept: null, team: null, rosterHidden: true }, message: 'Success' });
 });
 
 test('menu paths: index with a session, /login without; unknown paths 404; same list as the frontend', async (t) => {

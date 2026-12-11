@@ -1,14 +1,14 @@
 import { avatarSvg, photoUrlOf } from '../avatar.js';
 import { hasRole } from '../auth/session.js';
-import { ORG_COLUMNS, ORG_JOIN, joinDept } from './org.js';
+import { ORG_COLUMNS, ORG_JOIN, isRosterHidden, joinDept } from './org.js';
 import { fail, ok } from './util.js';
 
 export async function apiGetCurrentUser({ db, user }) {
-  if (user.viewer) return ok({ email: '', profileUrl: '', isAdmin: false, role: 'VIEWER', name: '', department: '', dept: null, team: null }, null);
+  if (user.viewer) return ok({ email: '', profileUrl: '', isAdmin: false, role: 'VIEWER', name: '', department: '', dept: null, team: null, rosterHidden: true }, null);
   const org = (await db.prepare(`SELECT ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.id = ?`).bind(user.id).first()) || {};
   const u = { ...user, ...org };
   return ok(
-    { email: user.email, profileUrl: photoUrlOf(user), isAdmin: hasRole(user, 'ADMIN'), role: user.role, name: user.name, department: joinDept(u), dept: org.dept_name ?? null, team: org.team_name ?? null },
+    { email: user.email, profileUrl: photoUrlOf(user), isAdmin: hasRole(user, 'ADMIN'), role: user.role, name: user.name, department: joinDept(u), dept: org.dept_name ?? null, team: org.team_name ?? null, rosterHidden: isRosterHidden(user) },
     null,
   );
 }
@@ -23,7 +23,8 @@ export async function apiUpdateMyProfile({ db, user }, input) {
   return ok({ name }, '이름이 변경되었습니다.');
 }
 
-export async function apiGetAllUsers({ db }) {
+export async function apiGetAllUsers({ db, user }) {
+  if (isRosterHidden(user)) return ok([], '부서가 지정된 사람만 명단을 볼 수 있습니다.');
   const count = async (table) =>
     Object.fromEntries(
       (await db.prepare(`SELECT user_email AS e, COUNT(*) AS n FROM ${table} WHERE enabled = 1 GROUP BY user_email`).all()).results.map((r) => [r.e, r.n]),
@@ -32,7 +33,7 @@ export async function apiGetAllUsers({ db }) {
   const likes = await count('likes');
   const users = (
     await db
-      .prepare(`SELECT u.id, u.name, u.email, u.role, u.photo_url, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.status = 'APPROVED' ORDER BY u.role = 'GUEST', u.email`)
+      .prepare(`SELECT u.id, u.name, u.email, u.role, u.photo_url, ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.status = 'APPROVED' AND u.department_id IS NOT NULL ORDER BY u.role = 'GUEST', u.email`)
       .all()
   ).results.map((u) => ({
     name: u.name,

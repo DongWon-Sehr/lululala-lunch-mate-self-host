@@ -118,7 +118,7 @@ test('hall of fame: guests ranked, disabled users keep name, unknown emails get 
   addRestaurant(app.db, { created_by: 'g@example.com' });
   addRestaurant(app.db, { created_by: 'gone@example.com' });
   addRestaurant(app.db, { created_by: 'legacy@example.com' });
-  const users = Object.fromEntries((await call('member', 'apiGetHallOfFame')).data.users.map((x) => [x.email, x]));
+  const users = Object.fromEntries((await call('admin', 'apiGetHallOfFame')).data.users.map((x) => [x.email, x]));
   assert.deepEqual([users['g@example.com'].isGuest, users['g@example.com'].inactive], [true, false]);
   assert.deepEqual([users['gone@example.com'].name, users['gone@example.com'].inactive], ['gone', true]);
   assert.equal(users['legacy@example.com'].name, undefined);
@@ -220,6 +220,9 @@ test('profile photos: Google picture stored only from https googleusercontent; a
   t.after(app2.close);
   for (const e of Object.keys(pictures)) addUser(app.db, { email: e });
   for (const e of Object.keys(pictures)) await app2.login(e);
+  // 누구랑 먹지? 명단(apiGetAllUsers)은 부서가 있는 사람만
+  app.db.prepare(`INSERT INTO departments (id, name, sort_order) VALUES (1, '본부', 1)`).run();
+  app.db.prepare('UPDATE users SET department_id = 1').run();
   assert.equal(row('p1@example.com').photo_url, pictures['p1@example.com']);
   assert.equal(row('p2@example.com').photo_url, null);
   assert.equal(row('p3@example.com').photo_url, null);
@@ -260,11 +263,12 @@ test('apiUpdateMyProfile: own name only, validation, kept across later logins', 
   assert.equal(row('member@example.com').name, '나만');
 });
 
-test('apiGetAllUsers (누구랑 먹지? 명단): pre-approved user listed at once; disabled and deleted users drop out', async (t) => {
+test('apiGetAllUsers (누구랑 먹지? 명단): pre-approved user listed at once; disabled, deleted and department-less users drop out', async (t) => {
   const { call } = await setup(t);
   const emails = async () => (await call('admin', 'apiGetAllUsers')).data.map((u) => u.email);
-  const pre = (await call('admin', 'apiAdminPreapproveUser', { email: 'new@example.com', name: '새사람', department: '본부', team: '팀' })).data;
+  const pre = (await call('admin', 'apiAdminPreapproveUser', { email: 'new@example.com', name: '새사람', department_name: '본부', team_name: '팀' })).data;
   assert.ok((await emails()).includes('new@example.com')); // before any login
+  assert.ok(!(await emails()).includes('member@example.com')); // 부서 없음: 명단에 안 나옴
   assert.ok((await call('admin', 'apiAdminSetUserStatus', pre.id, 'DISABLED')).success);
   assert.ok(!(await emails()).includes('new@example.com'));
   assert.ok((await call('admin', 'apiAdminSetUserStatus', pre.id, 'APPROVED')).success);

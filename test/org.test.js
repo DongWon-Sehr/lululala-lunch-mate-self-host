@@ -102,14 +102,14 @@ test('개발 조직: user isDev = department.is_dev OR team.is_dev; save RPCs ta
   place('both@example.com', devDept.id, bothTeam.id);
   place('neither@example.com', plain.id, plainTeam.id);
   place('plain-noteam@example.com', plain.id, null);
-  addUser(app.db, { email: 'guest@example.com', role: 'GUEST' }); // unassigned → non-dev
+  addUser(app.db, { email: 'guest@example.com', role: 'GUEST' }); // 부서 없음 → 명단에 안 나옴
   const isDev = Object.fromEntries((await call('admin', 'apiGetAllUsers')).data.map((u) => [u.email.split('@')[0], u.isDev]));
   assert.deepEqual(isDev, {
     'dept-only': true, 'dept-noteam': true, 'team-only': true, both: true,
-    neither: false, 'plain-noteam': false, guest: false, member: false, admin: false,
+    neither: false, 'plain-noteam': false, // guest·member·admin 은 부서가 없어 빠짐
   });
   const adminIsDev = Object.fromEntries((await call('admin', 'apiAdminListUsers')).data.map((u) => [u.email.split('@')[0], u.isDev]));
-  assert.deepEqual(adminIsDev, isDev);
+  assert.deepEqual(adminIsDev, { ...isDev, guest: false, member: false, admin: false }); // 관리자 사용자 표는 부서 없는 사람도 보인다
 
   const list = (await call('admin', 'apiAdminListOrg')).data;
   assert.deepEqual(list.map((d) => [d.name, d.is_dev, d.teams.map((x) => [x.name, x.is_dev])]), [
