@@ -5,6 +5,7 @@ import * as menu from './menu.js';
 import * as org from './org.js';
 import * as restaurant from './restaurant.js';
 import * as review from './review.js';
+import * as traffic from './traffic.js';
 import * as tutorial from './tutorial.js';
 import * as user from './user.js';
 
@@ -21,6 +22,7 @@ export const handlers = {
   ...pick(like),
   ...pick(tutorial),
   ...pick(hallOfFame),
+  ...pick(traffic),
 };
 
 /** 둘러보기(VIEWER)가 부를 수 있는 RPC: 식당 리스트·오늘 뭐먹지?·명예의 전당(사람은 가림) 읽기만. 나머지는 모두 거부. */
@@ -42,4 +44,5 @@ export const adminOnly = new Set([
   'apiAdminDeleteUser',
   'apiAdminUpdateUser',
   'apiAdminPreapproveUser',
+  'apiAdminGetTrafficStats',
 ]);

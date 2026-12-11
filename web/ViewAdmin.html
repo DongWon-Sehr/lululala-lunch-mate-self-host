@@ -371,5 +371,136 @@
         </div>
       </div>
     </div>
+
+    <!-- 방문 통계 (ADMIN 이상, Cloudflare Web Analytics) -->
+    <div v-show="adminTab === 'traffic'" id="admin-panel-traffic" role="tabpanel" aria-labelledby="admin-tab-traffic" class="bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-xl font-bold text-gray-800">방문 통계</h2>
+          <p class="text-sm text-gray-500 mt-1">Cloudflare Web Analytics 집계예요. 광고 차단기를 쓰는 방문은 빠지고, 몇 분 늦게 반영돼요.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <div class="flex bg-gray-100 p-1 rounded-xl" role="group" aria-label="기간">
+            <button v-for="d in [1, 7, 30]" :key="d" type="button" @click="trafficDays = d" :aria-pressed="trafficDays === d ? 'true' : 'false'"
+              :class="['px-3 py-1.5 text-xs font-bold rounded-lg transition-all', trafficDays === d ? 'bg-white text-orange-600 shadow-sm' : 'text-gray-500']">
+              {{ d === 1 ? '24시간' : d + '일' }}
+            </button>
+          </div>
+          <button type="button" @click="loadTrafficStats" :disabled="trafficLoading" class="p-2 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-50" aria-label="새로고침">
+            <i :class="['ph ph-arrow-clockwise text-lg', trafficLoading ? 'animate-spin' : '']"></i>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="trafficError" class="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl p-4">{{ trafficError }}</div>
+      <div v-else-if="!trafficStats" class="text-sm text-gray-400 py-10 text-center">불러오는 중...</div>
+      <div v-else-if="!trafficStats.configured" class="text-sm text-gray-600 bg-gray-50 border border-gray-100 rounded-xl p-4 leading-relaxed">
+        연결 설정이 필요해요. Cloudflare 시크릿 <code>CLOUDFLARE_API_TOKEN</code>(Account Analytics Read 권한)·<code>CLOUDFLARE_ACCOUNT_ID</code> 와
+        <code>wrangler.toml</code> 의 <code>CF_ANALYTICS_SITE_TAG</code> 가 모두 있어야 해요.
+      </div>
+      <div v-else :class="['space-y-6', trafficLoading ? 'opacity-50' : '']">
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
+          <div class="bg-gray-50 rounded-xl p-4">
+            <div class="text-xs font-bold text-gray-500 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm" :style="{ background: TRAFFIC_COLORS.views }"></span>페이지 조회</div>
+            <div class="text-2xl font-bold text-gray-800">{{ trafficStats.pageViews.toLocaleString() }}</div>
+          </div>
+          <div class="bg-gray-50 rounded-xl p-4">
+            <div class="text-xs font-bold text-gray-500 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm" :style="{ background: TRAFFIC_COLORS.visits }"></span>방문(세션)</div>
+            <div class="text-2xl font-bold text-gray-800">{{ trafficStats.visits.toLocaleString() }}</div>
+          </div>
+          <div class="bg-gray-50 rounded-xl p-4 col-span-2 md:col-span-1">
+            <div class="text-xs font-bold text-gray-500">방문당 조회</div>
+            <div class="text-2xl font-bold text-gray-700">{{ trafficStats.visits ? (trafficStats.pageViews / trafficStats.visits).toFixed(1) : '-' }}</div>
+          </div>
+        </div>
+
+        <!-- 시간대(24시간)·일별 막대: 진한 = 조회, 연한 = 방문 -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-sm font-bold text-gray-700">{{ trafficStats.days === 1 ? '시간대별' : '일별' }} 조회</h3>
+            <div class="flex items-center gap-3 text-[11px] text-gray-500">
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm" :style="{ background: TRAFFIC_COLORS.views }"></span>조회</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm" :style="{ background: TRAFFIC_COLORS.visits }"></span>방문</span>
+            </div>
+          </div>
+          <div class="flex items-end gap-[3px] h-40 border-b border-gray-200">
+            <div v-for="b in trafficStats.series" :key="b.key" class="group relative flex-1 h-full flex items-end justify-center gap-[2px]" :title="b.label + ' · 조회 ' + b.pageViews + ' · 방문 ' + b.visits">
+              <div class="w-1/2 max-w-[14px] rounded-t" :style="{ background: TRAFFIC_COLORS.views, height: (b.pageViews / trafficMax(trafficStats.series, 'pageViews') * 100) + '%' }"></div>
+              <div class="w-1/2 max-w-[14px] rounded-t" :style="{ background: TRAFFIC_COLORS.visits, height: (b.visits / trafficMax(trafficStats.series, 'pageViews') * 100) + '%' }"></div>
+              <span v-if="b.pageViews" class="absolute -top-5 text-[10px] text-gray-600 font-bold hidden group-hover:block whitespace-nowrap bg-white px-1 rounded shadow">{{ b.pageViews }}</span>
+            </div>
+          </div>
+          <div class="flex gap-[3px] mt-1">
+            <span v-for="(b, i) in trafficStats.series" :key="b.key" class="flex-1 text-center text-[10px] text-gray-400 whitespace-nowrap overflow-visible">
+              {{ i % Math.ceil(trafficStats.series.length / 8) === 0 ? b.label : '' }}
+            </span>
+          </div>
+        </div>
+
+        <!-- 국가: 회전 지구본(CDN, 실패하면 목록만) + 국기 목록 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+          <div v-if="globeState !== 'failed'" class="relative mx-auto w-full max-w-[340px] aspect-square">
+            <canvas id="trafficGlobe" class="w-full h-full cursor-grab active:cursor-grabbing" style="touch-action: pan-y" aria-label="국가별 방문 지구본" role="img"></canvas>
+            <div v-if="globeState === 'loading'" class="absolute inset-0 flex items-center justify-center text-xs text-gray-400">지구본 불러오는 중...</div>
+            <div v-if="globeHover" class="absolute pointer-events-none bg-gray-900/85 text-white text-xs rounded-lg px-2 py-1 whitespace-nowrap -translate-x-1/2 -translate-y-full" :style="{ left: globeHover.x + 'px', top: (globeHover.y - 8) + 'px' }">
+              {{ globeHover.name }} · {{ globeHover.count.toLocaleString() }}
+            </div>
+          </div>
+          <div :class="globeState === 'failed' ? 'md:col-span-2' : ''">
+            <h3 class="text-sm font-bold text-gray-700 mb-2">국가별 조회</h3>
+            <p v-if="globeState === 'failed'" class="text-[11px] text-gray-400 mb-2">지도를 불러오지 못해 목록으로 보여드려요.</p>
+            <div v-if="trafficCountries.length === 0" class="text-xs text-gray-400 italic py-2">아직 기록이 없어요</div>
+            <div v-else class="space-y-1.5 max-h-72 overflow-y-auto custom-scrollbar pr-1">
+              <div v-for="c in trafficCountries" :key="c.code" class="flex items-center gap-2 text-xs">
+                <span class="text-base leading-none w-6 text-center" aria-hidden="true">{{ c.flag }}</span>
+                <span class="w-24 truncate text-gray-700">{{ c.name }}</span>
+                <div class="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden"><div class="h-full rounded-full" :style="{ background: TRAFFIC_COLORS.views, width: c.pct + '%' }"></div></div>
+                <span class="w-28 text-right font-bold text-gray-600 whitespace-nowrap">{{ c.count.toLocaleString() }} <span class="font-normal text-gray-400">{{ c.pct }}%</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div v-for="box in [
+              { title: '메뉴별 조회', rows: trafficStats.menus, color: TRAFFIC_COLORS.views },
+              { title: '많이 본 식당 TOP 10', rows: trafficStats.restaurants, color: TRAFFIC_COLORS.visits },
+              { title: '유입 경로', rows: trafficStats.referers, color: TRAFFIC_COLORS.third },
+            ]" :key="box.title">
+            <h3 class="text-sm font-bold text-gray-700 mb-2">{{ box.title }}</h3>
+            <div v-if="box.rows.length === 0" class="text-xs text-gray-400 italic py-2">아직 기록이 없어요</div>
+            <div v-else class="space-y-1.5">
+              <div v-for="r in box.rows" :key="r.id || r.name" class="flex items-center gap-2 text-xs">
+                <button v-if="r.id" type="button" @click="openReadOnlyModal(r.id)" class="w-28 truncate text-left font-medium text-gray-700 hover:underline">{{ r.name }}</button>
+                <span v-else class="w-28 truncate text-gray-700">{{ r.name }}</span>
+                <div class="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden"><div class="h-full rounded-full" :style="{ background: box.color, width: (r.count / trafficMax(box.rows) * 100) + '%' }"></div></div>
+                <span class="w-12 text-right font-bold text-gray-600">{{ r.count.toLocaleString() }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 기기: 도넛 -->
+          <div>
+            <h3 class="text-sm font-bold text-gray-700 mb-2">기기</h3>
+            <div v-if="trafficDevices.length === 0" class="text-xs text-gray-400 italic py-2">아직 기록이 없어요</div>
+            <div v-else class="flex items-center gap-5">
+              <svg viewBox="0 0 42 42" class="w-28 h-28 -rotate-90 shrink-0" role="img" :aria-label="trafficDevices.map(d => d.name + ' ' + d.pct + '%').join(', ')">
+                <circle cx="21" cy="21" r="15.915" fill="none" stroke="#f3f4f6" stroke-width="6"></circle>
+                <circle v-for="d in trafficDevices" :key="d.name" cx="21" cy="21" r="15.915" fill="none" :stroke="d.color" stroke-width="6"
+                  :stroke-dasharray="Math.max(0, d.pct - (trafficDevices.length > 1 ? 1 : 0)) + ' ' + (100 - d.pct + (trafficDevices.length > 1 ? 1 : 0))" :stroke-dashoffset="-d.offset"></circle>
+              </svg>
+              <div class="space-y-1.5 text-xs">
+                <div v-for="d in trafficDevices" :key="d.name" class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-sm" :style="{ background: d.color }"></span>
+                  <span class="text-gray-700 w-12">{{ d.name }}</span>
+                  <span class="font-bold text-gray-600">{{ d.pct }}%</span>
+                  <span class="text-gray-400">({{ d.count.toLocaleString() }})</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>

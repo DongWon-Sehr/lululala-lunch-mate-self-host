@@ -12,6 +12,8 @@ export function loadEnv(src = {}) {
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean),
     google: { clientId: src.GOOGLE_CLIENT_ID || '', clientSecret: src.GOOGLE_CLIENT_SECRET || '' },
+    // 방문 통계(관리자 설정, SUPER_ADMIN): 셋 다 있어야 켜진다. 토큰에 Account Analytics Read 권한 필요
+    cfAnalytics: { token: src.CLOUDFLARE_API_TOKEN || '', accountId: src.CLOUDFLARE_ACCOUNT_ID || '', siteTag: src.CF_ANALYTICS_SITE_TAG || '' },
   };
   env.providers = env.google.clientId && env.google.clientSecret ? ['google'] : [];
 
