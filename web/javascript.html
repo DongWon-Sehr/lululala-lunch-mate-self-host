@@ -2110,9 +2110,10 @@
           .withSuccessHandler((res) => {
             mapForm.value.saving = false;
             if (!res || !res.success) { mapForm.value.error = res && res.message ? res.message : '저장하지 못했습니다.'; return; }
-            const mapUrl = res.data.mapUrl;
-            if (selectedRestaurant.value.id === id) selectedRestaurant.value = { ...selectedRestaurant.value, mapUrl };
-            restaurants.value = restaurants.value.map((r) => (r.id === id ? { ...r, mapUrl } : r));
+            const { mapUrl, lat, lng } = res.data; // 임베드 주소에 좌표가 있으면 서버가 핀도 옮겨 준다
+            if (selectedRestaurant.value.id === id) selectedRestaurant.value = { ...selectedRestaurant.value, mapUrl, lat, lng };
+            restaurants.value = restaurants.value.map((r) => (r.id === id ? { ...r, mapUrl, lat, lng } : r));
+            if (lat == null) autoLocate([{ ...res.data, mapUrl: "" }]); // 서버가 방금 주소를 읽어 봤으니 검색만
             mapForm.value.visible = false;
             showToast(res.message);
           })
@@ -2309,6 +2310,7 @@
               menuMap.value[String(res.data.id)] = updatedMenus;
 
               updateRestaurantLocalState(res.data, isEdit);
+              if (!isEdit) autoLocate([res.data]); // 새 식당은 지도 핀 위치를 바로 찾는다
 
               isSubmitting.value = false;
 
@@ -2577,12 +2579,16 @@
       const MAP_FALLBACK_CENTER = { lat: 37.5143, lng: 127.0319 }; // 핀이 하나도 없을 때의 첫 화면(학동역 근처)
       const listView = ref("list"); // list | map
       const mapState = ref("idle"); // idle | loading | ready | failed
-      const mapEditing = ref(false); // 위치 편집: 핀이나 아래 칩을 고른 뒤 지도를 누르면 그 자리로
-      const mapMovingId = ref(null);
-      const mapFinding = ref(null); // 자동 찾기 진행 { done, total, missed: [이름] }
       let kakaoMap = null;
       let mapOverlays = [];
       const canEditMap = computed(() => canEditRestaurant.value && !isViewer.value);
+      // 핀들의 위도·경도 중앙값(멀리 떨어진 몇 곳에 끌려가지 않게). 지도 첫 화면·자동 찾기 검색 중심
+      const pinCenter = () => {
+        const all = restaurants.value.filter((r) => r.lat != null);
+        if (!all.length) return MAP_FALLBACK_CENTER;
+        const mid = (k) => all.map((r) => r[k]).sort((a, b) => a - b)[Math.floor(all.length / 2)];
+        return { lat: mid("lat"), lng: mid("lng") };
+      };
       const mappedRestaurants = computed(() => filteredRestaurants.value.filter((r) => r.lat != null));
       const unmappedRestaurants = computed(() => filteredRestaurants.value.filter((r) => r.lat == null));
       let kakaoLoading = null;
@@ -2600,7 +2606,7 @@
         mapOverlays = mappedRestaurants.value.map((r) => {
           const el = document.createElement("button");
           el.type = "button";
-          el.className = "map-pin" + (r.id === mapMovingId.value ? " is-moving" : "");
+          el.className = "map-pin";
           el.setAttribute("aria-label", `${r.name} 평점 ${r.rate || "없음"}`);
           const name = document.createElement("span");
           name.className = "map-pin-name";
@@ -2613,15 +2619,15 @@
           el.addEventListener("mouseleave", hideTooltip);
           el.addEventListener("click", () => {
             hideTooltip();
-            if (mapEditing.value) mapMovingId.value = r.id;
-            else openModal(r.id);
+            openModal(r.id);
           });
           const o = new kakao.maps.CustomOverlay({ position: new kakao.maps.LatLng(r.lat, r.lng), content: el, yAnchor: 1, clickable: true });
           o.setMap(kakaoMap);
           return o;
         });
       };
-      const savePosition = (id, lat, lng) =>
+      // 핀 위치를 바꾸는 RPC(apiUpdateRestaurantPosition·apiUpdateRestaurantMap) 결과의 lat·lng 를 화면 목록에 반영
+      const savePosition = (fn, id, ...args) =>
         new Promise((resolve) =>
           google.script.run
             .withSuccessHandler((res) => {
@@ -2629,7 +2635,7 @@
               resolve(res);
             })
             .withFailureHandler(() => resolve(null))
-            .apiUpdateRestaurantPosition(id, lat, lng)
+            [fn](id, ...args)
         );
       const initRestaurantMap = async () => {
         mapState.value = "loading";
@@ -2642,24 +2648,20 @@
         await nextTick();
         const box = document.getElementById("restaurantMap");
         if (!box || listView.value !== "map") return;
-        // 첫 화면: 핀들의 중앙값(멀리 떨어진 몇 곳에 끌려 서울 전체로 멀어지지 않게) 근처 동네
-        const mid = (k) => mappedRestaurants.value.map((r) => r[k]).sort((a, b) => a - b)[Math.floor(mappedRestaurants.value.length / 2)];
-        const center = mappedRestaurants.value.length ? { lat: mid("lat"), lng: mid("lng") } : MAP_FALLBACK_CENTER;
+        const center = pinCenter();
         kakaoMap = new kakao.maps.Map(box, { center: new kakao.maps.LatLng(center.lat, center.lng), level: 4 });
         kakaoMap.addControl(new kakao.maps.ZoomControl(), kakao.maps.ControlPosition.RIGHT);
         // 멀리 보면 이름을 빼고 점만(겹침 줄이기)
         const markFar = () => box.classList.toggle("is-far", kakaoMap.getLevel() >= 6);
         kakao.maps.event.addListener(kakaoMap, "zoom_changed", markFar);
-        kakao.maps.event.addListener(kakaoMap, "click", async (e) => {
-          const id = mapMovingId.value;
-          if (!mapEditing.value || !id) return;
-          mapMovingId.value = null;
-          const res = await savePosition(id, e.latLng.getLat(), e.latLng.getLng());
-          showToast(res && res.success ? res.message : (res && res.message) || "저장하지 못했습니다.");
-        });
         markFar();
         mapState.value = "ready";
         renderMapPins();
+        // 예전에 등록돼 위치가 없는 식당은 지도를 처음 열 때 한 번 채운다
+        if (!backfilled) {
+          backfilled = true;
+          autoLocate(restaurants.value.filter((r) => r.lat == null));
+        }
       };
       const setListView = (view) => {
         listView.value = view;
@@ -2668,29 +2670,35 @@
         else {
           kakaoMap = null; // v-if 로 지도 칸이 사라짐: 다시 열면 새로 만든다
           mapOverlays = [];
-          mapEditing.value = false;
-          mapMovingId.value = null;
         }
       };
-      // 위치 없는 식당을 카카오 장소 검색(위치 검색어 → 없으면 이름, 지금 지도 중심 3km 안 첫 결과)으로 찾아 저장. 틀리면 위치 편집으로 옮긴다
-      const findMissingPositions = async () => {
-        if (!kakaoMap || mapFinding.value) return;
-        const targets = restaurants.value.filter((r) => r.lat == null);
-        const places = new kakao.maps.services.Places();
-        const search = (q) =>
-          new Promise((resolve) => places.keywordSearch(q, (data, status) => resolve(status === kakao.maps.services.Status.OK ? data[0] : null), { location: kakaoMap.getCenter(), radius: 3000 }));
-        mapFinding.value = { done: 0, total: targets.length, missed: [] };
-        for (const r of targets) {
-          const hit = (r.location && (await search(r.location))) || (await search(r.name));
-          const res = hit && (await savePosition(r.id, Number(hit.y), Number(hit.x)));
-          if (!res || !res.success) mapFinding.value.missed.push(r.name);
-          mapFinding.value.done++;
-        }
-        const { total, missed } = mapFinding.value;
-        mapFinding.value = null;
-        showAlert(`${total - missed.length}곳의 위치를 찾았어요.` + (missed.length ? ` 못 찾은 ${missed.length}곳은 위치 편집에서 직접 찍어 주세요: ${missed.join(", ")}` : ""));
-      };
-      watch([mappedRestaurants, mapMovingId], renderMapPins);
+      // 핀 위치 자동: 위치가 없는 식당을 카카오 장소 검색(위치 검색어 → 없으면 이름, 핀 중심 3km 안 첫 결과)으로 찾아 저장.
+      // 식당 등록·임베드 주소 등록(좌표 없는 주소) 때, 그리고 지도를 처음 열 때(예전 식당) 부른다. 바로잡기는 임베드 주소 등록으로.
+      let backfilled = false;
+      let locating = Promise.resolve();
+      const autoLocate = (targets) =>
+        (locating = locating.then(async () => {
+          if (!KAKAO_MAP_KEY || !canEditMap.value || !targets.length) return;
+          try {
+            await loadKakaoMap();
+          } catch {
+            return;
+          }
+          const places = new kakao.maps.services.Places();
+          const c = pinCenter();
+          const near = { location: new kakao.maps.LatLng(c.lat, c.lng), radius: 3000 };
+          const search = (q) => new Promise((resolve) => places.keywordSearch(q, (data, status) => resolve(status === kakao.maps.services.Status.OK ? data[0] : null), near));
+          const hasPin = (id) => restaurants.value.find((x) => x.id === id)?.lat != null;
+          for (const r of targets) {
+            if (hasPin(r.id)) continue;
+            // 예전에 저장한 좌표 없는 임베드 주소: 다시 저장하면 서버가 Google 퍼가기 페이지에서 좌표를 읽는다(검색보다 정확)
+            if (r.mapUrl) await savePosition("apiUpdateRestaurantMap", r.id, r.mapUrl);
+            if (hasPin(r.id)) continue;
+            const hit = (r.location && (await search(r.location))) || (await search(r.name));
+            if (hit) await savePosition("apiUpdateRestaurantPosition", r.id, Number(hit.y), Number(hit.x));
+          }
+        }));
+      watch(mappedRestaurants, renderMapPins);
       const toggleFilter = () => (isFilterOpen.value = !isFilterOpen.value);
       const toggleFilterItem = (type, value) => {
         const idx = filters.value[type].indexOf(value);
@@ -3789,14 +3797,9 @@
         KAKAO_MAP_KEY,
         listView,
         mapState,
-        mapEditing,
-        mapMovingId,
-        mapFinding,
-        canEditMap,
         mappedRestaurants,
         unmappedRestaurants,
         setListView,
-        findMissingPositions,
         setAdminUserStatus,
         isAdminLoading,
         USER_FORM_TITLES,

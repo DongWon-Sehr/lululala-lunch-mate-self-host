@@ -693,25 +693,10 @@
   <!-- 지도 보기: 위 필터·검색 결과를 핀으로. 핀에 올리면 리스트와 같은 툴팁, 누르면 식당 상세 -->
   <div v-else class="bg-white rounded-lg shadow flex flex-col">
     <div class="p-3 border-b bg-gray-50 rounded-t-lg flex flex-wrap items-center gap-2 text-xs text-gray-500">
-      <span>지도에 <strong class="text-orange-600">{{ mappedRestaurants.length }}</strong>곳<template v-if="unmappedRestaurants.length"> · 위치 없음 {{ unmappedRestaurants.length }}곳</template></span>
-      <div v-if="canEditMap && mapState === 'ready'" class="ml-auto flex gap-2">
-        <button v-if="mapEditing && unmappedRestaurants.length" type="button" @click="findMissingPositions" :disabled="!!mapFinding" class="px-2 py-1 rounded border bg-white font-bold text-gray-600 hover:bg-gray-100 disabled:opacity-50">
-          {{ mapFinding ? '찾는 중 ' + mapFinding.done + '/' + mapFinding.total : '위치 자동 찾기' }}
-        </button>
-        <button type="button" @click="mapEditing = !mapEditing; mapMovingId = null" :disabled="!!mapFinding" :class="['px-2 py-1 rounded border font-bold disabled:opacity-50', mapEditing ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 hover:bg-gray-100']">
-          <i class="ph ph-map-pin-line" aria-hidden="true"></i> {{ mapEditing ? '편집 끝내기' : '위치 편집' }}
-        </button>
-      </div>
-    </div>
-    <div v-if="mapEditing" class="px-3 py-2 border-b text-xs bg-blue-50 text-blue-700">
-      <template v-if="mapMovingId">지도에서 <strong>{{ (restaurants.find(r => r.id === mapMovingId) || {}).name }}</strong> 의 자리를 누르세요.</template>
-      <template v-else>옮길 핀을 누르거나 아래 위치 없는 식당을 고른 뒤, 지도에서 자리를 누르세요.</template>
-      <div v-if="unmappedRestaurants.length" class="flex flex-wrap gap-1 mt-2 max-h-24 overflow-y-auto">
-        <button v-for="r in unmappedRestaurants" :key="r.id" type="button" @click="mapMovingId = r.id" :class="['px-2 py-0.5 rounded-full border', mapMovingId === r.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 hover:bg-gray-50']">{{ r.name }}</button>
-      </div>
+      <span>지도에 <strong class="text-orange-600">{{ mappedRestaurants.length }}</strong>곳<template v-if="unmappedRestaurants.length"> · 위치 없음 {{ unmappedRestaurants.length }}곳(식당 상세의 [위치 정보 수정하기]로 등록)</template></span>
     </div>
     <div class="relative h-[60vh] min-h-[360px]">
-      <div id="restaurantMap" :class="['absolute inset-0 rounded-b-lg overflow-hidden', mapEditing && mapMovingId ? 'is-placing' : '']"></div>
+      <div id="restaurantMap" class="absolute inset-0 rounded-b-lg overflow-hidden"></div>
       <div v-if="mapState !== 'ready'" class="absolute inset-0 flex items-center justify-center text-sm text-gray-500 bg-white/80">
         <template v-if="mapState === 'failed'">지도를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</template>
         <template v-else><i class="ph ph-spinner animate-spin text-2xl text-orange-500 mr-2"></i>지도를 불러오는 중...</template>

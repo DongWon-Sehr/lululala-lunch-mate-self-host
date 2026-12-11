@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { nowIso } from '../db.js';
 import { calculateAveragePrice, updateMenus } from './menu.js';
-import { embedPosition, isPosition, parseMapEmbed } from '../mapEmbed.js';
+import { embedPosition, fetchEmbedPosition, isPosition, parseMapEmbed } from '../mapEmbed.js';
 import { fail, ok, thrown } from './util.js';
 
 const SELECT = `
@@ -95,8 +95,8 @@ export async function apiUpdateRestaurantMap({ db }, id, input) {
   if (!existing) return fail('식당을 찾을 수 없습니다.');
   const { url, error } = parseMapEmbed(input);
   if (error) return fail(error);
-  // 새 주소에 좌표가 있으면 지도 보기 핀도 그리로 옮긴다(없거나 삭제면 핀은 그대로)
-  const pos = embedPosition(url);
+  // 새 주소의 좌표(주소 안, 없으면 Google 퍼가기 페이지)로 지도 보기 핀도 옮긴다(못 읽거나 삭제면 핀은 그대로)
+  const pos = url ? embedPosition(url) || (await fetchEmbedPosition(url)) : null;
   await db
     .prepare('UPDATE restaurant SET map_embed_url = ?, lat = COALESCE(?, lat), lng = COALESCE(?, lng), updated_at = ? WHERE id = ?')
     .bind(url || null, pos?.lat ?? null, pos?.lng ?? null, nowIso(), existing.id)
