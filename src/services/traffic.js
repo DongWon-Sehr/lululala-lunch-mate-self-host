@@ -14,10 +14,10 @@ const MENU_LABELS = {
   '/hall-of-fame': '명예의 전당',
   '/mypage': '마이페이지',
 };
-const menuOf = (path) =>
-  MENU_LABELS[path] || (RESTAURANT_DETAIL.test(path) ? '식당 상세' : path.startsWith('/admin') ? '관리자 설정' : '기타');
-// 묶인 줄의 주소 표기(화면에서 메뉴명 아래). 기타는 실제 주소 몇 개
-const MENU_URIS = { ...Object.fromEntries(Object.entries(MENU_LABELS).map(([uri, label]) => [label, uri])), '식당 상세': '/restaurants/<id>', '관리자 설정': '/admin/*' };
+// 메뉴가 아닌 주소(로그인 화면·관리자 설정·그 밖)는 null: 메뉴별 조회에서 뺀다
+const menuOf = (path) => MENU_LABELS[path] || (RESTAURANT_DETAIL.test(path) ? '식당 상세' : null);
+// 화면에서 메뉴명 아래에 보이는 주소
+const MENU_URIS = { ...Object.fromEntries(Object.entries(MENU_LABELS).map(([uri, label]) => [label, uri])), '식당 상세': '/restaurants/<id>' };
 
 const LIMITS = { total: 1, hourly: 1000, paths: 1000, countries: 100 };
 const group = (field, dims) =>
@@ -70,14 +70,11 @@ export function summarizeTraffic(acc, names, days, now = new Date()) {
   const rows = (k) => acc?.[k] || [];
   const top = (k, dim, empty = '(알 수 없음)') => rows(k).map((r) => ({ name: r.dimensions[dim] || empty, count: r.count }));
   const menus = {};
-  const otherPaths = new Set();
   const restaurants = {};
   for (const r of rows('paths')) {
     const path = r.dimensions.requestPath || '';
-    if (path === '/login') continue; // 로그인 화면은 메뉴가 아니다(메뉴별 조회에서 뺌)
     const label = menuOf(path);
-    menus[label] = (menus[label] || 0) + r.count;
-    if (label === '기타') otherPaths.add(path || '(알 수 없음)');
+    if (label) menus[label] = (menus[label] || 0) + r.count;
     const id = path.match(RESTAURANT_DETAIL)?.[1];
     if (id) restaurants[id] = (restaurants[id] || 0) + r.count;
   }
@@ -89,7 +86,7 @@ export function summarizeTraffic(acc, names, days, now = new Date()) {
     visits: rows('total')[0]?.sum?.visits || 0,
     series: buckets(rows('hourly'), days, now),
     menus: Object.entries(menus)
-      .map(([name, count]) => ({ name, uri: MENU_URIS[name] || [...otherPaths].slice(0, 3).join(', ') + (otherPaths.size > 3 ? ' …' : ''), count }))
+      .map(([name, count]) => ({ name, uri: MENU_URIS[name], count }))
       .sort(byCount),
     restaurants: Object.entries(restaurants)
       .map(([id, count]) => ({ id, name: names[id] || '(삭제된 식당)', count }))
