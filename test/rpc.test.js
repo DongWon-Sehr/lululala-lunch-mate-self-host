@@ -308,6 +308,7 @@ test('viewer (로그인 없이 둘러보기): read-only RPCs only, no emails, li
     ['apiAddRestaurant', [{ name: '새집', category: '한식' }]],
     ['apiDeleteRestaurant', [id]],
     ['apiUpdateRestaurantMap', [id, '']],
+    ['apiUpdateRestaurantPosition', [id, 37.5, 127]],
     ['apiDismissTutorial', ['x']],
     ['apiUpdateMyProfile', [{ name: 'x' }]],
     ['apiGetAllUsers', []],

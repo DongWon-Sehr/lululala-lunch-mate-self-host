@@ -232,4 +232,67 @@
   .review-highlight {
     animation: flash-bg 2s ease-out;
   }
+  /* 지도 보기 핀(카카오맵 CustomOverlay 안의 버튼): 이름·평점 말풍선, 멀리 보면(.is-far) 점만 */
+  .map-pin {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 7px;
+    padding: 3px 8px;
+    border: 2px solid #fff;
+    border-radius: 9999px;
+    background: #ea580c;
+    color: #fff;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    cursor: pointer;
+  }
+  .map-pin::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: -8px;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: #ea580c;
+    border-bottom: 0;
+  }
+  .map-pin:hover,
+  .map-pin:focus-visible {
+    background: #9a3412;
+    outline: none;
+  }
+  .map-pin:hover::after,
+  .map-pin:focus-visible::after {
+    border-top-color: #9a3412;
+  }
+  .map-pin.is-moving {
+    background: #2563eb;
+  }
+  .map-pin.is-moving::after {
+    border-top-color: #2563eb;
+  }
+  .map-pin-rate {
+    font-weight: 600;
+    opacity: 0.9;
+  }
+  .is-far .map-pin {
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    margin-bottom: 0;
+  }
+  .is-far .map-pin > span,
+  .is-far .map-pin::after {
+    display: none;
+  }
+  .is-placing,
+  .is-placing * {
+    cursor: crosshair !important;
+  }
 </style>

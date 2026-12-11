@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { nowIso } from '../db.js';
 import { calculateAveragePrice, updateMenus } from './menu.js';
-import { parseMapEmbed } from '../mapEmbed.js';
+import { embedPosition, isPosition, parseMapEmbed } from '../mapEmbed.js';
 import { fail, ok, thrown } from './util.js';
 
 const SELECT = `
@@ -13,6 +13,7 @@ const SELECT = `
   FROM restaurant r`;
 
 const toRestaurant = (r) => ({
+  ...(r.lat != null ? { lat: r.lat, lng: r.lng } : embedPosition(r.map_embed_url) || { lat: null, lng: null }), // 지도 보기 핀
   id: r.id,
   name: r.name,
   category: r.category,
@@ -94,8 +95,22 @@ export async function apiUpdateRestaurantMap({ db }, id, input) {
   if (!existing) return fail('식당을 찾을 수 없습니다.');
   const { url, error } = parseMapEmbed(input);
   if (error) return fail(error);
-  await db.prepare('UPDATE restaurant SET map_embed_url = ?, updated_at = ? WHERE id = ?').bind(url || null, nowIso(), existing.id).run();
+  // 새 주소에 좌표가 있으면 지도 보기 핀도 그리로 옮긴다(없거나 삭제면 핀은 그대로)
+  const pos = embedPosition(url);
+  await db
+    .prepare('UPDATE restaurant SET map_embed_url = ?, lat = COALESCE(?, lat), lng = COALESCE(?, lng), updated_at = ? WHERE id = ?')
+    .bind(url || null, pos?.lat ?? null, pos?.lng ?? null, nowIso(), existing.id)
+    .run();
   return ok(await getRestaurant(db, existing.id), url ? '위치 정보를 저장했습니다.' : '위치 정보를 삭제했습니다.');
+}
+
+/** 지도 보기 핀 위치 저장(카카오맵에서 찍기·자동 찾기). 위치 정보와 같은 권한(로그인한 사용자, 둘러보기 불가). */
+export async function apiUpdateRestaurantPosition({ db }, id, lat, lng) {
+  const existing = await db.prepare('SELECT id FROM restaurant WHERE id = ? AND enabled = 1').bind(String(id ?? '')).first();
+  if (!existing) return fail('식당을 찾을 수 없습니다.');
+  if (!isPosition(Number(lat), Number(lng))) return fail('지도 위치가 올바르지 않습니다.');
+  await db.prepare('UPDATE restaurant SET lat = ?, lng = ?, updated_at = ? WHERE id = ?').bind(Number(lat), Number(lng), nowIso(), existing.id).run();
+  return ok(await getRestaurant(db, existing.id), '지도 위치를 저장했습니다.');
 }
 
 export async function apiDeleteRestaurant({ db }, id) {

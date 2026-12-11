@@ -132,7 +132,7 @@ async function route(app, request, url) {
     if (user.viewer && !detail && !VIEWER_PATHS.includes(url.pathname)) return new Response(null, { status: 302, headers: { Location: '/restaurants' } });
     if (!pages.indexHtml) return sendError(pages, request, url.pathname, 503);
     const seen = await countAppOpen(db, user, parseCookies(request.headers.get('cookie'))[SEEN_COOKIE], { secure: app.env.appOrigin.startsWith('https://') });
-    return withSource(app, request, sendHtml(200, pages.indexHtml, seen ? { 'Set-Cookie': seen } : {}));
+    return withSource(app, request, sendHtml(200, pages.indexHtml.replace('{{kakaoMapKey}}', app.env.kakaoMapKey), seen ? { 'Set-Cookie': seen } : {}));
   }
   return sendError(pages, request, url.pathname, 404);
 }
