@@ -274,7 +274,10 @@
       // One watch covers every place that assigns currentTab / adminTab; popstate only restores, so no duplicate push.
       watch([currentTab, adminTab], ([tab, sub]) => {
         const path = tab === "admin" ? ADMIN_TAB_PATHS[sub] : VIEW_PATHS[tab] || VIEW_PATHS.list;
-        if (location.pathname !== path) history.pushState(null, "", path);
+        // 식당 상세(보기·읽기 전용)를 띄운 채 다른 메뉴로 가면 닫는다. 상세 주소 기록은 새 메뉴 주소로 바꿔(뒤로 가기에 상세가 다시 뜨지 않게)
+        const onDetail = Boolean(restaurantIdFromPath(location.pathname));
+        if (modalOpen.value && (modalMode.value === "view" || modalMode.value === "readonly")) closeModal({ keepHistory: true });
+        if (location.pathname !== path) history[onDetail ? "replaceState" : "pushState"](null, "", path);
       });
       window.addEventListener("popstate", () => {
         const restId = restaurantIdFromPath(location.pathname);
@@ -2115,11 +2118,11 @@
           .apiUpdateRestaurantMap(id, parsed.url);
       };
 
-      const closeModal = () => {
+      const closeModal = ({ keepHistory = false } = {}) => {
         if (isSubmitting.value) return;
         mapForm.value.visible = false;
         modalOpen.value = false;
-        if (restaurantIdFromPath(location.pathname)) {
+        if (!keepHistory && restaurantIdFromPath(location.pathname)) {
           if (history.state?.restaurantModal) history.back(); // popstate restores the menu's path
           else history.replaceState(null, "", VIEW_PATHS[currentTab.value] || VIEW_PATHS.list); // landed on the detail link
         }
