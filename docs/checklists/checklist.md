@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.43  
-**최근작성일:** 2026.12.11 15:08:39  
+**버전:** Draft 0.44  
+**최근작성일:** 2026.12.11 15:14:25  
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -27,6 +27,7 @@
 - [x] `docs/architecture/design.md`
 - [x] `docs/policies/policy.md`
 - [x] `docs/checklists/checklist.md`
+- [x] README 축약(회사·부서명 제외), 변경 이력 `docs/CHANGELOG.md`·운영 절차 `docs/operations/operations.md` 로 분리
 - [ ] 사용자 미결 사항 확인(아래 "미결" 절)
 
 ## 1. 스캐폴드·DB·시드
