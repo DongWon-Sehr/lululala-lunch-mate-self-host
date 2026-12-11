@@ -43,41 +43,88 @@
     const fit = Math.floor(((2 * Math.PI * 120) / n) * 0.62);
     return fit < 7 ? 0 : Math.max(9, Math.min(15, fit));
   };
-  // 핀(물방울) 흔들림: 칸 경계마다 원판 테 위의 못이 핀 끝을 회전 방향으로 밀다가(접촉 구간 w 동안 0 → PUSH 도)
-  // 지나치면 놓고, 핀은 감쇠 스프링으로 돌아온다. 빠르면 돌아오기 전에 다음 못이 와서 젖힌 채 잘게 떨리고,
-  // 느리면 크게 젖혀졌다 흔들리며 복귀한다. 1ms 고정 소스텝 적분이라 프레임레이트와 무관.
-  // pin = { deg, vel(도/초) }, rot0→rot1 은 이 프레임의 원판 회전(라디안), dt 초. 양수 deg = 핀 끝이 회전 방향(오른쪽)으로.
-  const WHEEL_PIN = { push: 22, max: 30, min: -12, k: 420, c: 9 }; // 강성 k(1/s²), 감쇠 c(1/s): ω≈20.5rad/s, ζ≈0.22
-  const wheelPegWidth = (n) => Math.min(0.12, ((2 * Math.PI) / n) * 0.45); // 못이 핀을 미는 구간(라디안)
-  // 멈춘 자리에서 못이 아직 핀을 누르고 있으면, 핀 스프링이 원판을 그만큼 되밀어 못이 핀에서 떨어진 자리.
-  // 되미는 방향은 지나온 경계에서 멀어지는 쪽이라 포인터 아래 칸은 바뀌지 않는다.
-  const wheelRockBack = (rotation, n) => {
+  // 핀(물방울) 흔들림: 그려진 모양 그대로 부딪힌다. 핀은 머리 원(반지름 11) + 끝으로 좁아지는 원뿔(끝까지 32, 흰 테 1px),
+  // 못은 원판 테의 원(캔버스 반지름 187 자리, 반지름 3.5·칸 40개 넘으면 2, 테 0.6px). 못이 핀에 파고들면 핀을 밀어
+  // 겹치지 않는 가장 가까운 각도로 젖히고(옆면을 타고 넘어가면 놓음), 핀은 감쇠 스프링으로 돌아온다. 빠르면 돌아오기 전에
+  // 다음 못이 와서 젖힌 채 잘게 떨리고, 느리면 크게 젖혀졌다 흔들리며 복귀한다. 1ms 고정 소스텝 적분이라 프레임레이트와 무관.
+  // pin = { deg, vel(도/초) }, 양수 deg = 핀 끝이 회전 방향(오른쪽)으로. geom = 화면 px 단위
+  // { dy: 핀 축에서 원판 중심까지 아래로, R: 못 원의 반지름, r: 못 반지름 } (wheelGeomOf). 없으면 부딪히지 않는다.
+  const WHEEL_PIN = { max: 30, min: -12, k: 420, c: 9 }; // 강성 k(1/s²), 감쇠 c(1/s): ω≈20.5rad/s, ζ≈0.22
+  const WHEEL_PEG_RING = 187; // 캔버스(400) 단위 못 중심 반지름 = 반지름 196 - 9
+  const wheelPegRadius = (n) => (n > 40 ? 2 : 3.5);
+  // 핀 축이 원점, 핀 방향이 +y 인 좌표에서 점까지 핀 바깥 테두리의 거리(안이면 음수)
+  const wheelPinDist = (x, y) => {
+    const seg = (ax, ay, bx, by) => {
+      const vx = bx - ax, vy = by - ay;
+      const t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)));
+      return Math.hypot(x - ax - t * vx, y - ay - t * vy);
+    };
+    const inCone = y >= 3.78 && y <= 32 && Math.abs(x) <= (10.33 * (32 - y)) / 28.22;
+    const cone = inCone ? -1 : Math.min(seg(0, 32, -10.33, 3.78), seg(0, 32, 10.33, 3.78));
+    return Math.min(Math.hypot(x, y) - 11, cone) - 1;
+  };
+  // 핀이 deg 일 때 포인터에서 시계 반대 방향으로 g(라디안, 양수 = 왼쪽) 떨어진 못: 겹침 깊이(양수면 겹침)와 핀 기준 좌우(음수 = 핀 왼쪽)
+  const wheelPegHit = (deg, g, geom) => {
+    const cx = -geom.R * Math.sin(g), cy = geom.dy - geom.R * Math.cos(g);
+    const t = (deg * Math.PI) / 180;
+    const x = cx * Math.cos(t) - cy * Math.sin(t), y = cx * Math.sin(t) + cy * Math.cos(t);
+    return { pen: geom.r - wheelPinDist(x, y), side: x };
+  };
+  // 포인터 양옆 두 못의 각도(왼쪽 ≥ 0, 오른쪽 < 0)
+  const wheelNearPegs = (rotation, n) => {
     const step = (2 * Math.PI) / n;
     const gap = ((((1.5 * Math.PI - rotation) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) % step;
-    const w = wheelPegWidth(n);
-    return gap < w ? rotation - (w - gap) : rotation;
+    return n > 1 ? [gap, gap - step] : [gap];
   };
-  const wheelPinStep = (pin, rot0, rot1, dt, n, contact = true) => {
+  // 원판이 멈춘 순간 핀(deg)이 못에 걸려 있으면, 핀 스프링이 그 못을 밀어 원판을 조금 되돌린 자리.
+  // 걸렸는지: 멈춘 원판에서 핀을 지금 각도부터 0도 쪽으로 돌려 보다 못에 막히면 걸린 것. 핀이 오른쪽으로 젖혀져
+  // 왼쪽 못에 막히면 원판을 뒤로, 왼쪽으로 젖혀져 오른쪽 못에 막히면 앞으로, 쉬는 핀(0도)이 그 못에 닿지 않을 때까지.
+  // 못이 포인터를 넘나들면 칸이 바뀐다(진짜 돌림판처럼). 당첨은 되돌린 자리로 정한다.
+  const wheelRockBack = (rotation, n, geom, deg = 0) => {
+    if (!geom || n < 2) return rotation;
     const step = (2 * Math.PI) / n;
-    const w = wheelPegWidth(n);
+    const a = 1.5 * Math.PI - rotation;
+    const k0 = Math.floor(a / step);
+    const dir = deg > 0 ? -1 : 1; // 원판을 돌릴 방향(-1 = 뒤로)
+    for (let d = deg; Math.abs(d) > 0.05; d -= Math.sign(deg) * 0.05) {
+      for (const k of [k0, k0 + 1]) {
+        const g = a - k * step;
+        if (wheelPegHit(d - Math.sign(deg) * 0.05, g, geom).pen <= 0) continue;
+        // 그 못이 쉬는 핀의 원래 쪽(뒤로면 포인터 왼쪽, 앞으로면 오른쪽)으로 돌아가 닿지 않을 때까지
+        let move = 0;
+        const wrongSide = (m) => (dir < 0 ? g + m <= 0 : g - m >= 0);
+        while ((wheelPegHit(0, g - dir * move, geom).pen > 0 || wrongSide(move)) && move < step) move += 0.0005;
+        return rotation + dir * move;
+      }
+    }
+    return rotation;
+  };
+  const wheelPinStep = (pin, rot0, rot1, dt, n, geom) => {
     const subs = Math.max(1, Math.ceil(Math.min(dt, 0.05) / 0.001));
     const h = Math.min(dt, 0.05) / subs;
+    const step = (2 * Math.PI) / n;
     let { deg, vel } = pin;
-    let prevForced = null;
+    let prevA = 1.5 * Math.PI - rot0;
     for (let s = 1; s <= subs; s++) {
+      const before = deg;
       vel += (-WHEEL_PIN.k * deg - WHEEL_PIN.c * vel) * h;
       deg += vel * h;
-      if (contact) {
-        const rot = rot0 + ((rot1 - rot0) * s) / subs;
-        const a = (((1.5 * Math.PI - rot) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-        const gap = a % step; // 다음 못이 핀 축 왼쪽으로 떨어진 각도
-        const forced = gap < w ? WHEEL_PIN.push * (1 - gap / w) : null;
-        if (forced !== null && deg < forced) {
-          vel = prevForced === null ? Math.max(vel, 0) : Math.max(vel, (forced - prevForced) / h);
-          deg = forced;
+      const a = 1.5 * Math.PI - (rot0 + ((rot1 - rot0) * s) / subs); // 포인터에서 못 k 까지 각도 = a - k·step
+      if (geom) {
+        const k0 = Math.floor(a / step);
+        for (const k of [k0, k0 + 1]) {
+          if (wheelPegHit(deg, a - k * step, geom).pen <= 0) continue;
+          // 한 스텝 전에 핀이 이 못의 어느 쪽에 있었는지로 미는 방향을 정한다(못이 밀든 핀이 스프링으로 부딪히든 같은 쪽에 남게).
+          // 겹친 지금 위치로 정하면 빠를 때 못이 한 스텝에 핀 안쪽 깊이 들어가 반대로 튕겨 나간다.
+          const dir = wheelPegHit(before, prevA - k * step, geom).side < 0 ? 1 : -1;
+          // 겹치지 않을 때까지 0.02도씩(1ms 사이 움직임은 작아서 몇 번이면 된다)
+          let d = deg;
+          for (let i = 0; i < 4000 && wheelPegHit(d, a - k * step, geom).pen > 0; i++) d += 0.02 * dir;
+          vel = dir > 0 ? Math.max(vel, (d - deg) / h) : Math.min(vel, (d - deg) / h);
+          deg = d;
         }
-        prevForced = forced;
       }
+      prevA = a;
       if (deg > WHEEL_PIN.max) { deg = WHEEL_PIN.max; vel = Math.min(vel, 0); }
       if (deg < WHEEL_PIN.min) { deg = WHEEL_PIN.min; vel = Math.max(vel, 0); }
     }
@@ -2463,7 +2510,7 @@
         if (n > 1) {
           for (let i = 0; i < n; i++) {
             ctx.beginPath();
-            ctx.arc(Math.cos(i * step) * (radius - 9), Math.sin(i * step) * (radius - 9), n > 40 ? 2 : 3.5, 0, 2 * Math.PI);
+            ctx.arc(Math.cos(i * step) * WHEEL_PEG_RING, Math.sin(i * step) * WHEEL_PEG_RING, wheelPegRadius(n), 0, 2 * Math.PI);
             ctx.fillStyle = "#ffffff";
             ctx.fill();
             ctx.strokeStyle = "#9a3412"; // orange-800
@@ -2486,6 +2533,15 @@
 
       // 원판 회전은 JS 가 매 프레임 구동한다(감속 easeOutCubic). 같은 각도로 핀 물리(wheelPinStep)를 돌린다.
       const WHEEL_ROCK_MS = 380;
+      // 화면에 실제로 그려진 크기(px)로 핀·못 위치를 잰다. 원판은 화면 폭에 맞춰 줄지만 핀 SVG 는 고정 크기라 기기마다 다르다.
+      // 원판(#wheelDisc)은 회전 중이라 그 테두리 상자를 쓰고, 핀 축은 핀 SVG 머리 중심(14,14).
+      const wheelGeomOf = (disc, pointer, n) => {
+        if (!pointer) return null;
+        const ring = disc.parentElement.getBoundingClientRect();
+        const s = disc.offsetWidth / 400;
+        const pivotY = pointer.parentElement.getBoundingClientRect().top + pointer.offsetTop + 14;
+        return { dy: ring.top + ring.height / 2 - pivotY, R: WHEEL_PEG_RING * s, r: wheelPegRadius(n) * s + 0.6 };
+      };
       let wheelPin = { deg: 0, vel: 0 };
       let wheelSpinId = 0;
       const spinWheel = () => {
@@ -2515,8 +2571,9 @@
         };
         // 최종 위치는 한 바퀴 안에서 균등 무작위. 동작 줄이기여도 회전한다(돌아가는 모습이 기능의 핵심, 레거시와 같음)
         const target = start + (5 + Math.floor(Math.random() * 2)) * 2 * Math.PI + Math.random() * 2 * Math.PI;
-        const rock = wheelRockBack(target, n);
-        const rockMs = rock === target ? 0 : WHEEL_ROCK_MS;
+        const geom = wheelGeomOf(disc, pointer, n);
+        let rock = null; // 멈춘 순간의 핀 상태로 정한다
+        let rockMs = 0;
         const id = ++wheelSpinId;
         const t0 = performance.now();
         let last = t0;
@@ -2530,21 +2587,30 @@
           let r;
           if (t < WHEEL_SPIN_MS) r = start + (target - start) * (1 - Math.pow(1 - t / WHEEL_SPIN_MS, 3));
           else {
+            if (rock === null) {
+              rock = wheelRockBack(target, n, geom, wheelPin.deg);
+              rockMs = rock === target ? 0 : WHEEL_ROCK_MS;
+            }
             const q = rockMs ? Math.min(1, (t - WHEEL_SPIN_MS) / rockMs) : 1;
             r = target + (rock - target) * (0.5 - Math.cos(Math.PI * q) / 2);
           }
           setRot(r);
-          wheelPin = wheelPinStep(wheelPin, prevRot, r, dt, n);
+          wheelPin = wheelPinStep(wheelPin, prevRot, r, dt, n, geom);
           prevRot = r;
           if (pointer) pointer.style.transform = `rotate(${-wheelPin.deg}deg)`;
           if (!done && t >= WHEEL_SPIN_MS + rockMs) {
             done = true;
             finish();
           }
-          if (!done || Math.abs(wheelPin.deg) > 0.05 || Math.abs(wheelPin.vel) > 1) requestAnimationFrame(frame);
+          const settled = Math.abs(wheelPin.deg) <= 0.05 && Math.abs(wheelPin.vel) <= 1;
+          // 칸이 아주 촘촘하면(좁은 화면에 수십 칸) 못 사이가 핀보다 좁아 핀이 못에 기댄 채 멈출 수 있다: 1.5초 넘게 안 서면 그대로 둔다
+          const leaning = done && t > WHEEL_SPIN_MS + rockMs + 1500; // 기댄 핀은 접촉 보정 때문에 속도가 0 이 안 될 수 있어 시간만 본다
+          if (!done || (!settled && !leaning)) requestAnimationFrame(frame);
           else {
-            wheelPin = { deg: 0, vel: 0 };
-            if (pointer) pointer.style.transform = "";
+            if (settled) {
+              wheelPin = { deg: 0, vel: 0 };
+              if (pointer) pointer.style.transform = "";
+            }
             setTimeout(() => id === wheelSpinId && openResult(), 250);
           }
         };

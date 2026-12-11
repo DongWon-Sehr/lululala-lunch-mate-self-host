@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.34  
-**최근작성일:** 2026.12.11 11:33:14  
+**버전:** Draft 0.35  
+**최근작성일:** 2026.12.11 12:44:05  
 **관련 문서:** [design.md](../architecture/design.md) · [policy.md](../policies/policy.md)
 
 > 개발 중에 수시로 갱신한다. 항목을 끝내면 체크하고, 설계와 달라지면 design·policy 문서와 `.env.example` 을 같은 커밋에서 고친다. 담당이 적혀 있지 않은 항목은 개발 에이전트가 맡는다.
@@ -112,7 +112,7 @@
 - [x] CI 액션 v5: `ci.yml`·`deploy.yml` 의 `actions/checkout@v5`·`actions/setup-node@v5`(Node 24 런타임). `cache: npm` 을 이미 명시하고 `package.json` 에 `packageManager` 가 없어 setup-node v5 의 자동 캐시 변경은 영향 없음. YAML 파싱만 확인(실행은 PR CI)
 - [x] 개발용(Fake) 로그인 제거(v3.1.0): `FakeOAuthAdapter`·`/auth/fake`·`/auth/callback/fake`·로그인 화면 폼·`OAUTH_FAKE_ENABLED`·`env.js` localhost 검사 삭제. Google 키는 개발 환경에서도 필수("설정 거부: Google 로그인 키 없음"). 로컬은 포트 3300·`.env`(wrangler pages dev 자동 로드, `--env-file` 은 pages dev 에서 무시됨을 확인), `.dev.vars.example` → `.env.example`. 테스트는 `test/helpers.js` 의 `testGoogleAdapter` 주입(인증 흐름 테스트 의도 유지, 가짜 로그인 전용 env 테스트 6개 삭제·1개 추가). 스모크는 임시 D1 에 세션 행 + 더미 Google 키 바인딩(`npm run smoke` 통과). `migrations/0001` 의 `provider` CHECK 의 'fake' 는 마이그레이션 수정 금지라 남김
 - [x] 명예의 전당(v3.1.0, policy 3.7, design 5장 18): 메뉴 등록 점수 2점 → 1점(`src/services/hallOfFame.js`, `test/rpc.test.js`), 상위 3명 md 이상 시상대 높이(1위 > 2위 > 3위)·2위 은색·3위 동색 대비
-- [x] 오늘 뭐먹지? 원판 개선(v3.1.0, design 5장 19): 3색 칸·경계 못·장식 허브, 라벨 크기·말줄임, 물방울 핀 스프링(`wheelPinStep`)·되밀림, 감속 회전, 회전 중 🥁, 원판 위 결과 카드(X·Esc 닫기, 포커스 이동), 동작 줄이기여도 회전(v3.1.1 수정). 순수 함수 `test/wheel.test.js`
+- [x] 오늘 뭐먹지? 원판 개선(v3.1.0, design 5장 19): 3색 칸·경계 못·장식 허브, 라벨 크기·말줄임, 물방울 핀 스프링(`wheelPinStep`)·되밀림, 감속 회전, 회전 중 🥁, 원판 위 결과 카드(X·Esc 닫기, 포커스 이동), 동작 줄이기여도 회전(v3.1.1 수정), 핀·못 닿음을 그림 모양으로 계산해 빈틈 없앰(v3.4.2). 순수 함수 `test/wheel.test.js`
 - [x] 모바일 화면 정리(v3.1.0, design 5장 8·14·17·20·21): 헤더 메뉴 탭 한 줄 가로 스크롤(스크롤바 숨김, 활성 탭 보이게), 관리자 사용자 관리 모바일 카드 목록(정렬 선택, `apiAdminListUsers.isDev` 배지, `test/org.test.js`), 관리자 화면 폭 `max-w-7xl`, 식당 리스트 모바일 카드 순번 제거, 누구랑 먹지? 안내 문구를 제목 위로, 식당 수정 화면 메뉴명 입력 넘침 수정, 메뉴 `더보기` 가운데 정렬·화살표, 기본 제외 인원 설명 문구
 - [x] ModalTutorial·ModalAlert·토스트, 로딩 문구 (Playwright 1440·1280·390. 390 폭에서 토스트 "결과 이미지 클립보드 복사 완료" 가 두 줄로 접힘은 레거시 동일)
 
