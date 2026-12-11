@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 아키텍처 설계  
-**버전:** Draft 0.38  
-**최근작성일:** 2026.12.11 15:08:39  
+**버전:** Draft 0.39  
+**최근작성일:** 2026.12.11 15:14:25  
 **관련 문서:** [design-v3-cloudflare.md](./design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [checklist.md](../checklists/checklist.md)  
 **레거시:** `../lululala-lunch-mate` (GAS + Google Sheet, v1.4.2, 읽기 전용)
 
@@ -19,7 +19,7 @@
 - DB 는 Cloudflare D1(SQLite) 1개, 바인딩 `DB`. 스키마는 `migrations/*.sql`.
 - 프론트는 레거시 HTML/JS를 그대로 복사하고, `google.script.run` 을 `fetch` 로 바꾸는 shim 을 추가한다. 처음 수정은 로그아웃·관리자 섹션·리뷰 본문 XSS 세 곳이었고, 이후 관리자 설정 화면·메뉴별 주소·공통 컴포넌트(`AppSelect`·`AppMenu`·`AppCombobox`) 등이 늘었다(5장).
 - 인증은 GWS 세션 대신 Google OAuth 간편로그인 + 관리자 승인제다(구성원은 회사 Google 계정, 게스트는 개인 Google 계정). 구조는 `wangbijib-rms-api` 의 인증 모듈을 축소해 재사용한다(4장).
-- 외부 노출은 `https://lululala-lunchmate.pages.dev`(HTTPS 는 Cloudflare). 도메인 연결은 나중에 선택(README).
+- 외부 노출은 `https://lululala-lunchmate.pages.dev`(HTTPS 는 Cloudflare). 도메인 연결은 나중에 선택([operations.md](../operations/operations.md) 6장).
 
 기술 선택(가장 단순한 것):
 
@@ -204,7 +204,7 @@ wangbijib 와 같은 이름을 쓰되 필요한 단계만 둔다.
 - `SUPER_ADMIN`: `SUPER_ADMIN_EMAILS`(쉼표 구분)는 부여만 한다. 기동 시와 로그인 시 목록의 `PENDING`·`APPROVED` 사용자를 `APPROVED`·`SUPER_ADMIN` 으로 올린다(`REJECTED`·`DISABLED` 는 그대로). 목록에 없는 SUPER_ADMIN(앱에서 부여한 경우)은 건드리지 않는다. 앱에서는 SUPER_ADMIN 이 SUPER_ADMIN 을 부여·강등할 수 있다.
 - 게스트 종료일 `expires_on`(YYYY-MM-DD, KST): 그날 23:59:59 KST 까지 이용 가능. "오늘" 은 프로세스 TZ 와 무관하게 UTC+9 로 계산한다(`todayKst`). 지난 GUEST 는 세션 조회·로그인에서 승인되지 않은 것으로 취급하고(`/pending?reason=expired`), 로그인·세션 연장 때의 정리(8.3)가 `DISABLED` 로 바꾸며 세션을 폐기한다. NULL 은 만료 없음(시드 게스트).
 
-- 로그인 없이 둘러보기(v3.3.0): `GET /auth/viewer` → `llm_viewer=1`(HttpOnly·Lax, 30일) → 302 `/`. `currentUser` 는 세션 사용자가 없고 이 쿠키가 있으면 `VIEWER`(`{ id: null, email: '', role: 'VIEWER', viewer: true }`, `src/auth/routes.js`)를 돌려준다. RPC 는 `viewerAllowed`(`src/services/index.js`) 밖이면 200 + success:false, 화면은 `/restaurants`(상세 `/restaurants/<id>` 포함)·`/wheel`·`/lunch-mate`(v3.6.0)·`/hall-of-fame`(v3.4.0) 만(나머지 메뉴 주소는 302 `/restaurants`), `/avatar/*` 는 401. `apiGetRestaurants` 는 둘러보기에 `created_by` 를 null 로. `apiGetHallOfFame` 은 둘러보기에 사람을 가린다(`maskHallOfFameUsers`: `email` → `anon-N`, `name` → 요청마다 섞은 "형용사 동물" 별명(16×24 조합, 서로 다름), `avatar` 동물 이모지, 부서·사진·게스트/탈퇴 없음, 숫자·순위 그대로). 화면은 사진 대신 `user.avatar` 를 보이고, 머리에 "둘러보기에서는 이름과 사진을 가리고 랜덤 별명으로 보여드려요". 로그인 성공·로그아웃은 이 쿠키를 지운다. 화면: `apiGetCurrentUser.role === 'VIEWER'` 면 `isViewer` — 헤더에 "읽기 전용" 배지·눈 아이콘, 누구랑 먹지? 는 v3.6.0 부터 열림(`apiGetAllUsers`·`apiGetExcludedEmails` 는 여전히 거부라 명단이 비고, `usersByDepartment` 가 빈 "참가자" 묶음 하나(`VIEWER_GROUP`)를 만들어 직접 입력만, 섞기 옵션·전체 선택·명단 칩 숨김 → 기본 랜덤. 전에는 탭 흐리게·`disabled`. 명예의 전당은 v3.4.0 부터 열림). "현재 참여 인원" 은 직접 추가한 사람도 센다(전에는 분모만), 프로필 팝업은 등급·리뷰/찜 수·마이페이지 없이 "둘러보는 중" 과 "리뷰·찜·식당 추가·수정은 로그인하면 할 수 있어요."(v3.6.2, 볼 수 있는 메뉴 나열은 뺌) 와 [로그인하기](로그아웃 폼 → `/login`), 식당 상세는 기존 읽기 전용 모달(`openReadOnlyModal`: 리뷰 작성·찜·수정·위치 수정 없음), 식당 추가 버튼은 기존대로 이메일이 없으면 숨김, 찜 누르면 "로그인이 필요합니다.". 로그인 화면에 공개 서비스 소개 문구와 [로그인 없이 둘러보기 👀](아래 메뉴 안내 문구는 v3.6.2 에서 뺌). 링크 미리보기(v3.3.1): 링크는 `/login` 으로 넘어가므로 `login.html` 에 `<title>룰루랄라 뉴슐랭 가이드</title>`·description·Open Graph(`og:title`·`og:description`·`og:url`·`og:image` 1200×630 `web/assets/og.png`, 아이콘·앱 이름·소개 문구만 — v3.4.0 에서 방사형 원판 무늬 제거)·`twitter:card`. 카톡은 이미지가 절대 주소여야 해서 `{{origin}}` 을 서버가 `APP_ORIGIN` 으로 채운다(`handleAuth` `/login`). 카톡은 이미지를 주소로 캐시하므로 이미지 주소에 `?v=<앱 버전>` 을 붙인다(빌드가 `login.html` 의 `APP_VERSION` 을 채움, v3.4.1). 카톡·슬랙은 미리보기를 캐시하므로 바꾼 뒤에는 카카오 공유 디버거로 초기화한다(README).
+- 로그인 없이 둘러보기(v3.3.0): `GET /auth/viewer` → `llm_viewer=1`(HttpOnly·Lax, 30일) → 302 `/`. `currentUser` 는 세션 사용자가 없고 이 쿠키가 있으면 `VIEWER`(`{ id: null, email: '', role: 'VIEWER', viewer: true }`, `src/auth/routes.js`)를 돌려준다. RPC 는 `viewerAllowed`(`src/services/index.js`) 밖이면 200 + success:false, 화면은 `/restaurants`(상세 `/restaurants/<id>` 포함)·`/wheel`·`/lunch-mate`(v3.6.0)·`/hall-of-fame`(v3.4.0) 만(나머지 메뉴 주소는 302 `/restaurants`), `/avatar/*` 는 401. `apiGetRestaurants` 는 둘러보기에 `created_by` 를 null 로. `apiGetHallOfFame` 은 둘러보기에 사람을 가린다(`maskHallOfFameUsers`: `email` → `anon-N`, `name` → 요청마다 섞은 "형용사 동물" 별명(16×24 조합, 서로 다름), `avatar` 동물 이모지, 부서·사진·게스트/탈퇴 없음, 숫자·순위 그대로). 화면은 사진 대신 `user.avatar` 를 보이고, 머리에 "둘러보기에서는 이름과 사진을 가리고 랜덤 별명으로 보여드려요". 로그인 성공·로그아웃은 이 쿠키를 지운다. 화면: `apiGetCurrentUser.role === 'VIEWER'` 면 `isViewer` — 헤더에 "읽기 전용" 배지·눈 아이콘, 누구랑 먹지? 는 v3.6.0 부터 열림(`apiGetAllUsers`·`apiGetExcludedEmails` 는 여전히 거부라 명단이 비고, `usersByDepartment` 가 빈 "참가자" 묶음 하나(`VIEWER_GROUP`)를 만들어 직접 입력만, 섞기 옵션·전체 선택·명단 칩 숨김 → 기본 랜덤. 전에는 탭 흐리게·`disabled`. 명예의 전당은 v3.4.0 부터 열림). "현재 참여 인원" 은 직접 추가한 사람도 센다(전에는 분모만), 프로필 팝업은 등급·리뷰/찜 수·마이페이지 없이 "둘러보는 중" 과 "리뷰·찜·식당 추가·수정은 로그인하면 할 수 있어요."(v3.6.2, 볼 수 있는 메뉴 나열은 뺌) 와 [로그인하기](로그아웃 폼 → `/login`), 식당 상세는 기존 읽기 전용 모달(`openReadOnlyModal`: 리뷰 작성·찜·수정·위치 수정 없음), 식당 추가 버튼은 기존대로 이메일이 없으면 숨김, 찜 누르면 "로그인이 필요합니다.". 로그인 화면에 공개 서비스 소개 문구와 [로그인 없이 둘러보기 👀](아래 메뉴 안내 문구는 v3.6.2 에서 뺌). 링크 미리보기(v3.3.1): 링크는 `/login` 으로 넘어가므로 `login.html` 에 `<title>룰루랄라 뉴슐랭 가이드</title>`·description·Open Graph(`og:title`·`og:description`·`og:url`·`og:image` 1200×630 `web/assets/og.png`, 아이콘·앱 이름·소개 문구만 — v3.4.0 에서 방사형 원판 무늬 제거)·`twitter:card`. 카톡은 이미지가 절대 주소여야 해서 `{{origin}}` 을 서버가 `APP_ORIGIN` 으로 채운다(`handleAuth` `/login`). 카톡은 이미지를 주소로 캐시하므로 이미지 주소에 `?v=<앱 버전>` 을 붙인다(빌드가 `login.html` 의 `APP_VERSION` 을 채움, v3.4.1). 카톡·슬랙은 미리보기를 캐시하므로 바꾼 뒤에는 카카오 공유 디버거로 초기화한다([CHANGELOG.md](../CHANGELOG.md) v3.3.1).
 
 ### 4.3 로그인 흐름
 
@@ -587,7 +587,7 @@ HTML 응답(메뉴 경로, `/login`, `/pending`, `/privacy`, 오류 화면)은 �
 
 화면은 login 과 같은 카드(로고 → 큰 주황 상태 코드 → 제목 → 회색 한 줄 설명 → [이전으로](`history.back()`) [홈으로](`/` 링크, 스크립트 없이 동작)). 그대로 둔 응답: `/assets/*`·`/avatar/*` 404·401, `/healthz`, RPC 의 JSON 401·403·404·413·400, `POST /auth/logout` Origin 불일치 403 텍스트(폼 POST), 비-GET 요청의 404 텍스트, OAuth 콜백 실패(state 불일치·코드 교환 실패)는 지금처럼 `/login` 으로 302(오류 화면 없음), 이메일 미인증은 `/pending?reason=no_email`. 405 는 쓰지 않는다(없는 메서드·경로는 404).
 
-Rate limit: 앱에는 없다(v3 삭제, 문구 맵의 429 는 남김). 도메인을 연결하면 WAF 규칙으로 `/auth/*` 를 제한한다(README).
+Rate limit: 앱에는 없다(v3 삭제, 문구 맵의 429 는 남김). 도메인을 연결하면 WAF 규칙으로 `/auth/*` 를 제한한다([operations.md](../operations/operations.md) 6장).
 
 클라이언트 IP(세션 `ip`): `CF-Connecting-IP` 헤더(Cloudflare 가 채움), 없으면 NULL.
 
@@ -607,7 +607,7 @@ RPC 핸들러 시그니처는 `(ctx, ...args)` 이고 `ctx = { db, env, user }` 
 
 ## 9. 배포
 
-정본은 [design-v3-cloudflare.md](./design-v3-cloudflare.md) 9장과 README "배포". 요약: PR 은 `ci.yml`(테스트·빌드·스모크), `main` 머지는 `deploy.yml`(CI → Pages 프로젝트·D1 확인 → `d1 migrations apply --remote` → 시크릿 → `pages deploy dist --branch=main` → `/healthz`). 시드는 로컬에서 `npm run seed -- --remote`(7장 규칙 그대로, 운영 중 `-f` 금지).
+정본은 [design-v3-cloudflare.md](./design-v3-cloudflare.md) 9장과 [operations.md](../operations/operations.md) 6장. 요약: PR 은 `ci.yml`(테스트·빌드·스모크), `main` 머지는 `deploy.yml`(CI → Pages 프로젝트·D1 확인 → `d1 migrations apply --remote` → 시크릿 → `pages deploy dist --branch=main` → `/healthz`). 시드는 로컬에서 `npm run seed -- --remote`(7장 규칙 그대로, 운영 중 `-f` 금지).
 
 ### 9.1 환경변수 (`.env.example`, 운영은 GitHub environment `prod` → Pages 시크릿)
 

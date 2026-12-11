@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 접근·권한·데이터 정책  
-**버전:** Draft 0.21  
-**최근작성일:** 2026.12.11 15:08:39  
+**버전:** Draft 0.22  
+**최근작성일:** 2026.12.11 15:14:25  
 **관련 문서:** [design.md](../architecture/design.md) · [checklist.md](../checklists/checklist.md)
 
 > 레거시 규칙은 `../lululala-lunch-mate/src/*Service.js` 에서 그대로 옮겼다. 레거시와 다르게 바꾼 규칙은 "변경" 으로 표시했다.
@@ -204,7 +204,7 @@
 - `seed/` 와 `data/`(DB·백업)는 `.gitignore` 대상이다. 커밋하지 않는다. 시드는 로컬에서 D1 으로 보내므로 `seed/` 를 서버로 옮기지 않는다. 시드가 만드는 임시 SQL 파일은 끝나면 지운다.
 - 세션 토큰은 SHA-256 해시만 DB에 저장한다. 원문은 쿠키에만 있다(`HttpOnly; SameSite=Lax`, https면 `Secure`).
 - 만료(`expires_at`·`absolute_expires_at` 경과)되거나 폐기(`revoked_at`)된 세션 행은 IP·User-Agent 와 함께 누군가 로그인하거나 세션이 연장될 때 지운다(v3, 일일 타이머 없음). D1 Time Travel 에는 7일 더 남는다.
-- 앱 rate limit 은 없다(v3, 변경). `*.pages.dev` 에서는 Cloudflare 기본 DDoS 방어만 받는다. 도메인을 연결하면 그 존의 WAF rate limiting 규칙 1개로 `/auth/*` 를 제한한다(README).
+- 앱 rate limit 은 없다(v3, 변경). `*.pages.dev` 에서는 Cloudflare 기본 DDoS 방어만 받는다. 도메인을 연결하면 그 존의 WAF rate limiting 규칙 1개로 `/auth/*` 를 제한한다([operations.md](../operations/operations.md) 6장).
 - 로그에는 RPC 이름·소요시간·성공 여부만 남긴다. 요청 본문, 토큰, OAuth code는 남기지 않는다.
 - 운영 시크릿(`APP_SECRET`, `GOOGLE_CLIENT_SECRET` 등)은 GitHub environment `prod` 에 두고 배포 때 Cloudflare Pages 시크릿으로 넘긴다. 로컬 값은 `.env`(gitignore, `wrangler pages dev` 가 실행 폴더의 `.env` 자동 로드)이고 저장소에는 `.env.example` 만 있다. Cloudflare 계정 권한은 사람이 `wrangler login` 으로 받고 토큰을 파일에 두지 않는다.
 - Google 키(`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`)와 `APP_SECRET` 이 없으면 `NODE_ENV` 와 무관하게 모든 요청을 500 으로 거부한다(로그인 수단이 없으므로). 테스트는 `test/helpers.js` 의 테스트 전용 Google 어댑터를 `createHandler({ adapters })` 로 주입하고, 스모크는 임시 D1 에 세션 행을 직접 넣는다.
@@ -216,5 +216,5 @@
 
 - v3(변경): D1 Time Travel 이 최근 7일 안의 어느 시점으로든 되돌린다(무료, 설정 없음). 일일 백업 파일·보관 개수 설정은 없다.
 - 7일이 지난 손상은 복구할 수 없으므로 시드 `-f` 등 큰 작업 전에는 `wrangler d1 export` 사본을 남긴다(시드 `--remote -f` 는 자동, `data/backups/`, gitignore). 사본은 개인정보를 담으므로 커밋·공유하지 않는다.
-- 복구: `npx wrangler d1 time-travel restore <DB> --timestamp=…`(README 백업·복구).
+- 복구: `npx wrangler d1 time-travel restore <DB> --timestamp=…`([operations.md](../operations/operations.md) 7장).
 - 전환 후 최소 4주 동안 레거시 Google Sheet를 지우지 않는다(원본 보존).

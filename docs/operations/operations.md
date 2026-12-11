@@ -1,0 +1,96 @@
+# 룰루랄라 뉴슐랭 가이드 Self-Host — 운영 가이드
+
+**프로젝트명:** `lululala-lunch-mate-self-host`  
+**문서 유형:** 로컬 개발·시딩·배포·복구 절차  
+**버전:** Draft 0.1  
+**최근작성일:** 2026.12.11 15:14:25  
+**관련 문서:** [README](../../README.md) · [design.md](../architecture/design.md) · [design-v3-cloudflare.md](../architecture/design-v3-cloudflare.md) · [policy.md](../policies/policy.md) · [CHANGELOG.md](../CHANGELOG.md)
+
+## 1. 로컬 개발
+
+명령은 [README](../../README.md) "빠른 시작".
+
+- 로컬 값은 `.env`(gitignore, 키 목록 [.env.example](.env.example), `wrangler pages dev` 가 실행 폴더의 `.env` 를 자동으로 읽음. `.dev.vars` 가 있으면 그쪽을 읽고 `.env` 는 무시하므로 만들지 않는다). Google 콘솔 OAuth 클라이언트의 로컬 리디렉션 URI 는 `http://localhost:3300/auth/callback/google` 하나다. 운영 값은 GitHub environment `prod` 에만 있고 배포 때 Cloudflare 시크릿으로 넘어간다.
+- 로컬 D1 은 `.wrangler/state` 에 있다(gitignore). 지우면 빈 DB 에서 다시 시작한다.
+- 화면(`web/*.html`)을 고치면 `npm run build`(또는 `npm run dev` 재시작)로 다시 조립한다. HTML 은 빌드 때 `src/generated/pages.js` 로 묶인다.
+- 설정 거부: `NODE_ENV=production` 에서 Google 키 없음, `APP_SECRET` 32자 미만, `APP_ORIGIN` 이 https 아님, `SUPER_ADMIN_EMAILS` 비어 있음이면, 그리고 `NODE_ENV` 와 무관하게 `APP_SECRET` 이나 Google 키(`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`)가 없으면 모든 요청이 500 이다(로그에 이유, 로그인 수단이 Google 하나뿐이라 로컬도 필수).
+- 테이블 변경: `npx wrangler d1 migrations create lululala-lunchmate <이름>` → `migrations/NNNN_이름.sql`. 배포가 코드보다 먼저 적용하므로 옛 코드와 호환되게(추가만) 쓰고, 삭제·이름 변경은 다음 배포에서 한다.
+
+## 2. 시딩 (`seed/` → D1)
+
+`seed/` 에 Sheet 내보내기 CSV 와 `slack-*-members.csv` 를 둔다(커밋 금지). 시드는 D1 을 읽어 메모리 SQLite 에서 계산한 뒤 SQL 파일 하나로 보낸다.
+
+```bash
+npm run seed -- --dry-run                 # 로컬 D1: 요약만(보내지 않음)
+npm run seed                              # 로컬 D1 에 적용
+DEPARTMENT_ORDER=임원,부서A DEV_ORGS=개발부서 npm run seed -- --remote --dry-run   # 운영: 먼저 요약
+DEPARTMENT_ORDER=임원,부서A DEV_ORGS=개발부서 npm run seed -- --remote             # 운영 적용(y 확인)
+```
+
+- 기본 대상은 로컬 D1 이다. `--remote` 일 때만 운영이고, 실행 전에 `npx wrangler whoami` 결과(로그인 이메일·계정)를 보여 준다. 계정을 두 개 쓰면 여기서 확인한다. Cloudflare 권한은 `npx wrangler login` 으로 받고 토큰을 파일에 두지 않는다.
+- 재실행 기본은 없는 사용자·부서·제외 인원만 추가하고 기존 사용자는 건드리지 않는다. `-f`(`--force`)는 기존 사용자를 CSV 로 덮어쓴다: 앱에서 바꾼 이름(본인이 바꾼 이름 포함)·부서·팀·게스트 종료일(CSV 가 비면 지움)·기본 제외 목록·부서 순서가 CSV 값으로, 개발 조직 표시가 `DEV_ORGS` 값으로 돌아간다. ADMIN 이상 역할과 비활성·거절·삭제 상태는 유지. 식당·리뷰 등은 어느 쪽이든 식당 표가 비었을 때만 넣는다. 운영 중에는 `-f` 를 쓰지 않는다.
+- `--remote -f` 는 DB 이름을 직접 입력해야 진행하고, 적용 직전 `data/backups/d1-before-seed-<시각>.sql` 로 export 한다(개인정보 포함, gitignore).
+- `guest.csv` 의 `expires_on`(선택): 없는 날짜면 시드가 줄 번호와 함께 실패한다(아무것도 보내지 않음).
+- `DEPARTMENT_ORDER`·`DEV_ORGS` 는 시드 실행 때 셸 환경변수로만 넘긴다(앱은 읽지 않음).
+- 중간에 실패하면 같은 명령을 다시 실행한다(새 스냅샷에서 다시 계산). 식당 데이터가 일부만 들어간 채 실패했으면 Time Travel 로 적용 직전으로 되돌린 뒤 다시 실행한다(7장 백업·복구).
+
+## 3. 화면 주소
+
+`/restaurants`(식당 리스트, `/` 는 여기로 302), `/restaurants/<식당 id>`(식당 상세 모달), `/wheel`(오늘 뭐먹지?), `/lunch-mate`(누구랑 먹지?), `/hall-of-fame`(명예의 전당), `/mypage`(마이페이지), `/admin`(관리자 설정 · 사용자 관리, ADMIN 이상), `/admin/org`(부서·팀 관리), `/admin/excluded`(기본 제외 인원). 로그인하지 않았으면 `/login` 으로 가고(로그인 없이 둘러보기면 `/restaurants`(상세 포함)·`/wheel`·`/lunch-mate`·`/hall-of-fame` 만 읽기 전용, 나머지 주소는 `/restaurants` 로), 로그인 후에는 `/restaurants` 로 간다(원래 주소로 돌려보내지 않음). 없는 주소·서버 오류·점검 중(404·500·503)은 화면 요청이면 공통 오류 화면([이전으로]·[홈으로])을, API·정적 파일 요청이면 지금처럼 짧은 텍스트·JSON 을 돌려준다.
+
+## 4. 사용자·부서 관리
+
+ADMIN 이상이 헤더 프로필 왼쪽의 톱니바퀴 아이콘(관리자 설정) → 사용자 관리·부서·팀 관리·기본 제외 인원 탭에서 한다. 자세한 규칙은 [policy.md](docs/policies/policy.md) 1.3·1.4·2장.
+
+- 새 사람 들이기: (1) [사전 계정 등록]에 이메일(이름·부서·팀·역할은 선택)을 넣어 두면 그 사람은 첫 Google 로그인 때 바로 들어온다. (2) 등록하지 않은 사람은 Google 로그인 → 승인 대기 → 관리자가 [승인] 폼에서 역할을 골라 승인한다.
+- 게스트는 역할 `GUEST` 이고 종료일이 필수다(그날 KST 자정까지 이용, 다음 날 자동 비활성화). 시드 게스트의 종료일은 `guest.csv` 의 `expires_on`(`YYYY-MM-DD`, 선택)에서 온다. 비어 있으면 목록의 "종료일 미지정" 을 보고 지정한다.
+- 역할·상태 변경·삭제는 자기 역할 이하의 다른 사용자에게만 된다. `SUPER_ADMIN_EMAILS` 의 이메일은 앱에서 바꿀 수 없다(env 는 부여만 한다).
+- 부서·팀은 부서·팀 관리 탭에서 추가·이름 수정·순서 변경·삭제한다(소속 인원이 있으면 삭제 불가). 사용자 [수정]에서 목록에 없는 이름을 "새로 추가" 로 넣어도 만들어진다. 누구랑 먹지? 의 부서 순서는 이 탭의 순서이고 새로고침 없이 반영된다. env `DEPARTMENT_ORDER` 는 시드가 부서를 처음 만들 때의 초기 순서로만 쓴다.
+- 누구랑 먹지? 의 "개발/비개발 골고루 섞기" 는 부서·팀의 "개발 조직" 체크(부서·팀 관리 폼)로 개발 인원을 가린다. 부서를 체크하면 소속 팀·인원 모두, 팀만 체크하면 그 팀만 개발이다. 개발 조직에는 `DEV` 배지가 붙는다. 시드 초기값은 env `DEV_ORGS`(예: `개발부서`, `부서/팀` 도 가능).
+- 사용자 관리의 승인 대기 표는 `PENDING` 만 보인다. 전체 사용자 표의 상태 라벨은 활성(APPROVED)·비활성(DISABLED)·삭제(DELETED)·거절(REJECTED)이고, 기본은 활성·비활성만 보이며 "삭제 포함"·"승인 거절 포함" 체크박스로 더한다. 거절한 사람은 "승인 거절 포함" → 케밥 [다시 승인]으로 승인한다. 역할 배지는 게스트·멤버·관리자·슈퍼관리자(등급이 높을수록 진한 색).
+- 삭제는 소프트 삭제다. 로그인 정보는 지우고 이름·작성 기록은 남는다("삭제 포함" 에서 흐린 읽기 전용 행으로 보이고, 앱에서 되살리는 동작은 없다). 다시 로그인하면 승인 대기부터 시작하고, 같은 이메일을 사전 계정 등록해도 된다.
+
+## 5. 식당 위치 정보
+
+식당 상세의 [위치 정보 수정하기](로그인한 누구나, 식당 수정과 같은 권한)에서 Google 지도 **공유** → **지도 퍼가기** → **HTML 복사** 로 받은 내용을 붙여넣으면 그 지도를 보인다. 서버는 iframe 의 주소(`https://www.google.com/maps/embed…`)만 검사해 저장하고 HTML 은 저장하지 않는다. 값이 없으면 시드의 `location`(없으면 식당 이름)으로 검색한 지도를 보인다.
+
+## 6. 배포 (Cloudflare Pages + D1, GitHub Actions)
+
+구성: 개인 Cloudflare 계정의 Pages 프로젝트 `lululala-lunchmate`(주소 `https://lululala-lunchmate.pages.dev`), D1 `lululala-lunchmate`(바인딩 `DB`). `/assets/*` 는 정적 파일, 나머지 경로는 `functions/[[path]].js` → `src/app.js`.
+
+- PR: `.github/workflows/ci.yml` — `npm test` → `npm run build` → `npm run smoke`.
+- `main` 머지(push): `.github/workflows/deploy.yml` — CI → Pages 프로젝트 확인(없으면 생성) → D1 확인(없으면 생성, `wrangler.toml` 의 ID 와 대조) → `d1 migrations apply --remote` → Pages 시크릿 일괄 설정 → `pages deploy dist --branch=main` → `/healthz` 확인. 머지가 곧 운영 배포다.
+- GitHub environment `prod`: 시크릿 `CLOUDFLARE_API_TOKEN`(Account › Cloudflare Pages › Edit, Account › D1 › Edit, 방문 통계용 Account › Account Analytics › Read — 배포가 이 토큰·계정 id 를 Pages 시크릿으로도 넘겨 서버가 통계를 읽는다)·`CLOUDFLARE_ACCOUNT_ID`·`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`·`APP_SECRET`·`SUPER_ADMIN_EMAILS`, 변수 `CF_PAGES_PROJECT`·`APP_ORIGIN`. 배포마다 GitHub 쪽 값으로 Cloudflare 시크릿을 덮어쓴다. `NODE_ENV=production` 은 `wrangler.toml` `[vars]`.
+- 무료 범위: Functions 요청 10만/일, D1 읽기 500만 행·쓰기 10만 행/일(한국 시간 09:00 초기화), 요청당 CPU 10 ms. 사용량은 대시보드에서 주 1회 본다(design-v3 12.1).
+
+### 첫 배포
+
+1. `wrangler.toml` 의 `database_id` 는 자리표시자(`00000000-…`)로 커밋돼 있다. 첫 배포 워크플로가 D1 을 만들고 이번 실행에서만 실제 ID 로 바꾼 뒤 경고로 ID 를 알려 준다 → 그 ID 를 `wrangler.toml` 에 넣는 PR 을 머지한다. 이후 ID 가 계정의 D1 과 다르면 배포가 멈춘다(엉뚱한 계정·DB 방지).
+2. Cloudflare 대시보드 › Workers & Pages › `lululala-lunchmate` › Deployments 에서 배포가 Production 으로 표시되는지 본다(`--branch=main`).
+3. Google Cloud 콘솔 OAuth 클라이언트: 승인된 리디렉션 URI `https://lululala-lunchmate.pages.dev/auth/callback/google`(로컬 개발은 `http://localhost:3300/auth/callback/google` 하나), 승인된 JavaScript 원본 `https://lululala-lunchmate.pages.dev`, 동의 화면 홈페이지·개인정보처리방침(`/privacy`)·승인된 도메인.
+4. 첫 시딩: 2장 "시딩" 의 `--remote --dry-run` → `--remote`.
+
+- 배포마다 생기는 해시 주소(`<hash>.lululala-lunchmate.pages.dev`)에서는 로그인·RPC 가 되지 않는다(Origin 검사, 의도한 동작).
+- 코드 롤백: 대시보드 Deployments 에서 이전 배포로 되돌린다. 마이그레이션은 되돌리지 않으므로 항상 옛 코드와 호환되게 쓴다.
+- rate limit: `pages.dev` 에는 쓸 수 있는 수단이 없어 앱 limiter 를 두지 않는다(Cloudflare 기본 DDoS 방어만).
+
+### 나중에 도메인을 연결할 때
+
+1. Pages 프로젝트 › Custom domains 에 서브도메인 추가(그 도메인의 DNS 에 CNAME `lululala-lunchmate.pages.dev`, Cloudflare 존이면 자동).
+2. GitHub 변수 `APP_ORIGIN` 을 새 주소로 바꾸고 다시 배포(기존 세션 쿠키는 새 주소에서 안 보이므로 전원 다시 로그인).
+3. Google 콘솔에 새 리디렉션 URI·JavaScript 원본·승인된 도메인 추가.
+4. 그 존의 Security › WAF › Rate limiting rules 에 무료 규칙 1개: URI Path 가 `/auth/` 로 시작, IP 기준, 10초 창(예: 10초에 20회 초과 시 차단). `*.pages.dev` 에는 적용되지 않는다.
+
+## 7. 백업·복구
+
+- D1 Time Travel 이 최근 7일(무료) 안의 어느 시점으로든 되돌린다. 따로 켤 것은 없다.
+
+```bash
+npx wrangler d1 time-travel info lululala-lunchmate                                # 현재 bookmark
+npx wrangler d1 time-travel restore lululala-lunchmate --timestamp=2026-12-10T09:00:00+09:00   # 덮어쓰기, 되돌릴 bookmark 를 돌려줌
+npx wrangler d1 export lululala-lunchmate --remote --output data/backups/manual-$(date +%Y%m%d).sql  # 큰 작업 전 수동 사본(gitignore)
+```
+
+- 7일이 지난 손상은 복구할 수 없으므로 시드 `-f` 같은 큰 작업 전에는 export 사본을 남긴다(시드 `--remote -f` 는 자동). export 는 실행 중 DB 요청을 잠시 막는다.
+- 삭제는 모두 soft delete(`enabled=0`)라, 실수로 지운 식당·리뷰는 `npx wrangler d1 execute lululala-lunchmate --remote --command "UPDATE …"` 로 `enabled=1` 로 되돌린다.
+
