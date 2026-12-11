@@ -5,6 +5,11 @@ import { issueOAuthState, verifyOAuthState } from './oauth-state.js';
 import { applySuperAdmins, createSession, isExpiredGuest, loadUserBySessionToken, revokeSession } from './session.js';
 
 export const SESSION_COOKIE = 'llm_session';
+// 로그인 없이 둘러보기(읽기 전용). 비밀이 아니다: 주는 권한이 공개해도 되는 읽기뿐이라 서명하지 않는다.
+export const VIEWER_COOKIE = 'llm_viewer';
+const VIEWER_MAX_AGE = 30 * 24 * 60 * 60;
+/** 둘러보기 사용자. users 행이 없고 role 은 어떤 등급보다 낮다(hasRole 은 늘 false). */
+export const VIEWER = Object.freeze({ id: null, session_id: null, email: '', name: '', role: 'VIEWER', viewer: true });
 const STATE_COOKIE = 'llm_oauth_state';
 const PENDING_REASONS = ['pending', 'rejected', 'disabled', 'no_email', 'expired'];
 
@@ -30,8 +35,10 @@ export function assertSameOrigin(request, appOrigin) {
 /** Cloudflare sets CF-Connecting-IP to the real client address (design-v3 7.4); recorded on the session only. */
 export const clientIp = (request) => request.headers.get('cf-connecting-ip') || null;
 
-export function currentUser(app, request) {
-  return loadUserBySessionToken(app.db, parseCookies(request.headers.get('cookie'))[SESSION_COOKIE]);
+/** 세션 사용자, 없으면 둘러보기 쿠키가 있을 때 VIEWER, 둘 다 없으면 null. */
+export async function currentUser(app, request) {
+  const cookies = parseCookies(request.headers.get('cookie'));
+  return (await loadUserBySessionToken(app.db, cookies[SESSION_COOKIE])) || (cookies[VIEWER_COOKIE] === '1' ? VIEWER : null);
 }
 
 const redirect = (location, cookies = []) => {
@@ -101,6 +108,7 @@ export async function handleAuth(app, request, url) {
 
   if (get && path === '/login') return sendHtml(200, keepBlocks(pages.loginHtml, ['google'], Object.keys(adapters)));
   if (get && path === '/privacy') return sendHtml(200, pages.privacyHtml);
+  if (get && path === '/auth/viewer') return redirect('/', [serializeCookie(VIEWER_COOKIE, '1', { ...cookieAttrs, maxAge: VIEWER_MAX_AGE })]);
   if (get && path === '/pending') {
     const reason = PENDING_REASONS.includes(url.searchParams.get('reason')) ? url.searchParams.get('reason') : 'pending';
     return sendHtml(200, keepBlocks(pages.pendingHtml, PENDING_REASONS, [reason]));
@@ -145,7 +153,11 @@ export async function handleAuth(app, request, url) {
       ip: clientIp(request),
       userAgent: request.headers.get('user-agent'),
     });
-    return redirect('/', [clearState, serializeCookie(SESSION_COOKIE, rawToken, { ...cookieAttrs, maxAge: maxAgeSec })]);
+    return redirect('/', [
+      clearState,
+      serializeCookie(SESSION_COOKIE, rawToken, { ...cookieAttrs, maxAge: maxAgeSec }),
+      serializeCookie(VIEWER_COOKIE, '', { ...cookieAttrs, maxAge: 0 }),
+    ]);
   }
 
   if (request.method === 'POST' && path === '/auth/logout') {
@@ -153,8 +165,8 @@ export async function handleAuth(app, request, url) {
       return new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }
     const user = await currentUser(app, request);
-    if (user) await revokeSession(db, user.session_id);
-    return redirect('/login', [serializeCookie(SESSION_COOKIE, '', { ...cookieAttrs, maxAge: 0 })]);
+    if (user?.session_id) await revokeSession(db, user.session_id);
+    return redirect('/login', [serializeCookie(SESSION_COOKIE, '', { ...cookieAttrs, maxAge: 0 }), serializeCookie(VIEWER_COOKIE, '', { ...cookieAttrs, maxAge: 0 })]);
   }
 
   return null;

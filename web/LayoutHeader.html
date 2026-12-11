@@ -47,15 +47,19 @@
         </button>
         <button
           @click="currentTab = 'lunchmate'"
+          :disabled="isViewer"
+          :title="isViewer ? '로그인하면 볼 수 있습니다' : undefined"
           :aria-current="currentTab === 'lunchmate' ? 'page' : undefined"
-          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'lunchmate' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
+          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', isViewer ? 'text-gray-300 cursor-not-allowed' : currentTab === 'lunchmate' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
         >
           누구랑 먹지?
         </button>
         <button
           @click="currentTab = 'halloffame'"
+          :disabled="isViewer"
+          :title="isViewer ? '로그인하면 볼 수 있습니다' : undefined"
           :aria-current="currentTab === 'halloffame' ? 'page' : undefined"
-          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', currentTab === 'halloffame' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
+          :class="['shrink-0 px-3 py-1.5 rounded-md text-sm font-medium transition whitespace-nowrap', isViewer ? 'text-gray-300 cursor-not-allowed' : currentTab === 'halloffame' ? 'bg-orange-100 text-orange-700' : 'text-gray-500 hover:text-gray-700']"
         >
           명예의 전당
         </button>
@@ -63,6 +67,9 @@
 
       <!-- Profile: always right-aligned -->
       <div class="order-2 md:order-3 flex items-center ml-auto gap-1">
+        <span v-if="isViewer" class="mr-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 border border-gray-200 whitespace-nowrap flex items-center gap-1">
+          <i class="ph ph-eye" aria-hidden="true"></i>읽기 전용
+        </span>
         <!-- Admin settings entry (ADMIN+): gear left of the avatar; 40px touch target -->
         <button
           v-if="currentUser?.isAdmin"
@@ -87,7 +94,8 @@
                   : 'bg-orange-100 text-orange-600 border-orange-200 hover:bg-orange-200 text-sm'
             ]"
           >
-            <i v-if="userInitial === '?'" class="ph ph-question"></i>
+            <i v-if="isViewer" class="ph ph-eye" aria-label="둘러보기"></i>
+            <i v-else-if="userInitial === '?'" class="ph ph-question"></i>
             <img
               v-else-if="currentUser?.profileUrl"
               :src="currentUser.profileUrl"
@@ -116,7 +124,8 @@
                     ? '' 
                     : 'bg-orange-50 text-orange-500 text-2xl'"
               >
-                <i v-if="userInitial === '?'" class="ph ph-question"></i>
+                <i v-if="isViewer" class="ph ph-eye"></i>
+                <i v-else-if="userInitial === '?'" class="ph ph-question"></i>
 
                 <img
                   v-else-if="currentUser?.profileUrl"
@@ -179,12 +188,30 @@
                   <i class="ph ph-user text-lg"></i> 마이페이지
                 </button>
               </template>
+              <template v-else-if="isViewer">
+                <span class="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-200">
+                  <i class="ph ph-eye" aria-hidden="true"></i> 읽기 전용
+                </span>
+                <p class="text-gray-800 font-bold text-lg mt-2">둘러보는 중</p>
+                <p class="text-gray-500 text-sm mt-1 break-keep">
+                  식당 리스트와 오늘 뭐먹지? 만 볼 수 있어요. 리뷰·찜·식당 추가·수정은 로그인하면 할 수 있어요.
+                </p>
+              </template>
               <template v-else>
                 <p class="text-gray-800 font-bold">프로필 정보 없음</p>
                 <p class="text-gray-600 text-sm mt-1">(읽기 전용 모드)</p>
               </template>
+              <!-- 로그아웃은 둘러보기 쿠키도 지우고 /login 으로 보낸다 -->
               <form method="post" action="/auth/logout">
                 <button
+                  v-if="isViewer"
+                  type="submit"
+                  class="mt-4 w-full bg-orange-500 text-white py-2 rounded-lg font-bold hover:bg-orange-600 transition duration-150 flex items-center justify-center gap-2"
+                >
+                  <i class="ph ph-sign-in text-lg"></i> 로그인하기
+                </button>
+                <button
+                  v-else
                   type="submit"
                   class="mt-2 w-full bg-gray-100 text-gray-600 py-2 rounded-lg font-bold hover:bg-gray-200 transition duration-150 flex items-center justify-center gap-2"
                 >

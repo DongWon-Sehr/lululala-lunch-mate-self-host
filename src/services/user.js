@@ -4,6 +4,7 @@ import { ORG_COLUMNS, ORG_JOIN, joinDept } from './org.js';
 import { fail, ok } from './util.js';
 
 export async function apiGetCurrentUser({ db, user }) {
+  if (user.viewer) return ok({ email: '', profileUrl: '', isAdmin: false, role: 'VIEWER', name: '', department: '', dept: null, team: null }, null);
   const org = (await db.prepare(`SELECT ${ORG_COLUMNS} FROM users u ${ORG_JOIN} WHERE u.id = ?`).bind(user.id).first()) || {};
   const u = { ...user, ...org };
   return ok(

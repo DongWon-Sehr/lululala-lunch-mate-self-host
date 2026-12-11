@@ -35,8 +35,10 @@ const tagString = (form) => (Array.isArray(form.tags) ? form.tags.join(',') : ''
 const signatureOf = (menus) => menus.find((m) => m.is_signature === true)?.name || '';
 const getRestaurant = async (db, id) => toRestaurant(await db.prepare(`${SELECT} WHERE r.id = ?`).bind(id).first());
 
-export async function apiGetRestaurants({ db }) {
-  return ok((await db.prepare(`${SELECT} WHERE r.enabled = 1 ORDER BY r.rowid`).all()).results.map(toRestaurant), null);
+export async function apiGetRestaurants({ db, user }) {
+  const rows = (await db.prepare(`${SELECT} WHERE r.enabled = 1 ORDER BY r.rowid`).all()).results.map(toRestaurant);
+  // 둘러보기에는 등록자 이메일(created_by)을 보내지 않는다
+  return ok(user.viewer ? rows.map((r) => ({ ...r, created_by: null })) : rows, null);
 }
 
 export async function apiAddRestaurant({ db, user }, form) {
