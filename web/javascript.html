@@ -2318,22 +2318,11 @@
         pageSizeDropdownOpen.value = !pageSizeDropdownOpen.value;
       };
 
-      const addCategoryToWheel = (val) => {
-        let toAdd = [];
-        if (val === "밖밥파") {
-          toAdd = restaurants.value.filter((rest) => {
-            const isDelivery =
-              (rest.category && rest.category === "배달") ||
-              (rest.tags && rest.tags.some((t) => t.includes("배달")));
-            return !isDelivery;
-          });
-        } else {
-          toAdd = restaurants.value.filter(
-            (r) => r.category === val || (r.tags && r.tags.includes(val))
-          );
-        }
-        toAdd.forEach((t) => addToWheel(t));
-      };
+      // 카테고리 이름 또는 태그(#배달·#밖밥 등)가 같은 식당을 후보에 넣는다
+      const addCategoryToWheel = (val) =>
+        restaurants.value
+          .filter((r) => r.category === val || (r.tags && r.tags.includes(val)))
+          .forEach((t) => addToWheel(t));
       const addAllToWheel = () =>
         restaurants.value.forEach((t) => addToWheel(t));
       const addToWheel = (item) => {
