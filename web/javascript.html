@@ -260,23 +260,34 @@
       const restaurants = ref([]);
       const allReviews = ref([]);
       // Menu ↔ URL path. src/app.js VIEW_PATHS serves the same paths (test/e2e.test.js keeps them in sync).
-      const VIEW_PATHS = { list: "/", wheel: "/wheel", lunchmate: "/lunch-mate", halloffame: "/hall-of-fame", mypage: "/mypage", admin: "/admin" };
+      const VIEW_PATHS = { list: "/restaurants", wheel: "/wheel", lunchmate: "/lunch-mate", halloffame: "/hall-of-fame", mypage: "/mypage", admin: "/admin" };
       // Admin settings tabs; "/admin" is the users tab. src/app.js VIEW_PATHS lists these too.
       const ADMIN_TAB_PATHS = { users: "/admin", org: "/admin/org", excluded: "/admin/excluded" };
       const adminTabFromPath = (path) => Object.keys(ADMIN_TAB_PATHS).find((k) => ADMIN_TAB_PATHS[k] === path) || "users";
+      // Restaurant detail modal ↔ /restaurants/<id> (src/app.js RESTAURANT_PATH), over the list or whichever menu opened it
+      const restaurantIdFromPath = (path) => path.match(/^\/restaurants\/([\w-]{1,64})$/)?.[1] || null;
       const viewFromPath = (path) =>
         Object.values(ADMIN_TAB_PATHS).includes(path) ? "admin" : Object.keys(VIEW_PATHS).find((k) => VIEW_PATHS[k] === path) || "list";
+      let pendingRestaurantId = restaurantIdFromPath(location.pathname); // opened once the first data load lands
       const currentTab = ref(viewFromPath(location.pathname));
       const adminTab = ref(adminTabFromPath(location.pathname));
       // One watch covers every place that assigns currentTab / adminTab; popstate only restores, so no duplicate push.
       watch([currentTab, adminTab], ([tab, sub]) => {
-        const path = tab === "admin" ? ADMIN_TAB_PATHS[sub] : VIEW_PATHS[tab] || "/";
+        const path = tab === "admin" ? ADMIN_TAB_PATHS[sub] : VIEW_PATHS[tab] || VIEW_PATHS.list;
         if (location.pathname !== path) history.pushState(null, "", path);
       });
       window.addEventListener("popstate", () => {
+        const restId = restaurantIdFromPath(location.pathname);
+        if (restId) return openModal(restId); // forward to a detail: tab stays as it was
+        if (modalOpen.value && (modalMode.value === "view" || modalMode.value === "readonly")) closeModal();
         currentTab.value = viewFromPath(location.pathname);
         adminTab.value = adminTabFromPath(location.pathname);
       });
+      // Each detail open is its own history entry (and page view); closing goes back to where it was opened
+      const pushRestaurantPath = (restId) => {
+        const path = `/restaurants/${restId}`;
+        if (location.pathname !== path) history.pushState({ restaurantModal: true }, "", path);
+      };
       const pageSize = ref(30);
       const currentPage = ref(1);
 
@@ -1481,7 +1492,7 @@
                   : { email: "", profileUrl: "", isAdmin: false, isViewer: res.data.role === "VIEWER" };
                 // /admin opened directly by a non-admin (or a viewer on a menu it can't open): back to the default view
                 if ((currentTab.value === "admin" && !currentUser.value.isAdmin) || (currentUser.value.isViewer && !VIEWER_TABS.includes(currentTab.value))) {
-                  history.replaceState(null, "", "/");
+                  history.replaceState(null, "", VIEW_PATHS.list);
                   currentTab.value = "list";
                 }
               } else {
@@ -1630,6 +1641,12 @@
 
           if (m && r) {
             mergeReviewsToRestaurants();
+            if (pendingRestaurantId) {
+              const restId = pendingRestaurantId;
+              pendingRestaurantId = null;
+              if (restaurants.value.some((x) => x.id === restId)) openModal(restId);
+              else history.replaceState(null, "", VIEW_PATHS.list); // unknown or removed restaurant
+            }
             if (modalOpen.value && selectedRestaurant.value.id) {
               const updated = restaurants.value.find(
                 (r) => r.id === selectedRestaurant.value.id
@@ -1795,6 +1812,7 @@
           restaurant_id: rest.id,
         };
         modalOpen.value = true;
+        pushRestaurantPath(rest.id);
         updateCurrentModalReviews(rest.id);
         showKebabMenu.value = false;
       };
@@ -1824,6 +1842,7 @@
           restaurant_id: rest.id,
         };
         modalOpen.value = true;
+        pushRestaurantPath(rest.id);
         updateCurrentModalReviews(rest.id);
         showKebabMenu.value = false;
       };
@@ -1896,6 +1915,10 @@
         if (isSubmitting.value) return;
         mapForm.value.visible = false;
         modalOpen.value = false;
+        if (restaurantIdFromPath(location.pathname)) {
+          if (history.state?.restaurantModal) history.back(); // popstate restores the menu's path
+          else history.replaceState(null, "", VIEW_PATHS[currentTab.value] || VIEW_PATHS.list); // landed on the detail link
+        }
         cancelEditReview();
         showCategoryDropdown.value = false;
         showKebabMenu.value = false;
