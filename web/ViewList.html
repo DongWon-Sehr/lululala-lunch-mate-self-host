@@ -148,7 +148,7 @@
 
   <!-- [리스트 | 지도] 전환: 카카오맵 키가 있을 때만 -->
   <div v-if="KAKAO_MAP_KEY" class="flex justify-end mb-2">
-    <div class="inline-flex rounded-lg border bg-white p-0.5 text-sm font-bold" role="group" aria-label="보기 방식">
+    <div id="listViewToggle" class="inline-flex rounded-lg border bg-white p-0.5 text-sm font-bold" role="group" aria-label="보기 방식">
       <button type="button" @click="setListView('list')" :aria-pressed="listView === 'list'" :class="['px-3 py-1 rounded-md flex items-center gap-1 transition', listView === 'list' ? 'bg-orange-500 text-white' : 'text-gray-500 hover:bg-gray-100']">
         <i class="ph ph-list-bullets" aria-hidden="true"></i>리스트
       </button>
