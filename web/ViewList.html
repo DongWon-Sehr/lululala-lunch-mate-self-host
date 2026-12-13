@@ -693,25 +693,62 @@
   <!-- 지도 보기: 위 필터·검색 결과를 핀으로. 핀에 올리면 리스트와 같은 툴팁, 누르면 식당 상세 -->
   <div v-else class="bg-white rounded-lg shadow flex flex-col">
     <div class="p-3 border-b bg-gray-50 rounded-t-lg flex flex-wrap items-center gap-2 text-xs text-gray-500">
-      <span>지도에 <strong class="text-orange-600">{{ mappedRestaurants.length }}</strong>곳</span>
-      <!-- 위치 없는 식당: 올리면(모바일은 누르면) 목록, 이름을 누르면 식당 상세 + 위치 정보 수정 창(둘러보기는 상세만) -->
-      <div v-if="unmappedRestaurants.length" class="group relative">
-        <button type="button" class="underline decoration-dotted underline-offset-2 hover:text-orange-600 focus:text-orange-600">· 위치 없음 {{ unmappedRestaurants.length }}곳</button>
-        <div class="hidden group-hover:block group-focus-within:block absolute left-0 top-full z-30 pt-1">
-          <div class="w-64 max-h-64 overflow-y-auto bg-white border rounded-lg shadow-lg p-2">
-            <p v-if="canEditMap" class="text-[11px] text-gray-400 px-1 pb-1">누르면 지도 퍼가기 주소를 바로 넣을 수 있어요</p>
-            <button v-for="r in unmappedRestaurants" :key="r.id" type="button" @click="openUnmapped(r.id)" class="w-full text-left px-2 py-1 rounded text-gray-700 hover:bg-orange-50 flex items-center gap-1">
-              <i class="ph ph-map-pin text-gray-400" aria-hidden="true"></i>{{ r.name }}
+      <span>검색 결과 <strong class="text-orange-600">{{ filteredRestaurants.length }}</strong>개</span>
+      <!-- 위치 없는 식당: 누르면 목록(바깥을 누르면 닫힘), 이름을 누르면 식당 상세 + 위치 정보 수정 창(둘러보기는 상세만) -->
+      <div v-if="unmappedRestaurants.length" class="relative">
+        <button id="unmappedToggle" type="button" @click="unmappedOpen = !unmappedOpen" :aria-expanded="unmappedOpen" class="flex items-center gap-1 hover:text-orange-600" :class="unmappedOpen ? 'text-orange-600' : ''">
+          <span aria-hidden="true">·</span><i class="ph ph-warning-circle text-sm" aria-hidden="true"></i>위치 없음 {{ unmappedRestaurants.length }}개
+        </button>
+        <template v-if="unmappedOpen">
+          <div class="fixed inset-0 z-20" @click="unmappedOpen = false"></div>
+          <div class="absolute left-0 top-full z-30 pt-1">
+            <div class="w-64 max-h-64 overflow-y-auto bg-white border rounded-lg shadow-lg p-2">
+              <p v-if="canEditMap" class="text-[11px] text-gray-400 px-1 pb-1">누르면 지도 퍼가기 주소를 바로 넣을 수 있어요</p>
+              <button v-for="r in unmappedRestaurants" :key="r.id" type="button" @click="unmappedOpen = false; openUnmapped(r.id)" class="w-full text-left px-2 py-1 rounded text-gray-700 hover:bg-orange-50 flex items-center gap-1">
+                <i class="ph ph-map-pin text-gray-400" aria-hidden="true"></i>{{ r.name }}
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+    <div class="flex flex-col-reverse md:flex-row">
+      <!-- 지금 지도 화면 안의 식당(지도를 옮기거나 줌을 바꾸면 갱신), 누르면 식당 상세. 모바일은 지도 아래. 머리 오른쪽 [접기], 접으면 지도 왼쪽 위 [목록 N] -->
+      <div v-show="mapListOpen" class="md:w-72 shrink-0 flex flex-col h-72 md:h-[60vh] md:min-h-[360px] border-t md:border-t-0 md:border-r">
+        <div class="flex items-center justify-between px-3 py-2 border-b text-xs text-gray-500">
+          <span>현재 화면에 <strong class="text-orange-600">{{ visibleRestaurants.length }}</strong>개</span>
+          <button type="button" @click="toggleMapList" class="flex items-center gap-0.5 px-2 py-0.5 rounded-md border bg-white text-gray-600 hover:text-orange-600"><i class="ph ph-caret-left hidden md:inline"></i>접기<i class="ph ph-caret-down md:hidden"></i></button>
+        </div>
+        <div class="flex-1 overflow-y-auto p-2">
+          <button v-for="r in visibleRestaurants" :key="r.id" type="button" @click="openModal(r.id)" class="w-full text-left px-2 py-1.5 rounded text-sm text-gray-700 hover:bg-orange-50 flex items-center gap-2">
+            <span aria-hidden="true">{{ categoryIcon(r.category) }}</span>
+            <span class="truncate flex-1">{{ r.name }}</span>
+            <span class="text-xs text-gray-400 shrink-0">{{ r.category }}<template v-if="r.rate"> · ★{{ r.rate }}</template></span>
+          </button>
+          <p v-if="mapState === 'ready' && !visibleRestaurants.length" class="text-xs text-gray-400 text-center py-6">이 화면에는 식당이 없어요. 지도를 옮기거나 축소해 보세요.</p>
+        </div>
+      </div>
+      <div class="relative flex-1 h-[60vh] min-h-[360px]">
+        <div id="restaurantMap" class="absolute inset-0 md:rounded-br-lg overflow-hidden"></div>
+        <button v-if="!mapListOpen" type="button" @click="toggleMapList" class="absolute left-2 top-2 z-20 flex items-center gap-1 px-2 py-1 rounded-md bg-white border shadow text-xs text-gray-600 hover:text-orange-600" aria-label="목록 펼치기"><i class="ph ph-list"></i>목록 {{ visibleRestaurants.length }}</button>
+        <!-- 숫자 동그라미(겹친 핀 묶음)를 누르면 동그라미 옆에 그 식당 목록, 이름을 누르면 식당 상세 -->
+        <div v-if="mapCluster" :style="{ left: mapCluster.x + 'px', top: mapCluster.y + 'px' }" class="absolute z-30 w-64 max-h-[272px] flex flex-col bg-white border rounded-lg shadow-lg">
+          <div class="flex items-center justify-between px-3 py-2 border-b text-xs text-gray-500">
+            <span>이 근처 <strong class="text-orange-600">{{ mapCluster.items.length }}</strong>곳</span>
+            <button type="button" @click="mapCluster = null" class="text-gray-400 hover:text-gray-600" aria-label="목록 닫기"><i class="ph ph-x"></i></button>
+          </div>
+          <div class="overflow-y-auto p-2">
+            <button v-for="r in mapCluster.items" :key="r.id" type="button" @click="openClusterItem(r.id)" class="w-full text-left px-2 py-1.5 rounded text-sm text-gray-700 hover:bg-orange-50 flex items-center gap-2">
+              <span aria-hidden="true">{{ categoryIcon(r.category) }}</span>
+              <span class="truncate flex-1">{{ r.name }}</span>
+              <span class="text-xs text-gray-400 shrink-0">{{ r.category }}<template v-if="r.rate"> · ★{{ r.rate }}</template></span>
             </button>
           </div>
         </div>
-      </div>
-    </div>
-    <div class="relative h-[60vh] min-h-[360px]">
-      <div id="restaurantMap" class="absolute inset-0 rounded-b-lg overflow-hidden"></div>
-      <div v-if="mapState !== 'ready'" class="absolute inset-0 flex items-center justify-center text-sm text-gray-500 bg-white/80">
-        <template v-if="mapState === 'failed'">지도를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</template>
-        <template v-else><i class="ph ph-spinner animate-spin text-2xl text-orange-500 mr-2"></i>지도를 불러오는 중...</template>
+        <div v-if="mapState !== 'ready'" class="absolute inset-0 flex items-center justify-center text-sm text-gray-500 bg-white/80">
+          <template v-if="mapState === 'failed'">지도를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</template>
+          <template v-else><i class="ph ph-spinner animate-spin text-2xl text-orange-500 mr-2"></i>지도를 불러오는 중...</template>
+        </div>
       </div>
     </div>
   </div>

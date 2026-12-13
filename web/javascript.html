@@ -2600,31 +2600,116 @@
           s.onerror = reject;
           document.head.appendChild(s);
         }).catch((e) => { kakaoLoading = null; throw e; }));
+      // 카테고리별 핀 아이콘(없는 카테고리는 🍴)
+      const CATEGORY_ICONS = { 한식: "🍚", 중식: "🥟", 일식: "🍣", 양식: "🍝", 샐러드: "🥗", 카페: "☕", 분식: "🍢", 아시안: "🍜", 횟집: "🐟", 배달: "🛵" };
+      const categoryIcon = (c) => CATEGORY_ICONS[c] || "🍴";
+      const mapCluster = ref(null); // 누른 숫자 동그라미의 식당 목록
+      const pinButton = (className, label, onClick) => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = className;
+        el.setAttribute("aria-label", label);
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          hideTooltip();
+          onClick();
+        });
+        return el;
+      };
+      const restaurantPin = (r) => {
+        const el = pinButton("map-pin", r.name, () => openModal(r.id));
+        const icon = document.createElement("span");
+        icon.className = "map-pin-icon";
+        icon.textContent = categoryIcon(r.category);
+        el.append(icon);
+        const name = document.createElement("span");
+        name.className = "map-pin-name";
+        name.textContent = r.name;
+        el.append(name);
+        el.addEventListener("mousemove", (e) => updateTooltip(e, r));
+        el.addEventListener("mouseleave", hideTooltip);
+        return el;
+      };
+      const clusterSize = (n) => Math.min(28 + 8 * Math.sqrt(n), 96); // 개수에 비례(면적), 너무 커지지 않게 상한
+      const clusterPin = (group, position) => {
+        const el = pinButton("map-cluster", `식당 ${group.length}곳 목록`, () => {
+          // 목록은 동그라미 오른쪽(자리가 없으면 왼쪽)에 붙여 띄운다
+          const box = document.getElementById("restaurantMap");
+          const p = kakaoMap.getProjection().containerPointFromCoords(position);
+          const r = clusterSize(group.length) / 2;
+          const w = 256;
+          const x = p.x + r + 8 + w <= box.clientWidth ? p.x + r + 8 : Math.max(8, p.x - r - 8 - w);
+          const y = Math.max(8, Math.min(p.y - 24, box.clientHeight - 280));
+          mapCluster.value = { items: group, x, y };
+        });
+        el.style.width = el.style.height = `${clusterSize(group.length)}px`;
+        el.textContent = group.length;
+        return el;
+      };
+      // 화면에서 겹치는 핀·동그라미를 묶음: 둘의 상자가 닿으면 합치고, 더 안 합쳐질 때까지 반복(줌이 바뀔 때마다 다시)
+      const groupPins = (list) => {
+        const proj = kakaoMap.getProjection();
+        let gs = list.map((r) => {
+          const p = proj.containerPointFromCoords(new kakao.maps.LatLng(r.lat, r.lng));
+          return { items: [r], x: p.x, y: p.y };
+        });
+        // 겹침 판단용 상자: 핀은 이름 말풍선(아래 꼬리 끝이 좌표, 폭은 글자 수로 어림), 묶음은 좌표 중심의 동그라미
+        const box = (g) => {
+          if (g.items.length > 1) return { x: g.x, y: g.y, w: clusterSize(g.items.length), h: clusterSize(g.items.length) };
+          const w = 28 + [...g.items[0].name].reduce((sum, c) => sum + (c.charCodeAt(0) > 255 ? 10 : 6), 0);
+          return { x: g.x, y: g.y - 15, w, h: 20 };
+        };
+        const overlap = (a, b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2;
+        for (let merged = true; merged; ) {
+          merged = false;
+          for (let i = 0; i < gs.length && !merged; i++)
+            for (let j = i + 1; j < gs.length && !merged; j++) {
+              const a = gs[i], b = gs[j];
+              if (!overlap(box(a), box(b))) continue;
+              const n = a.items.length + b.items.length;
+              gs[i] = { items: [...a.items, ...b.items], x: (a.x * a.items.length + b.x * b.items.length) / n, y: (a.y * a.items.length + b.y * b.items.length) / n };
+              gs.splice(j, 1);
+              merged = true;
+            }
+        }
+        return gs.map((g) => g.items);
+      };
       const renderMapPins = () => {
         if (!kakaoMap) return;
         mapOverlays.forEach((o) => o.setMap(null));
-        mapOverlays = mappedRestaurants.value.map((r) => {
-          const el = document.createElement("button");
-          el.type = "button";
-          el.className = "map-pin";
-          el.setAttribute("aria-label", `${r.name} 평점 ${r.rate || "없음"}`);
-          const name = document.createElement("span");
-          name.className = "map-pin-name";
-          name.textContent = r.name;
-          const rate = document.createElement("span");
-          rate.className = "map-pin-rate";
-          rate.textContent = r.rate ? `★${r.rate}` : "";
-          el.append(name, rate);
-          el.addEventListener("mousemove", (e) => updateTooltip(e, r));
-          el.addEventListener("mouseleave", hideTooltip);
-          el.addEventListener("click", () => {
-            hideTooltip();
-            openModal(r.id);
-          });
-          const o = new kakao.maps.CustomOverlay({ position: new kakao.maps.LatLng(r.lat, r.lng), content: el, yAnchor: 1, clickable: true });
+        mapCluster.value = null;
+        mapOverlays = groupPins(mappedRestaurants.value).map((g) => {
+          const one = g.length === 1;
+          const lat = g.reduce((s, r) => s + r.lat, 0) / g.length;
+          const lng = g.reduce((s, r) => s + r.lng, 0) / g.length;
+          const position = new kakao.maps.LatLng(lat, lng);
+          const o = new kakao.maps.CustomOverlay({ position, content: one ? restaurantPin(g[0]) : clusterPin(g, position), yAnchor: one ? 1 : 0.5, clickable: true, zIndex: one ? 1 : 2 });
           o.setMap(kakaoMap);
           return o;
         });
+      };
+      // 지금 지도 화면 안에 있는 식당(지도 왼쪽 목록). 지도를 옮기거나 줌을 바꾸고 멈추면(idle) 다시
+      const mapBoundsVer = ref(0);
+      let mapBounds = null;
+      const visibleRestaurants = computed(() => {
+        mapBoundsVer.value;
+        if (!mapBounds) return [];
+        return mappedRestaurants.value.filter((r) => mapBounds.contain(new kakao.maps.LatLng(r.lat, r.lng)));
+      });
+      const mapListOpen = ref(true);
+      const unmappedOpen = ref(false); // 지도 머리 줄 "위치 없음 N개" 목록
+      const toggleMapList = () => {
+        mapListOpen.value = !mapListOpen.value;
+        nextTick(() => {
+          if (!kakaoMap) return;
+          kakaoMap.relayout(); // 지도 칸 폭이 바뀜
+          mapBounds = kakaoMap.getBounds();
+          mapBoundsVer.value++;
+        });
+      };
+      const openClusterItem = (id) => {
+        mapCluster.value = null;
+        openModal(id);
       };
       // 핀 위치를 바꾸는 RPC(apiUpdateRestaurantPosition·apiUpdateRestaurantMap) 결과의 lat·lng 를 화면 목록에 반영
       const savePosition = (fn, id, ...args) =>
@@ -2651,10 +2736,16 @@
         const center = pinCenter();
         kakaoMap = new kakao.maps.Map(box, { center: new kakao.maps.LatLng(center.lat, center.lng), level: 4 });
         kakaoMap.addControl(new kakao.maps.ZoomControl(), kakao.maps.ControlPosition.RIGHT);
-        // 멀리 보면 이름을 빼고 점만(겹침 줄이기)
-        const markFar = () => box.classList.toggle("is-far", kakaoMap.getLevel() >= 6);
-        kakao.maps.event.addListener(kakaoMap, "zoom_changed", markFar);
-        markFar();
+        // 줌이 바뀌면 겹치는 핀을 다시 묶는다
+        kakao.maps.event.addListener(kakaoMap, "zoom_changed", renderMapPins);
+        kakao.maps.event.addListener(kakaoMap, "click", () => (mapCluster.value = null));
+        kakao.maps.event.addListener(kakaoMap, "dragstart", () => (mapCluster.value = null));
+        const readBounds = () => {
+          mapBounds = kakaoMap.getBounds();
+          mapBoundsVer.value++;
+        };
+        kakao.maps.event.addListener(kakaoMap, "idle", readBounds);
+        readBounds(); // 첫 화면은 idle 이 안 올 수 있음
         mapState.value = "ready";
         renderMapPins();
         // 예전에 등록돼 위치가 없는 식당은 지도를 처음 열 때 한 번 채운다
@@ -2674,6 +2765,8 @@
         else {
           kakaoMap = null; // v-if 로 지도 칸이 사라짐: 다시 열면 새로 만든다
           mapOverlays = [];
+          mapCluster.value = null;
+          mapBounds = null;
         }
       };
       // 핀 위치 자동: 위치가 없는 식당을 카카오 장소 검색(위치 검색어 → 없으면 이름, 핀 중심 3km 안 첫 결과)으로 찾아 저장.
@@ -3805,6 +3898,13 @@
         unmappedRestaurants,
         setListView,
         openUnmapped,
+        categoryIcon,
+        mapCluster,
+        openClusterItem,
+        visibleRestaurants,
+        mapListOpen,
+        unmappedOpen,
+        toggleMapList,
         setAdminUserStatus,
         isAdminLoading,
         USER_FORM_TITLES,
