@@ -1,11 +1,12 @@
-<!-- Full-page takeover: covers the entire app including the GNB.
-     Only the "다시 보지 않기" checkbox and the confirm button are interactive. -->
-<div v-if="tutorialVisible" class="fixed inset-0 z-[10000] bg-gray-50 overflow-y-auto animate-fade-in">
+<!-- Full-page takeover: covers the entire app including the GNB. 세로 스크롤 없이 한 화면.
+     머리(가짜 GNB·[리스트 | 지도])와 아래 버튼 줄은 실제 크기, 가운데 안내만 남은 높이에 맞춰 줄인다(tutorialZoom).
+     PC(md 이상)와 모바일 화면을 따로 그린다. Only the "다시 보지 않기" checkbox and the confirm button are interactive. -->
+<div v-if="tutorialVisible" class="fixed inset-0 z-[10000] bg-gray-50 overflow-hidden animate-fade-in flex flex-col">
 
-  <!-- Mock GNB: mirrors the real header markup, visual guide only, clicks disabled -->
-  <div class="bg-white shadow-sm select-none pointer-events-none">
-    <div class="max-w-7xl mx-auto px-4 h-16 flex items-center">
-      <div class="flex items-center mr-6 text-xl font-bold text-orange-600 gap-2">
+  <!-- Mock GNB: mirrors the real header markup(PC 한 줄 / 모바일 로고·탭 두 줄), visual guide only -->
+  <div class="shrink-0 bg-white shadow-sm select-none pointer-events-none">
+    <div class="max-w-7xl mx-auto px-4 py-2 md:py-0 md:h-16 flex flex-col md:flex-row md:items-center gap-y-2">
+      <div class="flex items-center md:mr-6 text-xl font-bold text-orange-600 gap-2">
         <i class="ph ph-bowl-food text-5xl shrink-0"></i>
         <span class="flex flex-col text-left leading-tight">
           <span class="flex items-baseline gap-3">
@@ -15,69 +16,92 @@
           <span class="font-bold text-xl -mt-1">뉴슐랭 가이드</span>
         </span>
       </div>
-      <div class="hidden md:flex space-x-2 items-center">
-        <span class="px-3 py-1.5 rounded-md text-sm font-medium text-gray-400 whitespace-nowrap">식당 리스트</span>
-        <span class="px-3 py-1.5 rounded-md text-sm font-medium text-gray-400 whitespace-nowrap">오늘 뭐먹지?</span>
-        <span class="px-3 py-1.5 rounded-md text-sm font-medium text-gray-400 whitespace-nowrap">누구랑 먹지?</span>
-        <span class="relative px-4 py-2 rounded-lg text-sm font-extrabold bg-orange-100 text-orange-600 ring-2 ring-orange-400 ring-offset-2 animate-pulse whitespace-nowrap shadow-lg shadow-orange-100">
-          🏆 명예의 전당
-          <!-- Callout anchored to this tab so it stays aligned at any viewport width -->
-          <!-- bounce lives on the inner span: its keyframes overwrite transform and would cancel translateX -->
-          <span class="absolute top-full left-1/2 transform -translate-x-1/2 mt-3 z-10">
-            <span class="flex flex-col items-center text-orange-500 animate-bounce whitespace-nowrap">
-              <i class="ph-bold ph-arrow-up text-xl"></i>
-              <span class="text-xs font-bold">여기에 새 메뉴가 생겼어요!</span>
-            </span>
-          </span>
-        </span>
+      <div class="flex space-x-1 md:space-x-2 items-center [justify-content:safe_center] md:[justify-content:flex-start] pb-2 md:pb-0 overflow-hidden">
+        <span class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium bg-orange-100 text-orange-700 whitespace-nowrap">식당 리스트</span>
+        <span class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium text-gray-400 whitespace-nowrap">오늘 뭐먹지?</span>
+        <span class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium text-gray-400 whitespace-nowrap">누구랑 먹지?</span>
+        <span class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium text-gray-400 whitespace-nowrap">명예의 전당</span>
       </div>
     </div>
   </div>
 
-  <!-- One-page summary -->
-  <div class="max-w-3xl mx-auto px-6 pt-20 pb-36 select-none">
-    <div class="text-center mb-8">
-      <div class="text-6xl mb-3">🏆</div>
-      <h2 class="text-2xl font-extrabold text-gray-800">새로운 기능: 명예의 전당</h2>
-      <p class="text-sm text-gray-500 mt-2">
-        식당 등록 · 메뉴 추가 · 리뷰 · 찜 활동을 집계해 <span class="font-bold text-gray-700">기여도 랭킹</span>을 보여드려요. <span class="text-xs text-gray-400">(v1.4.1)</span>
-      </p>
-    </div>
-
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-        <div class="text-2xl mb-2">👑</div>
-        <div class="font-bold text-gray-800 text-sm mb-1">기여도 Top 3 포디움</div>
-        <p class="text-xs text-gray-500 leading-relaxed">가장 많이 기여한 세 분을 시상대에 모셔요. 프로필과 티어, 세부 활동 카운트까지 보여드려요.</p>
+  <!-- Mock 식당 리스트 [리스트 | 지도] 전환(실제 화면과 같은 오른쪽 자리), 왼쪽 말풍선 화살표가 [지도] 를 가리킴 -->
+  <div class="shrink-0 max-w-7xl mx-auto w-full px-4 pt-3 select-none pointer-events-none">
+    <div class="flex justify-end items-center gap-2">
+      <span class="flex items-center gap-1 text-orange-500 text-xs font-bold whitespace-nowrap animate-pulse"><span class="hidden min-[360px]:inline">여기서 지도로 볼 수 있어요!</span><span class="min-[360px]:hidden">지도 보기</span><i class="ph-bold ph-arrow-right text-lg"></i></span>
+      <div class="shrink-0 inline-flex rounded-lg border bg-white p-0.5 text-sm font-bold whitespace-nowrap">
+        <span class="px-3 py-1 rounded-md flex items-center gap-1 text-gray-400"><i class="ph ph-list-bullets"></i>리스트</span>
+        <span class="px-3 py-1 rounded-md flex items-center gap-1 bg-orange-500 text-white ring-2 ring-orange-400 ring-offset-2"><i class="ph ph-map-trifold"></i>지도</span>
       </div>
-      <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-        <div class="text-2xl mb-2">🥇</div>
-        <div class="font-bold text-gray-800 text-sm mb-1">부문별 랭킹</div>
-        <p class="text-xs text-gray-500 leading-relaxed">식당왕 · 메뉴왕 · 리뷰왕 · 찜꾸러기 — 부문별 Top 3를 소개해요.</p>
-      </div>
-      <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-        <div class="text-2xl mb-2">🧐 👼🏻</div>
-        <div class="font-bold text-gray-800 text-sm mb-1">리뷰 성향</div>
-        <p class="text-xs text-gray-500 leading-relaxed">평균 별점이 짠 <span class="font-bold">엄격 비평가</span>와 후한 <span class="font-bold">천사 리뷰어</span>를 뽑아요. (리뷰 3개 이상)</p>
-      </div>
-      <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-        <div class="text-2xl mb-2">⭐</div>
-        <div class="font-bold text-gray-800 text-sm mb-1">식당 통계</div>
-        <p class="text-xs text-gray-500 leading-relaxed">모두의 원픽 · 논란의 맛집 · 요즘 핫플 · 추억의 맛집 — 리뷰 수를 반영한 가중 평점으로 공정하게 집계해요.</p>
-      </div>
-    </div>
-
-    <div class="mt-6 bg-amber-50 border border-amber-100 rounded-2xl px-5 py-4 text-xs text-amber-800 leading-relaxed">
-      <div class="font-bold mb-1 flex items-center gap-1"><i class="ph-fill ph-info"></i> 집계 안내</div>
-      <span class="font-bold">리뷰와 찜</span>은 지금까지의 기록이 모두 반영되어 있어요.
-      <span class="font-bold">식당 추가와 메뉴 정보</span>는 이전 기록에 등록자 정보가 없어,
-      <span class="font-bold">지금부터 등록하는 것부터</span> 기여도에 반영됩니다.
     </div>
   </div>
 
-  <!-- Fixed action bar: the only interactive area -->
-  <div class="fixed bottom-0 inset-x-0 bg-white border-t border-gray-100 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]">
-    <div class="max-w-3xl mx-auto px-6 py-4 flex items-center justify-center gap-6">
+  <!-- 가운데 안내: 남은 높이에 맞춰 줄임 -->
+  <div id="tutorialBody" class="flex-1 min-h-0 overflow-hidden flex flex-col justify-center select-none">
+    <div id="tutorialFit" :style="{ zoom: tutorialZoom }" class="w-full max-w-3xl mx-auto px-4 md:px-6 py-3 md:py-4">
+      <div class="text-center mb-3 md:mb-4">
+        <div class="hidden md:block text-5xl mb-2">🗺️</div>
+        <h2 class="text-lg md:text-2xl font-extrabold text-gray-800">새로운 기능: 지도 보기</h2>
+        <p class="hidden md:block text-sm text-gray-500 mt-1">
+          식당 리스트의 <span class="font-bold text-gray-700">[지도]</span> 를 누르면 검색·필터 결과를 지도 위에서 볼 수 있어요. <span class="text-gray-400">(v3.14)</span>
+        </p>
+      </div>
+
+      <!-- PC: 2열 카드 -->
+      <div class="hidden md:grid grid-cols-2 gap-3">
+        <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+          <div class="text-2xl mb-1">🍚 🍣 ☕</div>
+          <div class="font-bold text-gray-800 text-sm mb-1">카테고리 아이콘 핀</div>
+          <p class="text-xs text-gray-500 leading-relaxed">가게 이름 앞에 한식·일식·카페 같은 카테고리 아이콘이 붙어요. 핀에 올리면 요약, 누르면 식당 상세가 열려요.</p>
+        </div>
+        <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+          <div class="text-2xl mb-1">🔢</div>
+          <div class="font-bold text-gray-800 text-sm mb-1">겹치면 숫자로 묶음</div>
+          <p class="text-xs text-gray-500 leading-relaxed">가까운 가게들은 숫자 동그라미 하나로 묶여요. 누르면 옆에 목록이 뜨고, 확대하면 가게별 핀으로 나뉘어요.</p>
+        </div>
+        <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+          <div class="text-2xl mb-1">📋</div>
+          <div class="font-bold text-gray-800 text-sm mb-1">현재 화면 목록</div>
+          <p class="text-xs text-gray-500 leading-relaxed">지도 왼쪽에 지금 화면 안의 식당이 리스트 정렬 그대로 나와요. [접기] 로 지도를 넓게 볼 수 있어요.</p>
+        </div>
+        <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+          <div class="text-2xl mb-1">🔍</div>
+          <div class="font-bold text-gray-800 text-sm mb-1">검색·필터 그대로</div>
+          <p class="text-xs text-gray-500 leading-relaxed">위에서 고른 검색어·카테고리·태그·별점 조건이 지도에도 똑같이 적용돼요.</p>
+        </div>
+      </div>
+
+      <!-- 모바일: 한 줄씩 짧게 -->
+      <ul class="md:hidden bg-white rounded-2xl border border-gray-100 shadow-sm divide-y divide-gray-100">
+        <li class="flex items-start gap-3 px-3 py-1.5">
+          <span class="text-xl leading-none mt-0.5">🍣</span>
+          <span><span class="block font-bold text-gray-800 text-sm">카테고리 아이콘 핀</span><span class="block text-xs text-gray-500 leading-tight">이름 앞 아이콘, 누르면 식당 상세</span></span>
+        </li>
+        <li class="flex items-start gap-3 px-3 py-1.5">
+          <span class="text-xl leading-none mt-0.5">🔢</span>
+          <span><span class="block font-bold text-gray-800 text-sm">겹치면 숫자로 묶음</span><span class="block text-xs text-gray-500 leading-tight">누르면 목록, 확대하면 가게별로 나뉨</span></span>
+        </li>
+        <li class="flex items-start gap-3 px-3 py-1.5">
+          <span class="text-xl leading-none mt-0.5">📋</span>
+          <span><span class="block font-bold text-gray-800 text-sm">현재 화면 목록</span><span class="block text-xs text-gray-500 leading-tight">지도 아래에 화면 안 식당, [접기] 가능</span></span>
+        </li>
+        <li class="flex items-start gap-3 px-3 py-1.5">
+          <span class="text-xl leading-none mt-0.5">🔍</span>
+          <span><span class="block font-bold text-gray-800 text-sm">검색·필터 그대로</span><span class="block text-xs text-gray-500 leading-tight">위에서 고른 조건이 지도에도 적용</span></span>
+        </li>
+      </ul>
+
+      <div class="mt-2 md:mt-3 bg-amber-50 border border-amber-100 rounded-2xl px-3 md:px-5 py-2 md:py-3 text-xs text-amber-800 leading-snug md:leading-relaxed">
+        <div class="font-bold mb-0.5 md:mb-1 flex items-center gap-1"><i class="ph-fill ph-info"></i> 위치 안내</div>
+        핀 위치는 <span class="font-bold">자동으로</span> 찾아요. 틀리거나 없으면(<span class="font-bold">ⓘ 위치 없음</span>)
+        식당 상세의 <span class="font-bold">[위치 정보 수정하기]</span> 에 Google 지도 퍼가기 주소를 넣어 주세요.
+      </div>
+    </div>
+  </div>
+
+  <!-- Action bar: the only interactive area -->
+  <div class="shrink-0 bg-white border-t border-gray-100 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]">
+    <div class="max-w-3xl mx-auto px-6 py-2 md:py-3 flex items-center justify-center gap-6">
       <label class="flex items-center gap-2 text-sm text-gray-500 cursor-pointer select-none">
         <input type="checkbox" v-model="tutorialDontShowAgain" class="accent-orange-500 w-4 h-4" />
         다시 보지 않기
