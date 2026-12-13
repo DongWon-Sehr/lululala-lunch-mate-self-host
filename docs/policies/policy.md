@@ -2,8 +2,8 @@
 
 **프로젝트명:** `lululala-lunch-mate-self-host`  
 **문서 유형:** 접근·권한·데이터 정책  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.12 00:10:28  
+**버전:** Draft 0.28  
+**최근작성일:** 2026.12.13 10:06:04  
 **관련 문서:** [design.md](../architecture/design.md) · [checklist.md](../checklists/checklist.md)
 
 > 레거시 규칙은 `../lululala-lunch-mate/src/*Service.js` 에서 그대로 옮겼다. 레거시와 다르게 바꾼 규칙은 "변경" 으로 표시했다.
@@ -160,7 +160,7 @@
 ### 3.5 튜토리얼 (`TutorialService.js`)
 
 - `feature` 필수("feature key가 없습니다."). `(email, feature)` upsert, `dismissed=1`.
-- 조회는 본인 행 중 `dismissed=1` 인 `feature` 배열. 현재 키는 `halloffame_v140`.
+- 조회는 본인 행 중 `dismissed=1` 인 `feature` 배열. 현재 키는 `mapview_v3140`(v3.14.1, 지도 보기 안내 — 카카오맵 키가 있을 때만, 로그인 사용자에게. 전에는 `halloffame_v140`).
 
 ### 3.6 관리자 설정 (`AdminService.js`)
 
