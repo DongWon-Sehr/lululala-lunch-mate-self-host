@@ -2600,28 +2600,40 @@
           s.onerror = reject;
           document.head.appendChild(s);
         }).catch((e) => { kakaoLoading = null; throw e; }));
+      // 카테고리별 핀 아이콘(없는 카테고리는 🍴)
+      const CATEGORY_ICONS = { 한식: "🍚", 중식: "🥟", 일식: "🍣", 양식: "🍝", 샐러드: "🥗", 카페: "☕", 분식: "🍢", 아시안: "🍜", 횟집: "🐟", 배달: "🛵" };
+      const categoryIcon = (c) => CATEGORY_ICONS[c] || "🍴";
+      const pinButton = (className, label, onClick) => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = className;
+        el.setAttribute("aria-label", label);
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          hideTooltip();
+          onClick();
+        });
+        return el;
+      };
+      const restaurantPin = (r) => {
+        const el = pinButton("map-pin", r.name, () => openModal(r.id));
+        const icon = document.createElement("span");
+        icon.className = "map-pin-icon";
+        icon.textContent = categoryIcon(r.category);
+        el.append(icon);
+        const name = document.createElement("span");
+        name.className = "map-pin-name";
+        name.textContent = r.name;
+        el.append(name);
+        el.addEventListener("mousemove", (e) => updateTooltip(e, r));
+        el.addEventListener("mouseleave", hideTooltip);
+        return el;
+      };
       const renderMapPins = () => {
         if (!kakaoMap) return;
         mapOverlays.forEach((o) => o.setMap(null));
         mapOverlays = mappedRestaurants.value.map((r) => {
-          const el = document.createElement("button");
-          el.type = "button";
-          el.className = "map-pin";
-          el.setAttribute("aria-label", `${r.name} 평점 ${r.rate || "없음"}`);
-          const name = document.createElement("span");
-          name.className = "map-pin-name";
-          name.textContent = r.name;
-          const rate = document.createElement("span");
-          rate.className = "map-pin-rate";
-          rate.textContent = r.rate ? `★${r.rate}` : "";
-          el.append(name, rate);
-          el.addEventListener("mousemove", (e) => updateTooltip(e, r));
-          el.addEventListener("mouseleave", hideTooltip);
-          el.addEventListener("click", () => {
-            hideTooltip();
-            openModal(r.id);
-          });
-          const o = new kakao.maps.CustomOverlay({ position: new kakao.maps.LatLng(r.lat, r.lng), content: el, yAnchor: 1, clickable: true });
+          const o = new kakao.maps.CustomOverlay({ position: new kakao.maps.LatLng(r.lat, r.lng), content: restaurantPin(r), yAnchor: 1, clickable: true });
           o.setMap(kakaoMap);
           return o;
         });
@@ -2651,10 +2663,6 @@
         const center = pinCenter();
         kakaoMap = new kakao.maps.Map(box, { center: new kakao.maps.LatLng(center.lat, center.lng), level: 4 });
         kakaoMap.addControl(new kakao.maps.ZoomControl(), kakao.maps.ControlPosition.RIGHT);
-        // 멀리 보면 이름을 빼고 점만(겹침 줄이기)
-        const markFar = () => box.classList.toggle("is-far", kakaoMap.getLevel() >= 6);
-        kakao.maps.event.addListener(kakaoMap, "zoom_changed", markFar);
-        markFar();
         mapState.value = "ready";
         renderMapPins();
         // 예전에 등록돼 위치가 없는 식당은 지도를 처음 열 때 한 번 채운다
@@ -3805,6 +3813,7 @@
         unmappedRestaurants,
         setListView,
         openUnmapped,
+        categoryIcon,
         setAdminUserStatus,
         isAdminLoading,
         USER_FORM_TITLES,
