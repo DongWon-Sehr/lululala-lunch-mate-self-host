@@ -1,5 +1,5 @@
 <!-- Full-page takeover: covers the entire app including the GNB. 세로 스크롤 없이 한 화면.
-     머리(가짜 GNB·[리스트 | 지도])와 아래 버튼 줄은 실제 크기, 가운데 안내만 남은 높이에 맞춰 줄인다(tutorialZoom).
+     머리(가짜 GNB·실제 자리에 맞춘 [리스트 | 지도])와 아래 버튼 줄은 실제 크기, 가운데 안내만 남은 높이에 맞춰 줄인다(tutorialZoom).
      PC(md 이상)와 모바일 화면을 따로 그린다. Only the "다시 보지 않기" checkbox and the confirm button are interactive. -->
 <div v-if="tutorialVisible" class="fixed inset-0 z-[10000] bg-gray-50 overflow-hidden animate-fade-in flex flex-col">
 
@@ -25,11 +25,18 @@
     </div>
   </div>
 
-  <!-- Mock 식당 리스트 [리스트 | 지도] 전환(실제 화면과 같은 오른쪽 자리), 왼쪽 말풍선 화살표가 [지도] 를 가리킴 -->
-  <div class="shrink-0 max-w-7xl mx-auto w-full px-4 pt-3 select-none pointer-events-none">
-    <div class="flex justify-end items-center gap-2">
+  <!-- Mock 식당 리스트 [리스트 | 지도] 전환: 실제 버튼과 같은 자리(tutorialToggleAt), 왼쪽 말풍선 화살표가 [지도] 를 가리킴 -->
+  <!-- 실제 화면의 검색·필터 자리: 제목을 두고, 실제 버튼 높이에 맞게 늘림(tutorialToggleAt.gap) -->
+  <div id="tutorialGap" class="shrink-0 flex flex-col justify-center text-center px-4 py-2 select-none" :style="{ minHeight: tutorialToggleAt.gap ? tutorialToggleAt.gap + 'px' : null }">
+    <h2 class="text-lg md:text-2xl font-extrabold text-gray-800"><span class="hidden md:inline">🗺️ </span>새로운 기능: 지도 보기</h2>
+    <p class="text-xs md:text-sm text-gray-500 mt-1">
+      식당 리스트의 <span class="font-bold text-gray-700">[지도]</span> 를 누르면<br class="md:hidden"> 검색·필터 결과를 지도 위에서 볼 수 있어요. <span class="text-gray-400">(v3.14)</span>
+    </p>
+  </div>
+  <div class="shrink-0 max-w-7xl mx-auto w-full px-4 select-none pointer-events-none">
+    <div class="flex justify-end items-center gap-2" :style="{ transform: `translateX(${tutorialToggleAt.dx}px)` }">
       <span class="flex items-center gap-1 text-orange-500 text-xs font-bold whitespace-nowrap animate-pulse"><span class="hidden min-[360px]:inline">여기서 지도로 볼 수 있어요!</span><span class="min-[360px]:hidden">지도 보기</span><i class="ph-bold ph-arrow-right text-lg"></i></span>
-      <div class="shrink-0 inline-flex rounded-lg border bg-white p-0.5 text-sm font-bold whitespace-nowrap">
+      <div id="tutorialToggle" class="shrink-0 inline-flex rounded-lg border bg-white p-0.5 text-sm font-bold whitespace-nowrap">
         <span class="px-3 py-1 rounded-md flex items-center gap-1 text-gray-400"><i class="ph ph-list-bullets"></i>리스트</span>
         <span class="px-3 py-1 rounded-md flex items-center gap-1 bg-orange-500 text-white ring-2 ring-orange-400 ring-offset-2"><i class="ph ph-map-trifold"></i>지도</span>
       </div>
@@ -39,14 +46,6 @@
   <!-- 가운데 안내: 남은 높이에 맞춰 줄임 -->
   <div id="tutorialBody" class="flex-1 min-h-0 overflow-hidden flex flex-col justify-center select-none">
     <div id="tutorialFit" :style="{ zoom: tutorialZoom }" class="w-full max-w-3xl mx-auto px-4 md:px-6 py-3 md:py-4">
-      <div class="text-center mb-3 md:mb-4">
-        <div class="hidden md:block text-5xl mb-2">🗺️</div>
-        <h2 class="text-lg md:text-2xl font-extrabold text-gray-800">새로운 기능: 지도 보기</h2>
-        <p class="hidden md:block text-sm text-gray-500 mt-1">
-          식당 리스트의 <span class="font-bold text-gray-700">[지도]</span> 를 누르면 검색·필터 결과를 지도 위에서 볼 수 있어요. <span class="text-gray-400">(v3.14)</span>
-        </p>
-      </div>
-
       <!-- PC: 2열 카드 -->
       <div class="hidden md:grid grid-cols-2 gap-3">
         <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">

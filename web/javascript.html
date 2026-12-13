@@ -3246,10 +3246,20 @@
 
       // 튜토리얼 가운데 안내를 남은 높이에 맞춰 줄임(세로 스크롤 없이 한 화면). 열릴 때·창 크기·글꼴 로드 뒤 다시
       const tutorialZoom = ref(1);
+      // 가짜 [리스트 | 지도] 를 실제 버튼 자리에 맞춤: 위 제목 칸을 검색·필터 높이만큼 늘림. 실제 버튼이 안 보이면(다른 탭) 그대로
+      const tutorialToggleAt = ref({ gap: 0, dx: 0 });
       const fitTutorial = async () => {
         if (!tutorialVisible.value) return;
         tutorialZoom.value = 1;
+        tutorialToggleAt.value = { gap: 0, dx: 0 };
         await nextTick();
+        const real = document.getElementById("listViewToggle")?.getBoundingClientRect();
+        const mock = document.getElementById("tutorialToggle")?.getBoundingClientRect();
+        const gap = document.getElementById("tutorialGap");
+        if (real?.height && mock && gap) {
+          tutorialToggleAt.value = { gap: gap.offsetHeight + Math.max(0, real.top - mock.top), dx: real.right - mock.right };
+          await nextTick();
+        }
         const box = document.getElementById("tutorialBody");
         const fit = document.getElementById("tutorialFit");
         if (!box || !fit || !fit.scrollHeight) return;
@@ -3880,6 +3890,7 @@
         hofReviewerBoards,
         tutorialVisible,
         tutorialZoom,
+        tutorialToggleAt,
         tutorialDontShowAgain,
         closeTutorial,
         addCustomUser,
